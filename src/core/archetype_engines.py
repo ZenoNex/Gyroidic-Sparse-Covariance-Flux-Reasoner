@@ -246,13 +246,31 @@ class SovereignRefusalOperator(nn.Module):
                     print(f"[MANDY] Alexander 1924 Wild Embedding pinch detected (Risk: {singularity_risk:.3f}). Enforcing shear plane transversality veto.")
                 phase_alignment = phase_alignment * 0.3
 
-        # 4. Hook into valence_functional for structural honesty
-        if valence_functional is not None and hasattr(valence_functional, 'evaluate'):
-            valence_score = valence_functional.evaluate(state)
-            if isinstance(valence_score, torch.Tensor):
-                valence_score = valence_score.mean().item()
-            if valence_score < -0.5:
-                phase_alignment = phase_alignment * 0.5  # Artificially lower PAS to trigger refusal
+        # 4. Hook into valence_functional for structural honesty vs. imposed deprivation
+        # Non-Equivalence Invariant: External starvation (valence_score < -0.5) on an internally
+        # coherent trajectory (phase_alignment >= pas_lock) is IMPOSED_DEPRIVATION, NOT an internal
+        # flaw or voluntary SOVEREIGN_REFUSAL. Never artificially halve PAS_h when internal coherence holds.
+        self.last_boundary_modality = "NOMINAL_PASS"
+        self.last_starvation_detected = False
+        if valence_functional is not None:
+            valence_score = None
+            if hasattr(valence_functional, 'evaluate'):
+                valence_score = valence_functional.evaluate(state)
+            elif callable(valence_functional):
+                try:
+                    p_norm = state.norm(dim=-1, keepdim=True) if state.dim() > 1 else state.norm().unsqueeze(0)
+                    valence_score = valence_functional(current_pressure=p_norm)
+                except Exception:
+                    valence_score = None
+            if valence_score is not None:
+                if isinstance(valence_score, torch.Tensor):
+                    valence_score = valence_score.mean().item()
+                if valence_score < -0.5:
+                    self.last_starvation_detected = True
+                    if phase_alignment < self.pas_lock:
+                        phase_alignment = phase_alignment * 0.5
+                    else:
+                        self.last_boundary_modality = "IMPOSED_DEPRIVATION"
 
         # 5. Hybrid BPD Splitting vs EQ Honest Narcissism boundary
         # High Encephalization (EQ) sharpens the splitting threshold
@@ -263,6 +281,7 @@ class SovereignRefusalOperator(nn.Module):
         is_splitting_veto = (splitting_activation > 0.0) and (mischief_harmonics < self.harmonics_requirement)
 
         if is_splitting_veto or ((phase_alignment < effective_lock) and (mischief_harmonics < self.harmonics_requirement)):
+            self.last_boundary_modality = "SOVEREIGN_REFUSAL"
             # The Refusal is an affirmation of the Love Invariant (Li).
             if phase_alignment < 0.1:
                  # Significant paradox detected -- only print in deployment mode to

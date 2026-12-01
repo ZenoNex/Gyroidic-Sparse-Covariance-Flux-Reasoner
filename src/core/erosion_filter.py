@@ -111,29 +111,34 @@ class TopologicalErosionFBM(nn.Module):
                 frequencies = torch.norm(self.poly_config.theta, dim=1) * 10.0 # Scale to audible range
                 # Ensure they are incommensurate (co-primality is enforced in poly_config)
         
-        # PyOpenCL Hardware Offload
+        # PyOpenCL Hardware Offload (gated on GPU_SOVEREIGN & headroom)
         try:
-            from src.core.pyopencl_sovereignty import SiliconSovereigntyEngine
-            if not hasattr(self, 'silicon_engine'):
-                self.silicon_engine = SiliconSovereigntyEngine()
-                
-            device = state.device
-            state_np = state.detach().cpu().numpy()
-            pgrad_np = normalized_pressure.detach().cpu().numpy()
-            freq_np = frequencies.detach().cpu().numpy()
-            
-            result_np = self.silicon_engine.apply_erosion_fbm(
-                state=state_np,
-                pressure_grad_normalized=pgrad_np,
-                octaves=self.octaves,
-                persistence=self.persistence,
-                lacunarity=self.lacunarity,
-                intensity=intensity,
-                primes=freq_np
+            from src.core.hardware_monitor import (
+                should_offload_gpu_sovereign,
+                has_compute_affordance,
+                ComputeAffordanceType,
             )
-            
-            return torch.from_numpy(result_np).to(device)
-            
+            gpu_ok, _ = should_offload_gpu_sovereign(dim=state.shape[-1], min_dim=8)
+            if gpu_ok and has_compute_affordance(ComputeAffordanceType.GPU_SOVEREIGN):
+                from src.core.pyopencl_sovereignty import SiliconSovereigntyEngine
+                if not hasattr(self, 'silicon_engine'):
+                    self.silicon_engine = SiliconSovereigntyEngine()
+                if getattr(self.silicon_engine, 'ctx', None) is not None:
+                    device = state.device
+                    state_np = state.detach().cpu().numpy()
+                    pgrad_np = normalized_pressure.detach().cpu().numpy()
+                    freq_np = frequencies.detach().cpu().numpy()
+
+                    result_np = self.silicon_engine.apply_erosion_fbm(
+                        state=state_np,
+                        pressure_grad_normalized=pgrad_np,
+                        octaves=self.octaves,
+                        persistence=self.persistence,
+                        lacunarity=self.lacunarity,
+                        intensity=intensity,
+                        primes=freq_np
+                    )
+                    return torch.from_numpy(result_np).to(device)
         except Exception:
             # Fallback to PyTorch Polynomial Functional Logic
             pass

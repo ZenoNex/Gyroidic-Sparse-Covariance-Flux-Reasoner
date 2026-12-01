@@ -103,10 +103,22 @@ def brenier_pushforward(coords: np.ndarray, potential: np.ndarray, kappa: float 
     return np.stack([displaced_x, displaced_y], axis=-1)
 
 
-def srgb_to_oklab(rgb: np.ndarray) -> np.ndarray:
-    """Convert sRGB [0, 1] to OKLab (L, a, b)."""
-    mask = rgb > 0.04045
-    linear_rgb = np.where(mask, ((rgb + 0.055) / 1.055) ** 2.4, rgb / 12.92)
+def srgb_to_oklab(rgb: Any) -> Any:
+    """
+    Convert sRGB [0, 1] to OKLab (L, a, b).
+    Consolidates NumPy and PyTorch paths: delegates torch.Tensor inputs to canonical
+    src.codec.image_extension.rgb_to_oklab while handling np.ndarray natively.
+    """
+    try:
+        import torch
+        if isinstance(rgb, torch.Tensor):
+            from src.codec.image_extension import rgb_to_oklab
+            return rgb_to_oklab(rgb)
+    except Exception:
+        pass
+    rgb_arr = np.asarray(rgb)
+    mask = rgb_arr > 0.04045
+    linear_rgb = np.where(mask, ((rgb_arr + 0.055) / 1.055) ** 2.4, rgb_arr / 12.92)
     l = 0.4122214708 * linear_rgb[..., 0] + 0.5363325363 * linear_rgb[..., 1] + 0.0514459929 * linear_rgb[..., 2]
     m = 0.2119034982 * linear_rgb[..., 0] + 0.6806995451 * linear_rgb[..., 1] + 0.1073969566 * linear_rgb[..., 2]
     s = 0.0883024619 * linear_rgb[..., 0] + 0.2817188376 * linear_rgb[..., 1] + 0.6299787005 * linear_rgb[..., 2]
@@ -119,9 +131,21 @@ def srgb_to_oklab(rgb: np.ndarray) -> np.ndarray:
     return np.stack([L, a, b], axis=-1)
 
 
-def oklab_to_srgb(lab: np.ndarray) -> np.ndarray:
-    """Convert OKLab (L, a, b) back to sRGB [0, 1]."""
-    L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
+def oklab_to_srgb(lab: Any) -> Any:
+    """
+    Convert OKLab (L, a, b) back to sRGB [0, 1].
+    Consolidates NumPy and PyTorch paths: delegates torch.Tensor inputs to canonical
+    src.codec.image_extension.oklab_to_rgb while handling np.ndarray natively.
+    """
+    try:
+        import torch
+        if isinstance(lab, torch.Tensor):
+            from src.codec.image_extension import oklab_to_rgb
+            return oklab_to_rgb(lab)
+    except Exception:
+        pass
+    lab_arr = np.asarray(lab)
+    L, a, b = lab_arr[..., 0], lab_arr[..., 1], lab_arr[..., 2]
     l_ = L + 0.3963377774 * a + 0.2158037573 * b
     m_ = L - 0.1055613458 * a - 0.0638541728 * b
     s_ = L - 0.0894841775 * a - 1.2914855480 * b

@@ -9,9 +9,11 @@ Exposes:
 
 try:
     from .diegetic_backend import DiegeticPhysicsEngine, HybridPhysicsBackend
+    from .diegetic_http_handler import RequestHandler
 except ImportError:
     DiegeticPhysicsEngine = None
     HybridPhysicsBackend = None
+    RequestHandler = None
 
 try:
     from .voxelboxter_simulation import VoxelboxterEngine, PointerlessOctree

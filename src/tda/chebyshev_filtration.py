@@ -31,58 +31,58 @@ class MinimaxPolynomialApproximation(nn.Module):
         self.coefficients = nn.Parameter(torch.zeros(degree + 1))
         
     def _to_chebyshev_domain(self, x: torch.Tensor) -> torch.Tensor:
-        """Map x from [min, max] to [-1, 1]."""
-        scale = 2.0 / (self.domain_max - self.domain_min)
+        """Map x from [min, max] to [-1, 1], resolving degenerate domain span via Wheel Hub (0.0)."""
+        span = self.domain_max - self.domain_min
+        if abs(span) <= 1e-12:
+            return torch.zeros_like(x)
+        scale = 2.0 / span
         offset = -(self.domain_max + self.domain_min) * scale / 2.0
         return x * scale + offset
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
-        Evaluate p_n(x) using Clenshaw recurrence for stability.
+        Evaluate p_n(x) = sum_{k=0}^{n} c_k T_k(x_cheb) using the exact
+        Clenshaw backward recurrence for numerical stability:
+            b_{n+1} = b_{n+2} = 0
+            b_k     = c_k + 2 * x_cheb * b_{k+1} - b_{k+2}   for k = n, ..., 1
+            p_n(x)  = c_0 + x_cheb * b_1 - b_2
+        Matches the V_{ij} = T_j(nodes_i) basis used in fit_remez_proxy().
         """
         x_cheb = self._to_chebyshev_domain(x)
-        
-        # Clenshaw Recurrence
-        # b_k = c_k + 2x * b_{k+1} - b_{k+2}
-        b_k_plus_1 = torch.zeros_like(x)
-        b_k_plus_2 = torch.zeros_like(x)
-        
-        # Iterate backwards
-        for k in range(self.degree, -1, -1):
-            c_k = self.coefficients[k]
-            if k == 0:
-                # Final step formula is slightly different
-                y = c_k + x_cheb * b_k_plus_1 - b_k_plus_2
-            else:
-                b_k = c_k + 2 * x_cheb * b_k_plus_1 - b_k_plus_2
-                b_k_plus_2 = b_k_plus_1
-                b_k_plus_1 = b_k
-                
-        return 0.5 * (self.coefficients[0] + 2 * x_cheb * b_k_plus_1 - b_k_plus_2) if self.degree > 0 else self.coefficients[0]
-        # Wait, Clenshaw standard form:
-        # y = 0.5 * c_0 + x * b_1 - b_2 ???
-        # Let's use simple T_n recursion for readability in this "Draft" phase.
-        
-        return self._evaluate_naive(x_cheb)
 
-    def _evaluate_naive(self, x_sym: torch.Tensor) -> torch.Tensor:
-        """Naive evaluation sum c_i T_i(x)."""
-        from src.core.honest_jitter import harvest_honest_jitter
-        dc_shift = harvest_honest_jitter((1,), scaled=True)[0].item() * 0.01  # Phase 25 DC Shift
-        
+        if self.degree == 0:
+            return torch.full_like(x_cheb, 0.0) + self.coefficients[0]
+
+        b_k_plus_1 = torch.zeros_like(x_cheb)
+        b_k_plus_2 = torch.zeros_like(x_cheb)
+
+        for k in range(self.degree, 0, -1):
+            b_k = self.coefficients[k] + 2.0 * x_cheb * b_k_plus_1 - b_k_plus_2
+            b_k_plus_2 = b_k_plus_1
+            b_k_plus_1 = b_k
+
+        return self.coefficients[0] + x_cheb * b_k_plus_1 - b_k_plus_2
+
+    def _evaluate_naive(self, x_sym: torch.Tensor, apply_dc_jitter: bool = False) -> torch.Tensor:
+        """Reference direct evaluation sum_{i=0}^{n} c_i T_i(x_sym) (for verification/debugging)."""
+        dc_shift = 0.0
+        if apply_dc_jitter:
+            from src.core.honest_jitter import harvest_honest_jitter
+            dc_shift = harvest_honest_jitter((1,), scaled=True)[0].item() * 0.01  # Phase 25 DC Shift
+
         T_prev = torch.ones_like(x_sym)
         T_curr = x_sym
-        
+
         result = (self.coefficients[0] + dc_shift) * T_prev
         if self.degree >= 1:
-            result += self.coefficients[1] * T_curr
-            
+            result = result + self.coefficients[1] * T_curr
+
         for i in range(2, self.degree + 1):
-            T_next = 2 * x_sym * T_curr - T_prev
-            result += self.coefficients[i] * T_next
+            T_next = 2.0 * x_sym * T_curr - T_prev
+            result = result + self.coefficients[i] * T_next
             T_prev = T_curr
             T_curr = T_next
-            
+
         return result
 
     def fit_remez_proxy(self, target_fn: callable, num_points: int = 100):

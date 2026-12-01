@@ -139,6 +139,7 @@ class TwoCopsSchedule(nn.Module):
         self.clock = ManifoldClock(device=device)
         
         self.register_buffer('step_counter', torch.tensor(0, dtype=torch.long, device=device))
+        self.register_buffer('steps_since_sync', torch.tensor(0, dtype=torch.long, device=device))
         self.register_buffer('bulletin_board', torch.zeros(1, device=device)) # Force agreement summary
         
         if self.use_tempolock:
@@ -165,7 +166,9 @@ class TwoCopsSchedule(nn.Module):
         """
         dt = self.clock.tick(pressure)
         self.step_counter += 1
+        self.steps_since_sync += 1
         step_val = int(self.step_counter.item())
+        since_sync = int(self.steps_since_sync.item())
         is_red_zone = float(curvature) > 0.35
         
         if self.use_tempolock:
@@ -175,9 +178,13 @@ class TwoCopsSchedule(nn.Module):
             if active_prime == 2 and len(self.prime_frequencies) > 1 and self.macro_steps > 2:
                 active_prime = int(self.prime_frequencies[1].item())
             shares_prime_divisor = (math.gcd(step_val, active_prime) > 1) and (step_val % active_prime == 0)
-            should_sync = bool(shares_prime_divisor or is_red_zone)
+            max_starve_gap = max(self.macro_steps, min(active_prime, 2 * self.macro_steps))
+            should_sync = bool(shares_prime_divisor or is_red_zone or (since_sync >= max_starve_gap))
         else:
             should_sync = bool((step_val % max(1, self.macro_steps) == 0) or is_red_zone)
+
+        if should_sync:
+            self.steps_since_sync.zero_()
             
         return dt, should_sync
 

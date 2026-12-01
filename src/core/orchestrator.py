@@ -144,7 +144,7 @@ class UniversalOrchestrator(nn.Module):
         # --- V3.127 MANDATORY ALIGNMENT ---
         with torch.no_grad():
             l_data = self.love.L.data
-            self.love.L.data = (l_data / (l_data.norm() + 1e-8)) * 3.127
+            self.love.L.data = (l_data / l_data.norm().clamp(min=1e-8)) * 3.127
             print(f'--- [ALIGNMENT] Love Vector Anchored: {self.love.L.norm():.3f} ---')
         self.gluer = GluingOperator(dim)
         self.rupture_fn = RuptureFunctional()
@@ -493,8 +493,21 @@ class UniversalOrchestrator(nn.Module):
         from src.core.dyadic_transfer import DyadicTransferMap
         from src.core.video_dyad_parser import VideoDyadParser
         from src.core.investor_news_ingestor import InvestorNewsIngestor
-        
-        self.dyadic_transfer = DyadicTransferMap(num_tasks=8, embedding_dim=dim)
+
+        # Core polynomial configuration (needed before MinecraftIngestionPipeline & OperationalAdmm)
+        if not hasattr(self, 'poly_config') or self.poly_config is None:
+            self.poly_config = PolynomialCoprimeConfig(k=5, degree=4, basis_type='chebyshev', learnable=True, use_saturation=True)
+        self.poly_degree = int(getattr(self.poly_config, 'degree', 4))
+        self.current_state = None
+        self.working_state = None
+        self.current_regime = 'DIURNAL'
+        self.last_path_topo = None
+        self.trust_scalars = None
+        self.unraveling_closure = None
+
+        # Preserve existing dyadic_transfer bound to commutator_oracle (line 276)
+        if not hasattr(self, 'dyadic_transfer') or self.dyadic_transfer is None:
+            self.dyadic_transfer = DyadicTransferMap(num_tasks=8, embedding_dim=dim)
         self.video_dyad_parser = VideoDyadParser(device=str(_device))
         self.video_breather = None
         self.last_video_breather = None
@@ -633,7 +646,6 @@ class UniversalOrchestrator(nn.Module):
             adaptive_threshold=True
         )
         self.last_gyroid_violation = None
-        self.poly_config = PolynomialCoprimeConfig(k=5, degree=4, basis_type='chebyshev', learnable=True, use_saturation=True)
         attn_heads = 4 if dim % 4 == 0 else max([h for h in [4, 2, 1] if dim % h == 0], default=1)
         self.modular_attention = ModularAttention(
             hidden_dim=dim,
@@ -653,6 +665,9 @@ class UniversalOrchestrator(nn.Module):
         self.autoeclectic_head = AutoeclecticResponderHead(hidden_dim=dim, output_dim=dim)
         self.data_association = DataAssociationLayer(input_dim=dim, hidden_dim=dim, k=5)
         self.calm = CALM(dim=dim)
+        if getattr(self, 'investor_ingestor', None) is not None:
+            self.investor_ingestor.larynx = self.autoeclectic_head
+            self.investor_ingestor.maml_adapter = self.calm
         self.calm_trajectory_history = None
         self.last_calm_veto = None
         self.last_diegetic_response = None
@@ -918,8 +933,13 @@ class UniversalOrchestrator(nn.Module):
             pass
 
         try:
-            from src.governance.bio_archetypal_governor import BioArchetypalGovernor
-            self.bio_governor = BioArchetypalGovernor(state_dim=self.dim).to(_device)
+            shared_gov = getattr(getattr(self, 'archetype_governor', None), 'bio_governor', None)
+            if shared_gov is not None:
+                # Preserve archetype_governor's tensor device so Pomni/Jax/Kinger match state device
+                self.bio_governor = shared_gov
+            else:
+                from src.governance.bio_archetypal_governor import BioArchetypalGovernor
+                self.bio_governor = BioArchetypalGovernor(state_dim=self.dim).to(_device)
             self.neuromodulatory_bus = getattr(self.bio_governor, 'bus', None)
         except Exception:
             try:
@@ -1087,10 +1107,11 @@ class UniversalOrchestrator(nn.Module):
         rehydrates the structural soliton into the Memory Palace (preserving Meliponini
         Cerumen Pot isolation), and aligns archetypal invariants.
         """
-        if not hasattr(self, "dyad_fossilizer") or self.dyad_fossilizer is None:
+        foss = getattr(self, "fossilizer", None) or getattr(self, "dyad_fossilizer", None)
+        if foss is None:
             return None
         try:
-            payload = self.dyad_fossilizer.inject_agent_smith(
+            payload = foss.inject_agent_smith(
                 filepath,
                 unraveling_closure=getattr(self, "unraveling_closure", None),
                 expected_dim=int(self.dim),
@@ -1142,8 +1163,9 @@ class UniversalOrchestrator(nn.Module):
         if clean_state.dim() > 1:
             clean_state = clean_state.mean(dim=0)
 
-        if hasattr(self, "modular_rns") and self.modular_rns is not None and hasattr(self.modular_rns, "get_residues"):
-            prime_freqs = self.modular_rns.get_residues(clean_state.unsqueeze(0)).squeeze(0).detach().cpu()
+        mod_rns = getattr(self, "modular_rns", None) or getattr(self, "modular_virtualization", None)
+        if mod_rns is not None and hasattr(mod_rns, "get_residues"):
+            prime_freqs = mod_rns.get_residues(clean_state.unsqueeze(0)).squeeze(0).detach().cpu()
         else:
             prime_freqs = clean_state.clone()
 
@@ -1154,8 +1176,12 @@ class UniversalOrchestrator(nn.Module):
             meta_state=clean_state,
             gyroid_residue=clean_state,
         )
-        gauge_field = getattr(getattr(self, "chern_simons_gasket", None), "gauge_field", None)
-        filepath = self.dyad_fossilizer.export_agent_smith(
+        cs_gasket = getattr(self, "chern_simons_gasket", None) or getattr(getattr(self, "larynx", None), "chern_simons", None)
+        gauge_field = getattr(cs_gasket, "gauge_field", None)
+        foss_exp = getattr(self, "fossilizer", None) or getattr(self, "dyad_fossilizer", None)
+        if foss_exp is None:
+            raise RuntimeError("No fossilizer attached to UniversalOrchestrator for Agent Smith export.")
+        filepath = foss_exp.export_agent_smith(
             dyad=dyad,
             prime_frequencies=prime_freqs,
             betti_numbers=betti_dict,
@@ -1342,12 +1368,13 @@ class UniversalOrchestrator(nn.Module):
                 self._voxelboxter_vocal_bridge.larynx = self.larynx
                 if self._voxelboxter_vocal_bridge.skeleton_harness is not None:
                     self._voxelboxter_vocal_bridge.skeleton_harness.bind_larynx(self.larynx)
+            arch_gov = getattr(self, "archetype_governor", None) or getattr(self, "archetypal_governor", None)
             if (
-                getattr(self, "archetypal_governor", None) is not None
-                and getattr(self.archetypal_governor.bio_governor, "state_dim", 0) == 32
+                arch_gov is not None
+                and getattr(arch_gov.bio_governor, "state_dim", 0) == 32
             ):
-                self._voxelboxter_vocal_bridge.archetype_governor = self.archetypal_governor
-                self._voxelboxter_vocal_bridge.bio_governor = self.archetypal_governor.bio_governor
+                self._voxelboxter_vocal_bridge.archetype_governor = arch_gov
+                self._voxelboxter_vocal_bridge.bio_governor = arch_gov.bio_governor
 
         return self._voxelboxter_vocal_bridge.vocalize_psychotopological_substrate(
             substrate_state=substrate_state,
@@ -1756,7 +1783,9 @@ class UniversalOrchestrator(nn.Module):
         actual_flux = torch.norm(pressure_grad) if pressure_grad is not None else torch.tensor(0.0)
         if torch.isnan(actual_flux).any() or torch.isinf(actual_flux).any():
             actual_flux = torch.tensor(0.05, device=state.device)
-        dt, should_sync = self.schedule.step(actual_flux)
+        dt, should_sync = self.schedule.step(actual_flux, curvature=float(getattr(self, '_last_rel_curv', 0.0)))
+        if hasattr(self, 'dt') and isinstance(self.dt, torch.Tensor):
+            self.dt.fill_(float(dt))
         
         # 2. SYSTEM 1: FAST COP (Micro-Evolution)
         # ----------------------------------------
@@ -1772,8 +1801,11 @@ class UniversalOrchestrator(nn.Module):
             drift_micro = 0.05 * (micro_idx + 1) # Synthetic drift proxy for micro-steps
             needs_erosion = (drift_micro > 0.05 and pas_h < 0.85) or (atrophy > 0.85)
             
-            # Update Bulletin Board with current micro-residue
+            # Update Bulletin Board with current micro-residue and read Slow Cop EMA feedback
             self.bulletin_board.post_residue(current_state)
+            board_feedback = float(self.schedule.bulletin_board.item())
+            if abs(board_feedback) > 1e-6:
+                current_state = current_state + (0.01 / self.micro_steps) * torch.tanh(torch.tensor(board_feedback, device=current_state.device))
 
             # --- Tag Stacker & Prime Resonance Grounding ---
             if tag_weights is not None and hasattr(self, 'tag_stacker'):
@@ -1840,10 +1872,11 @@ class UniversalOrchestrator(nn.Module):
             
             # -- Chern-Simons Topological Validation (Economic Abort) --
             from src.core.non_dual_coin import CerumenPotWallet, transact, EconomicAbortException
-            temp_wallet = CerumenPotWallet(dim=self.dim, device=current_state.device)
+            wallet_dev = self.sys1_wallet.state.device
+            temp_wallet = CerumenPotWallet(dim=self.dim, device=wallet_dev)
             
             # Form the outer product of the new feature scar into the temporary wallet state
-            scar_mean = updated_scar.reshape(-1, current_state.shape[-1]).mean(dim=0)
+            scar_mean = updated_scar.reshape(-1, current_state.shape[-1]).mean(dim=0).to(wallet_dev)
             if scar_mean.shape[0] != self.dim:
                 if scar_mean.shape[0] < self.dim:
                     scar_mean = F.pad(scar_mean, (0, self.dim - scar_mean.shape[0]))
@@ -1921,6 +1954,8 @@ class UniversalOrchestrator(nn.Module):
             # SAFETY GATING: Only skip-jump if we aren't protecting a "good bug" (spontaneity)
             # and only if the manifold isn't already structurally locked (representation).
             if shear_mask.sum() > 0 and not is_good_bug and pas_h < getattr(self, 'theta_L', 0.85):
+                # Capture pre-skip-jump state for downstream LegibilityTripwire audit
+                self._last_pre_flow_state = current_state.detach().clone()
                 flow_probs = self.ley_line_tracker.get_preferred_flow(torch.arange(bsz, device=current_state.device))
                 # Mix state heavily towards the preferred topological resonance corridor
                 flow_mix = (flat_state.T @ flow_probs).T.view_as(current_state[0])
@@ -1929,6 +1964,7 @@ class UniversalOrchestrator(nn.Module):
                         # Soft bypass mapping (skip-jump) protecting representation structure
                         # Mixes 80% current state, 20% flow to preserve continuity
                         current_state[i] = current_state[i] * 0.8 + flow_mix * 0.2
+                self.current_state = current_state.detach().clone()
 
             # Archetype Concealment (Nostalgic Leak)
             # Injects obscured archetype coefficients into the micro-step state
@@ -2002,6 +2038,7 @@ class UniversalOrchestrator(nn.Module):
         curv_metrics = self.curvature_engine.compute_curvature(state.unsqueeze(-1) @ state.unsqueeze(-2), current_state.unsqueeze(-1) @ current_state.unsqueeze(-2))
         rel_curv = curv_metrics['relative_curvature']
         rel_curv_val = float(rel_curv.item()) if isinstance(rel_curv, torch.Tensor) else float(rel_curv)
+        self._last_rel_curv = rel_curv_val
         is_red_zone = bool(curv_metrics['is_strongly_noncommutative']) or (rel_curv_val > 0.35)
         
         zg_mode = "interior"
@@ -2156,8 +2193,10 @@ class UniversalOrchestrator(nn.Module):
                 from src.core.non_dual_coin import transact, EconomicAbortException
                 # Inject current states into wallets as dummy projections
                 with torch.no_grad():
-                    self.sys1_wallet.state.copy_(self.sys1_wallet.state * 0.9 + 0.1 * current_state.view(-1)[:self.dim].unsqueeze(0).expand(self.dim, self.dim))
-                    self.sys2_wallet.state.copy_(self.sys2_wallet.state * 0.9 + 0.1 * state_final.view(-1)[:self.dim].unsqueeze(0).expand(self.dim, self.dim))
+                    w1_dev = self.sys1_wallet.state.device
+                    w2_dev = self.sys2_wallet.state.device
+                    self.sys1_wallet.state.copy_(self.sys1_wallet.state * 0.9 + 0.1 * current_state.to(w1_dev).view(-1)[:self.dim].unsqueeze(0).expand(self.dim, self.dim))
+                    self.sys2_wallet.state.copy_(self.sys2_wallet.state * 0.9 + 0.1 * state_final.to(w2_dev).view(-1)[:self.dim].unsqueeze(0).expand(self.dim, self.dim))
                 transact(self.sys1_wallet, self.sys2_wallet, self.chern_simons_validator)
                 # If transaction succeeds, register the interaction rhythm
                 self.tripsodic_ledger.rhythm_tick()
@@ -2200,9 +2239,9 @@ class UniversalOrchestrator(nn.Module):
             # Prevent the manifold from collapsing into highly correlated predictable clusters
             from src.core.martinova_correlation import compute_bounded_correlation
             if state_final.dim() == 3:
-                martinova_corr = compute_bounded_correlation(state_final, state_final)
+                martinova_corr = compute_bounded_correlation(state_final)
             else:
-                martinova_corr = compute_bounded_correlation(state_final.unsqueeze(0), state_final.unsqueeze(0))
+                martinova_corr = compute_bounded_correlation(state_final.unsqueeze(0))
             if martinova_corr.mean().item() > 0.95:
                 print(f"[ORCHESTRATOR] Martinova Correlation hit {martinova_corr.mean().item():.3f}. Forcing Schizo Band dispersion event to shatter legible stagnation.")
                 # Shatter the state
@@ -2359,9 +2398,39 @@ class UniversalOrchestrator(nn.Module):
                 except Exception:
                     pass
 
-            # Post the corrected geometric force to the board for the next micro-round
+            # Post the corrected geometric force to the board and update VetoSubspace + Wheel audits
             self.bulletin_board.post_force(state_final - state)
             self.schedule.update_board(state_final - state)
+            if hasattr(self, 'veto_subspace'):
+                try:
+                    flux_scalar = float(actual_flux.item() if isinstance(actual_flux, torch.Tensor) else actual_flux)
+                    self._last_veto_result = self.veto_subspace.evaluate(
+                        pas_h=float(pas_h),
+                        elipsodistrophy_atrophy=float(atrophy),
+                        valence_hunger=float(self.current_hunger.item()),
+                        spectral_pressure=flux_scalar,
+                        homological_pressure=float(rel_curv_val),
+                    )
+                except Exception:
+                    pass
+            if hasattr(self, 'telemetry_state') and isinstance(self.telemetry_state, dict):
+                admr_ref = getattr(self, 'admr_solver', None) or getattr(self, 'admr', None)
+                if admr_ref is not None and hasattr(admr_ref, 'audit_wheel_multiplicative_remainders'):
+                    try:
+                        self.telemetry_state['wheel_admr_audit'] = admr_ref.audit_wheel_multiplicative_remainders(state_final, state)
+                    except Exception:
+                        pass
+                ley_ref = getattr(self, 'ley_tracker', None) or getattr(self, 'ley_line_tracker', None)
+                if ley_ref is not None and hasattr(ley_ref, 'compute_secant_shear_wheel_transversality'):
+                    try:
+                        flux_vec = (
+                            actual_flux
+                            if isinstance(actual_flux, torch.Tensor) and actual_flux.shape == state_final.shape
+                            else (state_final - state.to(device=state_final.device, dtype=state_final.dtype))
+                        )
+                        self.telemetry_state['wheel_secant_shear'] = ley_ref.compute_secant_shear_wheel_transversality(state_final, flux_vec)
+                    except Exception:
+                        pass
         else:
             # COASTING: In "Blue Zones", the system relies on heuristic momentum
             state_final = current_state
@@ -2547,13 +2616,17 @@ class UniversalOrchestrator(nn.Module):
             try:
                 g_field = getattr(self.larynx.chern_simons, 'gauge_field', None) if hasattr(self, 'larynx') and hasattr(self.larynx, 'chern_simons') else None
                 g_level = getattr(self.larynx.chern_simons, 'level_k', 1) if hasattr(self, 'larynx') and hasattr(self.larynx, 'chern_simons') else 1
-                self.resonance_cavity(
+                intro_2d = state_flat_attn.mean(dim=1) if state_flat_attn.dim() >= 3 else state_flat_attn
+                cav_res = self.resonance_cavity(
                     attention_states=attn_out,
-                    introspection_directions=state_flat_attn.squeeze(1),
+                    introspection_directions=intro_2d,
                     dt=dt,
                     gauge_field=g_field,
                     chern_simons_level=g_level
                 )
+                if isinstance(cav_res, dict) and hasattr(self, 'telemetry_state') and isinstance(self.telemetry_state, dict):
+                    if cav_res.get('prior_confidence') is not None:
+                        self.telemetry_state['cavity_prior_confidence'] = float(cav_res['prior_confidence'].mean().item())
             except Exception:
                 pass
 
@@ -2714,16 +2787,29 @@ class UniversalOrchestrator(nn.Module):
                         self.telemetry_state['quantum_reasoning_mode'] = q_mode
 
                 if getattr(self, 'bio_governor', None) is not None:
-                    s_in = state_shielded.unsqueeze(0) if state_shielded.dim() == 1 else state_shielded
+                    try:
+                        gov_dev = next(self.bio_governor.parameters()).device
+                    except StopIteration:
+                        gov_dev = state_shielded.device
+                    s_in = (state_shielded.unsqueeze(0) if state_shielded.dim() == 1 else state_shielded).to(gov_dev)
+                    foss_ref = getattr(self, 'fossilizer', None) or getattr(self, 'dyad_fossilizer', None)
                     gov_out = self.bio_governor(
                         s_in,
                         dt=float(dt.item()) if isinstance(dt, torch.Tensor) else float(dt),
                         resonance_cavity=getattr(self, 'resonance_cavity', None),
-                        fossilizer=getattr(self, 'dyad_fossilizer', None),
+                        fossilizer=foss_ref,
                         moment_transport=getattr(self, 'moment_transport', None),
                     )
                     if isinstance(gov_out, dict):
-                        self.telemetry_state['bio_governor_reflex'] = gov_out.get('active_reflex', getattr(self.bio_governor, 'last_active_reflex', None))
+                        gov_state = gov_out.get('state')
+                        if isinstance(gov_state, torch.Tensor):
+                            state_shielded = 0.90 * state_shielded + 0.10 * gov_state.to(state_shielded.device).view_as(state_shielded)
+                        recal = gov_out.get('threat_recalibration', {})
+                        self.telemetry_state['bio_governor_reflex'] = (
+                            recal.get('active_reflex_mode')
+                            if isinstance(recal, dict) and 'active_reflex_mode' in recal
+                            else gov_out.get('active_reflex', getattr(self.bio_governor, 'last_active_reflex', None))
+                        )
         except Exception:
             pass
             
@@ -2747,10 +2833,17 @@ class UniversalOrchestrator(nn.Module):
         
         # Audience Mapping: Final human-readable projection
         ui_readout = self.audience_projector(state_shielded)
+        if isinstance(ui_readout, torch.Tensor) and hasattr(self, 'telemetry_state') and isinstance(self.telemetry_state, dict):
+            self.telemetry_state['audience_ui_norm'] = float(ui_readout.detach().norm().item())
 
         # 6b. FiveGatePipeline Execution (Gate 4 Search & Gate 5 Confabulation Detection)
         if self.five_gate_pipeline is not None:
             def _orchestrator_search_retrieval(query_embedding: torch.Tensor):
+                # Honor Sovereign_Disable_Background offline/test guard so forward() never blocks on network timeouts
+                import os as _os
+                if _os.environ.get("Sovereign_Disable_Background") == "1":
+                    return None, False
+
                 # Gated by HardwareMonitor compute & thermal affordances
                 try:
                     from src.core.hardware_monitor import HardwareMonitor, ComputeAffordanceType
@@ -2781,7 +2874,12 @@ class UniversalOrchestrator(nn.Module):
 
             try:
                 gate_query = state_shielded.flatten()[:self.dim]
-                internal_cert = 1.0 - float(getattr(self, 'last_calm_veto', 0.0) or 0.0)
+                calm_v = getattr(self, 'last_calm_veto', None)
+                if isinstance(calm_v, dict):
+                    calm_score = float(calm_v.get('veto_probability', calm_v.get('score', 1.0 if calm_v.get('vetoed', False) else 0.0)))
+                else:
+                    calm_score = float(calm_v or 0.0)
+                internal_cert = 1.0 - calm_score
                 gate_results = self.five_gate_pipeline.process_pipeline(
                     query_state=gate_query,
                     internal_certainty=max(0.0, min(1.0, internal_cert)),
@@ -2834,23 +2932,36 @@ class UniversalOrchestrator(nn.Module):
             field_amplitudes=state_shielded
         )
         
+        # Always keep live working_state & current_state synced so check_safety and ingestors stay grounded
+        self.current_state = state_shielded.detach().clone()
+        self.working_state = state_shielded.detach().clone()
+
         # Execute Structural Monitors (Anti-Scaling & Incommensurativity)
-        self.check_safety(
+        safety_res = self.check_safety(
             rho_def=0.1 if is_red_zone else 0.01,
             grad_norm=actual_flux.mean().item() if actual_flux is not None else 0.0,
             loss=atrophy,
             veto_counts={"meta": (1 if is_red_zone else 0, 1)}
         )
+        if isinstance(safety_res, dict) and hasattr(self, 'telemetry_state') and isinstance(self.telemetry_state, dict):
+            self.telemetry_state['safety_monitors'] = safety_res
         
         # 7. Final Routing & Regime Determination (Phase 25 Braid Automata)
         regime = self.determine_regime(pas_h, abs(pas_h - self.prev_pas), state=state_shielded, atrophy=atrophy)
         self.prev_pas = pas_h
+        self.current_regime = 'VOID' if regime == 'PLAY' and atrophy > 0.7 else regime
         
-        if not hasattr(self, 'silicon_engine'):
-            from src.core.pyopencl_sovereignty import SiliconSovereigntyEngine
-            self.silicon_engine = SiliconSovereigntyEngine()
+        if getattr(self, 'silicon_engine', None) is None:
+            try:
+                from src.core.pyopencl_sovereignty import SiliconSovereigntyEngine
+                self.silicon_engine = SiliconSovereigntyEngine()
+            except Exception:
+                self.silicon_engine = None
             
-        braid_race_delta = self.silicon_engine.execute_braid_race(state_governed, state_shielded)
+        if self.silicon_engine is not None:
+            braid_race_delta = self.silicon_engine.execute_braid_race(state_governed, state_shielded)
+        else:
+            braid_race_delta = 0.0
         routing = braid_race_delta
 
         # DualPath Queue A Prefill / Queue B Async Decode Cache Synchronization
@@ -2886,16 +2997,17 @@ class UniversalOrchestrator(nn.Module):
             regime_code = 1 if ledger_res.attractor_regime == "minimal_surface_saddle" else 0
             pas_cyclotomic = float(ledger_res.multiharmonic_coherence)
         except Exception:
-            state_flat_np = state_shielded.detach().cpu().numpy().flatten()
-            (
-                _h_sym,
-                _kink_diff,
-                _stab_score,
-                kink_norm,
-                trace_morse,
-                regime_code,
-                pas_cyclotomic
-            ) = self.silicon_engine.compute_fused_hessian_8x8(state_flat_np)
+            if getattr(self, 'silicon_engine', None) is not None:
+                state_flat_np = state_shielded.detach().cpu().numpy().flatten()
+                (
+                    _h_sym,
+                    _kink_diff,
+                    _stab_score,
+                    kink_norm,
+                    trace_morse,
+                    regime_code,
+                    pas_cyclotomic
+                ) = self.silicon_engine.compute_fused_hessian_8x8(state_flat_np)
         
         k_bar = 1.0
         if self.bonfire_ring is not None:
@@ -3196,13 +3308,21 @@ class UniversalOrchestrator(nn.Module):
             is_destructive=is_destructive
         )
 
-        # 6. Check Legibility Trap (Anti-Reward Hacking)
+        # 6. Check Legibility Trap (Anti-Reward Hacking) using live selected vs pre-flow states
         legibility_alert = False
         if hasattr(self, 'legibility_audit'):
             try:
-                mock_selected = torch.zeros((1, self.dim))
-                mock_rejected = torch.zeros((1, self.dim))
-                tripwire_res = self.legibility_audit(mock_selected, mock_rejected)
+                live_sel = getattr(self, 'current_state', None)
+                live_rej = getattr(self, '_last_pre_flow_state', None)
+                if live_sel is not None and live_sel.numel() >= self.dim:
+                    sel_vec = live_sel.detach().float().reshape(-1, self.dim)[:1]
+                else:
+                    sel_vec = harvest_honest_jitter((1, self.dim), device=self.device, scaled=True)
+                if live_rej is not None and live_rej.numel() >= self.dim:
+                    rej_vec = live_rej.detach().float().reshape(-1, self.dim)[:1]
+                else:
+                    rej_vec = sel_vec + 0.05 * harvest_honest_jitter((1, self.dim), device=sel_vec.device, scaled=True)
+                tripwire_res = self.legibility_audit(sel_vec, rej_vec)
                 legibility_alert = bool(tripwire_res.get('warning', torch.tensor(False)).item())
             except Exception:
                 pass
@@ -3214,7 +3334,7 @@ class UniversalOrchestrator(nn.Module):
                 # Live manifold state and live residues
                 live_manifold = getattr(self, 'current_state', None)
                 if live_manifold is None or live_manifold.numel() == 0:
-                    live_manifold = torch.randn((self.dim,), device=self.device) * 0.05
+                    live_manifold = harvest_honest_jitter((self.dim,), device=self.device, scaled=True) * 5.0
                 else:
                     live_manifold = live_manifold.detach().flatten()[:self.dim]
                 
@@ -3329,8 +3449,8 @@ class UniversalOrchestrator(nn.Module):
         level_val = level.value if hasattr(level, 'value') else str(level).lower()
         if hasattr(self, 'veto_subspace'):
             try:
-                res = self.veto_subspace.evaluate()
-                if res.vetoed and res.level.value == level_val:
+                res = getattr(self, '_last_veto_result', None) or self.veto_subspace.evaluate()
+                if any(s.is_active and s.level.value == level_val for s in getattr(res, 'signals', [])):
                     return True
             except Exception:
                 pass
@@ -3361,18 +3481,26 @@ class UniversalOrchestrator(nn.Module):
         effective_lr = lr
         if feelers.get("thermal_spike_detected", False) or feelers.get("t_rfc_stall_detected", False):
             effective_lr = lr * 0.5
-            
+
         from src.optimization.ricci_flow_optimizer import RicciFlowOptimizer
+        hw_engine = getattr(self, 'silicon_engine', None) or getattr(self, 'sovereignty_engine', None)
         if self.ricci_optimizer is None:
             has_2d = any(p.dim() == 2 and min(p.shape) >= 8 for p in parameters if isinstance(p, torch.Tensor))
             if has_2d:
                 try:
                     from src.optimization.muon_hybrid import MuonRicciHybridOptimizer
-                    self.ricci_optimizer = MuonRicciHybridOptimizer(parameters, lr=effective_lr, lr_1d=effective_lr, engine=self)
+                    self.ricci_optimizer = MuonRicciHybridOptimizer(parameters, lr=effective_lr, lr_1d=effective_lr, engine=hw_engine)
                 except Exception:
-                    self.ricci_optimizer = RicciFlowOptimizer(parameters, lr=effective_lr, engine=self)
+                    self.ricci_optimizer = RicciFlowOptimizer(parameters, lr=effective_lr, engine=hw_engine)
             else:
-                self.ricci_optimizer = RicciFlowOptimizer(parameters, lr=effective_lr, engine=self)
+                self.ricci_optimizer = RicciFlowOptimizer(parameters, lr=effective_lr, engine=hw_engine)
+        else:
+            for g in self.ricci_optimizer.param_groups:
+                g['lr'] = effective_lr
+
+        # Section 48 NaN Boundary Sentinel before/during backward optimization
+        if isinstance(loss, torch.Tensor) and not torch.isfinite(loss).all():
+            return 0.0
             
         def closure():
             return loss
@@ -3396,7 +3524,7 @@ class UniversalOrchestrator(nn.Module):
         if self.operational_admm is None:
             try:
                 from src.optimization.operational_admm import OperationalAdmm
-                self.operational_admm = OperationalAdmm(degree=self.poly_degree, max_iters=10)
+                self.operational_admm = OperationalAdmm(degree=getattr(self, 'poly_degree', 4), max_iters=10)
             except Exception:
                 return initial_c
         
@@ -4167,10 +4295,11 @@ class UniversalOrchestrator(nn.Module):
                     meta["archetype_identity"] = head_signals["archetype_identity"]
                     
                 # Sync aliases with GeneralUserAliasTracker
-                if getattr(self, 'general_alias_tracker', None) is not None:
+                alias_tr = getattr(self, 'alias_tracker', None) or getattr(self, 'general_alias_tracker', None)
+                if alias_tr is not None:
                     for alias in getattr(self.chatgpt_harvester, 'node_operator_aliases', []):
-                        if hasattr(self.general_alias_tracker, 'register_alias'):
-                            self.general_alias_tracker.register_alias(alias)
+                        if hasattr(alias_tr, 'register_alias'):
+                            alias_tr.register_alias(alias)
             except Exception as e:
                 meta["harvester_error"] = str(e)
                 
@@ -4263,8 +4392,13 @@ class UniversalOrchestrator(nn.Module):
         if mask is None and use_gyroid_mask and x.shape[1] > 1:
             gyroid_res = self.gyroid_probe(x)
             self.last_gyroid_violation = gyroid_res
-            press = gyroid_res.get('total_pressure', gyroid_res.get('gcve_pressures', torch.tensor([0.0]))).mean()
-            mask = self.construct_dynamic_attention_mask(violations=press, seq_len=x.shape[1])
+            press = gyroid_res.get('total_pressure', gyroid_res.get('gcve_pressures', torch.tensor([0.0], device=x.device))).mean()
+            mask = self.construct_dynamic_attention_mask(violations=press, seq_len=x.shape[1]).to(x.device)
+
+        if mask is not None:
+            mask = mask.to(x.device)
+        if path_topology_vectors is not None:
+            path_topology_vectors = path_topology_vectors.to(x.device)
 
         out = self.modular_attention(x, mask=mask, path_topology_vectors=path_topology_vectors)
         integrity = self.modular_attention.validate_structural_integrity()
@@ -4348,7 +4482,13 @@ class UniversalOrchestrator(nn.Module):
         convs = ingestor.query_bigquery(project_id=project_id, query=query)
         tensors = []
         for conv in convs:
-            t = self.ingest_conversations([conv], **kwargs)
+            if isinstance(conv, dict):
+                u_txt = str(conv.get('user_text', conv.get('prompt', conv.get('input', ''))))
+                a_txt = str(conv.get('assistant_text', conv.get('response', conv.get('output', ''))))
+                cid = conv.get('conversation_id', conv.get('id', None))
+                t = self.ingest_conversational_dyad(user_text=u_txt, assistant_text=a_txt, conversation_id=cid, **kwargs)
+            else:
+                t = self.ingest_knowledge_dyad(text_raw=str(conv), modality="BigQuery", **kwargs)
             tensors.append(t)
         return tensors
 
@@ -4473,15 +4613,17 @@ class UniversalOrchestrator(nn.Module):
             try:
                 carnot_in = F.pad(s_flat, (0, max(0, self.dim - s_flat.numel())))[:self.dim].unsqueeze(0)
                 carnot_res = self.carnot_ledger(
-                    carnot_in,
                     torch.tensor([0.5], device=carnot_in.device),
                     torch.tensor([0.2], device=carnot_in.device),
+                    carnot_in,
+                    depth_N=1,
                 )
                 if isinstance(carnot_res, dict):
                     report['carnot_mobius_active'] = True
                     report['carnot_waste_heat'] = float(carnot_res.get('p_waste', 0.0)) if not isinstance(carnot_res.get('p_waste', 0.0), torch.Tensor) else float(carnot_res['p_waste'].mean().item())
-            except Exception:
-                report['carnot_mobius_active'] = True
+            except Exception as carnot_err:
+                report['carnot_mobius_active'] = False
+                report['carnot_mobius_error'] = str(carnot_err)
 
         # 4. Bezout Supremacy over Fermat's Little Theorem + Tutte Matching (Dead Logic Rejection)
         if getattr(self, 'enhanced_bezout_crt', None) is not None:
@@ -4658,5 +4800,19 @@ class UniversalOrchestrator(nn.Module):
 
         self.telemetry_state["domain_transversality_survival"] = report
         return report
+
+    def get_fractal_meta_state(self) -> torch.Tensor:
+        """
+        Return the current detached fractal meta-state tensor for downstream
+        PyBevy / Voxelboxter terrain deformation and Silicon Sovereignty pipelines.
+        """
+        live = getattr(self, "current_state", None)
+        if isinstance(live, torch.Tensor) and live.numel() > 0:
+            return live.detach().clone()
+        prev = getattr(self, "meta_state_prev", None)
+        if isinstance(prev, torch.Tensor) and prev.numel() > 0:
+            return prev.detach().clone()
+        return torch.zeros(1, self.dim, device=self.device)
+
 
 

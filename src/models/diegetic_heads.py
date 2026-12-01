@@ -143,7 +143,13 @@ class ResonanceLarynx(nn.Module):
         # Chern-Simons Gasket to repair logic leaks at linguistic boundary
         self.chern_simons = ChernSimonsGasket(manifold_dim=3)
         
-    def forward(self, state: torch.Tensor, temperature: float = 1.0) -> Tuple[torch.Tensor, torch.Tensor]:
+    def forward(
+        self,
+        state: torch.Tensor,
+        temperature: float = 1.0,
+        hold_unresolved_asymmetry: bool = False,
+        asymmetry_scar_vector: Optional[torch.Tensor] = None
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Args:
            state: [batch, hidden_dim]
@@ -163,7 +169,15 @@ class ResonanceLarynx(nn.Module):
         # Polynomial coeffs derived dynamically from the input state to track geometry
         # Normalize state to use as basis coefficients
         poly_coeffs = torch.nn.functional.normalize(state, p=2, dim=-1)
+        raw_pre_gasket = safe_state.clone()
         safe_state = self.chern_simons.plug_logic_leak(safe_state, poly_coeffs)
+        seam_residual = raw_pre_gasket - safe_state
+        self.last_unresolved_seam_tension = float(torch.norm(seam_residual, p=2, dim=-1).mean().item())
+        if hold_unresolved_asymmetry:
+            safe_state = safe_state + 0.65 * seam_residual
+            if asymmetry_scar_vector is not None and isinstance(asymmetry_scar_vector, torch.Tensor):
+                scar_aligned = asymmetry_scar_vector.to(safe_state.device, dtype=safe_state.dtype).view_as(safe_state)
+                safe_state = safe_state + 0.20 * scar_aligned
         
         if state.dim() == 2:
             safe_state = safe_state.squeeze(1)
@@ -246,15 +260,465 @@ class ResonanceLarynx(nn.Module):
             shell_depth=0
         )
 
+    @staticmethod
+    def filter_logits_top_k_top_p(
+        logits: torch.Tensor,
+        top_k: int = 0,
+        top_p: float = 0.92,
+        filter_value: float = -1e9,
+    ) -> torch.Tensor:
+        """
+        Apply optional top-k cap followed by true cumulative-probability nucleus (top_p)
+        filtering in descending probability order (always retaining at least the top valid token).
+        """
+        filtered = logits.clone()
+        squeeze_back = False
+        if filtered.dim() == 1:
+            filtered = filtered.unsqueeze(0)
+            squeeze_back = True
+
+        vocab_size = filtered.shape[-1]
+        if top_k is not None and int(top_k) > 0:
+            k_eff = min(int(top_k), vocab_size)
+            valid_counts = (filtered > -1e8).sum(dim=-1, keepdim=True)
+            k_actual = int(min(k_eff, max(1, int(valid_counts.min().item()))))
+            top_vals, _ = torch.topk(filtered, k_actual, dim=-1)
+            cutoff = top_vals[..., -1:].contiguous()
+            filtered = torch.where(filtered < cutoff, torch.full_like(filtered, filter_value), filtered)
+
+        if top_p is not None and 0.0 < float(top_p) < 1.0:
+            sorted_logits, sorted_indices = torch.sort(filtered, descending=True, dim=-1)
+            safe_sorted = torch.clamp(sorted_logits, min=-40.0, max=40.0)
+            sorted_probs = torch.softmax(safe_sorted, dim=-1)
+            cumulative_probs = torch.cumsum(sorted_probs, dim=-1)
+
+            sorted_indices_to_remove = cumulative_probs > float(top_p)
+            # Shift right so the token that pushes cumulative mass past top_p stays included
+            sorted_indices_to_remove[..., 1:] = sorted_indices_to_remove[..., :-1].clone()
+            sorted_indices_to_remove[..., 0] = False
+            # Also suppress anything already masked below -1e8
+            sorted_indices_to_remove = sorted_indices_to_remove | (sorted_logits <= -1e8)
+
+            indices_to_remove = torch.zeros_like(filtered, dtype=torch.bool).scatter_(
+                -1, sorted_indices, sorted_indices_to_remove
+            )
+            filtered = filtered.masked_fill(indices_to_remove, filter_value)
+
+        return filtered.squeeze(0) if squeeze_back else filtered
+
+    @staticmethod
+    def alphanumeric_syllable_logit_modifier(
+        step_idx: int,
+        current_state: torch.Tensor,
+        logits: torch.Tensor,
+        generated_chars: List[str],
+        conf_scalar: float,
+    ) -> torch.Tensor:
+        """
+        Shared clean alphanumeric + syllable-coherent vowel/consonant cadence filter
+        for ingestor query synthesis via ResonanceLarynx.
+        """
+        vowels = set("aeiouAEIOU")
+        prev_char = generated_chars[-1] if generated_chars else " "
+        for idx in range(logits.shape[-1]):
+            if not (idx == 32 or (48 <= idx <= 57) or (65 <= idx <= 90) or (97 <= idx <= 122)):
+                logits[0, idx] = -1e9
+            elif idx == 32 and prev_char == " ":
+                logits[0, idx] = -1e9
+        if prev_char.isalpha() and prev_char not in vowels:
+            for v in vowels:
+                if ord(v) < logits.shape[-1] and logits[0, ord(v)] > -1e8:
+                    logits[0, ord(v)] += 1.8
+        elif prev_char in vowels:
+            for v in vowels:
+                if ord(v) < logits.shape[-1] and logits[0, ord(v)] > -1e8:
+                    logits[0, ord(v)] -= 1.4
+        return logits
+
+    def _default_char_from_idx(self, idx: int, vocab_chars: Optional[List[str]] = None) -> str:
+        if vocab_chars is not None and len(vocab_chars) > 0:
+            return vocab_chars[int(idx) % len(vocab_chars)]
+        return chr(max(32, min(126, int(idx))))
+
+    def decode_step(
+        self,
+        logits: torch.Tensor,
+        current_state: torch.Tensor,
+        prev_pas_h: Optional[float] = None,
+        prev_state: Optional[torch.Tensor] = None,
+        pas_h_override: Optional[float] = None,
+        pas_zeta_override: Optional[float] = None,
+        kappa_curv: float = 0.0,
+        glyphlock: bool = True,
+        temperature: float = 1.0,
+        top_p: float = 0.92,
+        top_k: int = 0,
+        decoding_mode: str = "nucleus",
+        strict_aura_out: bool = False,
+    ) -> Tuple[int, float, float, Dict[str, Any]]:
+        """
+        Single canonical token selection step combining:
+          - Live multiharmonic PAS_h, PAS_zeta, and kappa arbitration
+          - True cumulative top_p nucleus (+ optional top_k) filtering
+          - LazarusSoftmax transition tracking
+          - Deterministic CODES v40 Lawful Emission vs. Weyl-anchored honest_multinomial
+        """
+        from src.core.gluing_operator import LazarusSoftmax
+        from src.core.honest_jitter import honest_multinomial
+
+        work_logits = logits.unsqueeze(0) if logits.dim() == 1 else logits
+        work_logits = work_logits.clone()
+
+        cur_pas_h, ref_prev_pas, live_zeta = LazarusSoftmax.compute_live_pas_and_drift(
+            current_state, prev_pas_h=prev_pas_h, prev_state=prev_state
+        )
+        if pas_h_override is not None:
+            cur_pas_h = max(0.0, min(1.0, float(pas_h_override)))
+            if prev_pas_h is None:
+                ref_prev_pas = cur_pas_h
+        eff_zeta = live_zeta if pas_zeta_override is None else float(pas_zeta_override)
+
+        regime_info = LazarusSoftmax.resolve_emission_regime(
+            current_pas_h=cur_pas_h,
+            previous_pas_h=ref_prev_pas,
+            pas_zeta=eff_zeta,
+            kappa_curv=float(kappa_curv),
+            glyphlock=bool(glyphlock),
+        )
+
+        # Apply nucleus / top-k sharpening before LazarusSoftmax
+        filtered_logits = self.filter_logits_top_k_top_p(
+            work_logits,
+            top_k=top_k,
+            top_p=top_p,
+        )
+        filtered_logits = torch.nan_to_num(
+            filtered_logits, nan=0.0, posinf=40.0, neginf=-40.0
+        ).clamp(-40.0, 40.0)
+
+        lazarus = LazarusSoftmax(dim=-1, temperature=temperature).to(filtered_logits.device)
+        probs, lazarus_triggered = lazarus(filtered_logits, cur_pas_h, ref_prev_pas)
+        probs = torch.nan_to_num(probs, nan=0.0, posinf=0.0, neginf=0.0).clamp(min=0.0)
+        p_sum = probs[0].sum()
+        if p_sum <= 1e-8 or torch.isnan(p_sum) or torch.isinf(p_sum):
+            probs = torch.ones_like(probs) / probs.shape[-1]
+        else:
+            probs = probs / p_sum
+
+        use_codes_v40 = False
+        if decoding_mode == "codes_v40":
+            if strict_aura_out and not regime_info["codes_v40_lawful"]:
+                return -1, cur_pas_h, eff_zeta, {
+                    **regime_info,
+                    "lazarus_triggered": bool(lazarus_triggered),
+                    "aura_out_veto": True,
+                    "probs": probs[0],
+                    "selected_mode": "codes_v40_silence",
+                }
+            use_codes_v40 = True
+        elif decoding_mode == "auto":
+            use_codes_v40 = bool(regime_info["codes_v40_lawful"])
+
+        if use_codes_v40:
+            idx_pick = int(torch.argmax(probs[0]).item())
+            selected_mode = "codes_v40"
+        else:
+            try:
+                idx_pick = int(honest_multinomial(probs[0], 1).item())
+            except Exception:
+                idx_pick = int(torch.argmax(probs[0]).item())
+            selected_mode = "nucleus"
+
+        return idx_pick, cur_pas_h, eff_zeta, {
+            **regime_info,
+            "lazarus_triggered": bool(lazarus_triggered),
+            "aura_out_veto": False,
+            "probs": probs[0],
+            "selected_mode": selected_mode,
+        }
+
+    def decode_sequence(
+        self,
+        seed_state: torch.Tensor,
+        max_steps: int = 60,
+        temperature: float = 1.0,
+        top_p: float = 0.92,
+        top_k: int = 0,
+        num_beams: int = 1,
+        decoding_mode: str = "nucleus",
+        pas_h: Optional[float] = None,
+        pas_zeta: Optional[float] = None,
+        kappa_curv: float = 0.0,
+        glyphlock: bool = True,
+        strict_aura_out: bool = False,
+        vocab_chars: Optional[List[str]] = None,
+        alphanumeric_only: bool = False,
+        logit_modifier_fn: Optional[Any] = None,
+        state_step_hook: Optional[Any] = None,
+        stop_predicate: Optional[Any] = None,
+        hold_unresolved_asymmetry: bool = False,
+        asymmetry_scar_vector: Optional[torch.Tensor] = None,
+        temperature_schedule_fn: Optional[Any] = None,
+        jitter_scale: float = 0.02,
+    ) -> Dict[str, Any]:
+        """
+        Unified autoregressive sequence decoder for ResonanceLarynx supporting:
+          - Cumulative-probability nucleus filtering ('nucleus', top_p)
+          - Multi-hypothesis topological beam search ('beam', num_beams > 1)
+          - Deterministic CODES v40 Lawful Emission ('codes_v40' or 'auto' under PAS_LOCK)
+        """
+        from src.core.gluing_operator import LazarusSoftmax
+
+        device = seed_state.device
+        work_state = seed_state.clone().detach().to(device)
+        if work_state.dim() == 1:
+            work_state = work_state.unsqueeze(0)
+
+        eff_beams = min(4, max(1, int(num_beams)))
+        use_beam = (decoding_mode == "beam" or (eff_beams > 1 and decoding_mode not in ("codes_v40",)))
+
+        init_pas_h = (
+            float(pas_h(0, 0.5))
+            if callable(pas_h)
+            else (float(pas_h) if pas_h is not None else None)
+        )
+        prev_pas_val, _, init_zeta = LazarusSoftmax.compute_live_pas_and_drift(
+            work_state, prev_pas_h=init_pas_h
+        )
+        if init_pas_h is not None:
+            prev_pas_val = init_pas_h
+
+        # Beam Search decoding path
+        if use_beam:
+            beam_width = max(2, eff_beams)
+            # Each beam: (score, state_tensor, chars_list, indices_list, conf_list, prev_pas, laz_count)
+            beams = [(0.0, work_state, [], [], [], prev_pas_val, 0)]
+            completed_beams = []
+            last_zeta = init_zeta
+            codes_lawful_any = False
+
+            with torch.no_grad():
+                for step_i in range(max(1, int(max_steps))):
+                    step_temp = float(temperature_schedule_fn(step_i)) if temperature_schedule_fn is not None else float(temperature)
+                    next_candidates = []
+                    for score, b_state, b_chars, b_idxs, b_confs, b_prev_pas, b_laz in beams:
+                        scar = (b_state - work_state) if (hold_unresolved_asymmetry and asymmetry_scar_vector is None) else asymmetry_scar_vector
+                        logits, conf = self.forward(
+                            b_state,
+                            temperature=step_temp,
+                            hold_unresolved_asymmetry=hold_unresolved_asymmetry,
+                            asymmetry_scar_vector=scar,
+                        )
+                        if logits.dim() == 3:
+                            logits = logits.squeeze(1)
+                        elif logits.dim() == 1:
+                            logits = logits.unsqueeze(0)
+                        conf_val = float(conf.mean().item()) if isinstance(conf, torch.Tensor) and not torch.isnan(conf).any() else 0.5
+
+                        mod_logits = logits.clone()
+                        if alphanumeric_only:
+                            mod_logits = self.alphanumeric_syllable_logit_modifier(
+                                step_i, b_state, mod_logits, b_chars, conf_val
+                            )
+                        if logit_modifier_fn is not None:
+                            mod_logits = logit_modifier_fn(step_i, b_state, mod_logits, b_chars, conf_val)
+
+                        filtered = self.filter_logits_top_k_top_p(mod_logits, top_k=top_k, top_p=top_p)
+                        filtered = torch.nan_to_num(filtered, nan=0.0, posinf=40.0, neginf=-40.0).clamp(-40.0, 40.0)
+                        cur_pas_h, ref_prev, cur_zeta = LazarusSoftmax.compute_live_pas_and_drift(
+                            b_state, prev_pas_h=b_prev_pas
+                        )
+                        last_zeta = cur_zeta
+                        reg_inf = LazarusSoftmax.resolve_emission_regime(
+                            cur_pas_h, ref_prev, pas_zeta=cur_zeta, kappa_curv=kappa_curv, glyphlock=glyphlock
+                        )
+                        if reg_inf["codes_v40_lawful"]:
+                            codes_lawful_any = True
+
+                        laz = LazarusSoftmax(dim=-1, temperature=1.0).to(filtered.device)
+                        probs, laz_trig = laz(filtered, cur_pas_h, ref_prev)
+                        safe_probs = torch.nan_to_num(probs[0], nan=0.0, posinf=0.0, neginf=0.0).clamp(min=1e-12)
+                        safe_probs = safe_probs / (safe_probs.sum() + 1e-12)
+                        log_probs = torch.log(safe_probs)
+
+                        k_expand = min(beam_width, safe_probs.numel())
+                        top_lp, top_ids = torch.topk(log_probs, k_expand)
+                        for r_i in range(k_expand):
+                            c_idx = int(top_ids[r_i].item())
+                            lp = float(top_lp[r_i].item())
+                            ch = self._default_char_from_idx(c_idx, vocab_chars)
+                            rep_penalty = 0.8 if (len(b_chars) >= 2 and b_chars[-1] == ch and b_chars[-2] == ch) else 0.0
+                            new_score = score + lp + 0.1 * conf_val - rep_penalty
+                            new_chars = b_chars + [ch]
+                            new_idxs = b_idxs + [c_idx]
+                            new_confs = b_confs + [conf_val]
+                            new_laz = b_laz + (1 if laz_trig else 0)
+
+                            if stop_predicate is not None and stop_predicate(step_i, new_chars, ch):
+                                completed_beams.append((new_score / max(1.0, len(new_chars) ** 0.7), b_state, new_chars, new_idxs, new_confs, cur_pas_h, new_laz))
+                                continue
+
+                            w_row = self.proj.weight[c_idx % self.proj.weight.shape[0]].unsqueeze(0)
+                            feedback = torch.tanh(w_row)
+                            if feedback.shape == b_state.shape:
+                                nxt_state = 0.9 * b_state + 0.1 * feedback
+                            else:
+                                nxt_state = b_state
+                            if jitter_scale > 0.0:
+                                nxt_state = nxt_state + jitter_scale * harvest_honest_jitter(nxt_state.shape, device=nxt_state.device, scaled=True)
+                            if state_step_hook is not None:
+                                nxt_state = state_step_hook(step_i, nxt_state, c_idx, ch, conf_val, mod_logits, new_chars)
+                            next_candidates.append((new_score, nxt_state, new_chars, new_idxs, new_confs, cur_pas_h, new_laz))
+
+                    if not next_candidates:
+                        break
+                    next_candidates.sort(key=lambda item: item[0], reverse=True)
+                    beams = next_candidates[:beam_width]
+                    if len(completed_beams) >= beam_width:
+                        break
+
+            best_pool = completed_beams if completed_beams else beams
+            best_pool.sort(key=lambda item: item[0], reverse=True)
+            _, final_state, out_chars, out_idxs, out_confs, final_pas, final_laz = best_pool[0]
+            avg_conf = sum(out_confs) / max(1, len(out_confs))
+            avg_eng = float(torch.norm(final_state).item())
+            return {
+                "text": "".join(out_chars).strip(),
+                "chars": out_chars,
+                "indices": out_idxs,
+                "final_state": final_state,
+                "avg_confidence": avg_conf,
+                "avg_energy": avg_eng,
+                "lazarus_launches": final_laz,
+                "codes_v40_lawful": codes_lawful_any,
+                "decoding_mode": "beam",
+                "confidences": out_confs,
+                "last_pas_h": final_pas,
+                "last_pas_zeta": last_zeta,
+            }
+
+        # Single-trajectory nucleus / CODES v40 / auto decoding path
+        current_state = work_state
+        prev_state = None
+        out_chars: List[str] = []
+        out_idxs: List[int] = []
+        out_confs: List[float] = []
+        energy_sum = 0.0
+        laz_launches = 0
+        last_zeta = init_zeta
+        codes_lawful_flag = False
+        actual_mode_used = decoding_mode
+
+        with torch.no_grad():
+            for step_i in range(max(1, int(max_steps))):
+                step_temp = float(temperature_schedule_fn(step_i)) if temperature_schedule_fn is not None else float(temperature)
+                scar = (current_state - work_state) if (hold_unresolved_asymmetry and asymmetry_scar_vector is None) else asymmetry_scar_vector
+                logits, conf = self.forward(
+                    current_state,
+                    temperature=step_temp,
+                    hold_unresolved_asymmetry=hold_unresolved_asymmetry,
+                    asymmetry_scar_vector=scar,
+                )
+                if logits.dim() == 3:
+                    logits = logits.squeeze(1)
+                elif logits.dim() == 1:
+                    logits = logits.unsqueeze(0)
+
+                conf_val = float(conf.mean().item()) if isinstance(conf, torch.Tensor) and not torch.isnan(conf).any() else 0.5
+                mod_logits = logits.clone()
+                if alphanumeric_only:
+                    mod_logits = self.alphanumeric_syllable_logit_modifier(
+                        step_i, current_state, mod_logits, out_chars, conf_val
+                    )
+                if logit_modifier_fn is not None:
+                    mod_logits = logit_modifier_fn(step_i, current_state, mod_logits, out_chars, conf_val)
+
+                pas_hint = pas_h(step_i, conf_val) if callable(pas_h) else pas_h
+                c_idx, cur_pas_h, cur_zeta, step_meta = self.decode_step(
+                    logits=mod_logits,
+                    current_state=current_state,
+                    prev_pas_h=prev_pas_val,
+                    prev_state=prev_state,
+                    pas_h_override=pas_hint,
+                    pas_zeta_override=pas_zeta,
+                    kappa_curv=kappa_curv,
+                    glyphlock=glyphlock,
+                    temperature=1.0,
+                    top_p=top_p,
+                    top_k=top_k,
+                    decoding_mode=decoding_mode,
+                    strict_aura_out=strict_aura_out,
+                )
+                prev_pas_val = cur_pas_h
+                last_zeta = cur_zeta
+                if step_meta.get("lazarus_triggered"):
+                    laz_launches += 1
+                if step_meta.get("codes_v40_lawful"):
+                    codes_lawful_flag = True
+                actual_mode_used = step_meta.get("selected_mode", decoding_mode)
+                if c_idx < 0:
+                    break
+
+                ch = self._default_char_from_idx(c_idx, vocab_chars)
+                if stop_predicate is not None and stop_predicate(step_i, out_chars + [ch], ch):
+                    out_chars.append(ch)
+                    out_idxs.append(c_idx)
+                    out_confs.append(conf_val)
+                    energy_sum += float(torch.norm(current_state).item())
+                    break
+
+                out_chars.append(ch)
+                out_idxs.append(c_idx)
+                out_confs.append(conf_val)
+                energy_sum += float(torch.norm(current_state).item())
+
+                prev_state = current_state.clone()
+                w_row = self.proj.weight[c_idx % self.proj.weight.shape[0]].unsqueeze(0)
+                feedback = torch.tanh(w_row)
+                if feedback.shape == current_state.shape:
+                    current_state = 0.9 * current_state + 0.1 * feedback
+                if jitter_scale > 0.0:
+                    current_state = current_state + jitter_scale * harvest_honest_jitter(
+                        current_state.shape, device=current_state.device, scaled=True
+                    )
+                if state_step_hook is not None:
+                    current_state = state_step_hook(step_i, current_state, c_idx, ch, conf_val, mod_logits, out_chars)
+                current_state = torch.nan_to_num(current_state, nan=0.0, posinf=10.0, neginf=-10.0).clamp(-10.0, 10.0)
+
+        avg_conf = sum(out_confs) / max(1, len(out_confs))
+        avg_eng = energy_sum / max(1, len(out_chars))
+        return {
+            "text": "".join(out_chars).strip(),
+            "chars": out_chars,
+            "indices": out_idxs,
+            "final_state": current_state,
+            "avg_confidence": avg_conf,
+            "avg_energy": avg_eng,
+            "lazarus_launches": laz_launches,
+            "codes_v40_lawful": codes_lawful_flag,
+            "decoding_mode": actual_mode_used,
+            "confidences": out_confs,
+            "last_pas_h": prev_pas_val,
+            "last_pas_zeta": last_zeta,
+        }
+
     def generate_response(self, 
                           text_input: str, 
                           context: List[torch.Tensor], 
                           affordance_gradients: Dict[str, float],
                           quantum_state: bool = False,
-                          matrioshka_level: int = 0) -> Tuple[torch.Tensor, Dict]:
+                          matrioshka_level: int = 0,
+                          decoding_mode: str = "auto",
+                          top_p: float = 0.92,
+                          top_k: int = 0,
+                          num_beams: int = 1,
+                          pas_h: Optional[float] = None,
+                          kappa_curv: float = 0.0,
+                          emit_text: bool = False) -> Tuple[torch.Tensor, Dict]:
         """
         Autoregressive generation of diegetic response (now topological).
-        Modulated by advanced physics states (System 2).
+        Modulated by advanced physics states (System 2) and unified decoding
+        (top_p nucleus, topological beam search, or CODES v40 deterministic emission).
         """
         temperature = 1.0
         if quantum_state:
@@ -288,12 +752,33 @@ class ResonanceLarynx(nn.Module):
             
         final_trajectory = torch.cat(generated_states, dim=0)
         
+        decoded_meta = {}
+        if emit_text:
+            decoded_meta = self.decode_sequence(
+                seed_state=seed,
+                max_steps=max_len,
+                temperature=temperature,
+                top_p=top_p,
+                top_k=top_k,
+                num_beams=num_beams,
+                decoding_mode=decoding_mode,
+                pas_h=pas_h,
+                kappa_curv=kappa_curv,
+            )
+
         metrics = {
             "avg_confidence": confidence_sum / max(len(generated_states), 1),
             "length": len(generated_states),
             "temperature_used": temperature,
-            "mode": "CONSTRAINT" if constraint_mode else ("QUANTUM" if quantum_state else "STANDARD")
+            "mode": "CONSTRAINT" if constraint_mode else ("QUANTUM" if quantum_state else "STANDARD"),
+            "decoding_mode": decoded_meta.get("decoding_mode", decoding_mode),
+            "top_p": float(top_p),
+            "num_beams": int(num_beams),
+            "codes_v40_lawful": bool(decoded_meta.get("codes_v40_lawful", False)),
+            "lazarus_launches": int(decoded_meta.get("lazarus_launches", 0)),
         }
+        if emit_text:
+            metrics["decoded_text"] = decoded_meta.get("text", "")
         
         return final_trajectory, metrics
 

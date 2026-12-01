@@ -208,6 +208,20 @@ graph TB
 2. **Latent-Variable Helmholtz Free Energy (`marginalize_latent_free_energy`)**:
    - Computes zero-temperature minimization $E_{\min}(Y, X) = \min_{z \in \mathcal{Z}} E(z, Y, X)$ (Eq. 46) and finite-temperature Helmholtz marginalization $F_\beta(\mathcal{Z}) = -\frac{1}{\beta}\log \sum_{z \in \mathcal{Z}} e^{-\beta E(z, Y, X)}$ (Eq. 47).
 3. **Unified Energy-Based Affordance Coupling (`compute_energy_based_affordance_landscape`)**:
-   - Synthesizes Gibson ecological affordances, the 7 semantic affordance gradients, Takahashi & El Hady spontaneous behavior exit-barrier energies $E(a) = -T \ln(m(a)/\tau_0)$ (`docs/2611.02220v1.pdf`), Friston variational free energy, `StructuralEnergyMonitor`, `CODESConstraintFramework` (GNZ local insertion energy `docs/1701.08105v2.pdf`), `ValenceFunctional`, `EnergyBasedSolitonHealer`, and `ConjugateMomentTransport` (`compute_monge_ampere_ebm_density_loss`).
+   - Synthesizes Gibson ecological affordances, the 7 semantic affordance gradients, Takahashi & El Hady spontaneous behavior exit-barrier energies $E(a) = -T \ln(m(a)/\tau_0)$ (`docs/2611.02220v1.pdf`), Friston variational free energy, `StructuralEnergyMonitor`, `CODESConstraintFramework` (GNZ local insertion energy `docs/1701.08105v2.pdf`), `ValenceFunctional`, `EnergyBasedSolitonHealer`, AeroJEPA-style latent transition energy (`docs/2611.04571v1.pdf`), PROVE perturb-verify-repair self-play dynamics (`docs/2611.05158v1.pdf`), and `ConjugateMomentTransport` (`compute_monge_ampere_ebm_density_loss`).
+
+---
+
+## 10. LegibilityTripwire & Mechanistic Anti-Smuggling Audit
+
+**Source**: [`src/core/legibility_audit.py`](../../../../src/core/legibility_audit.py)
+
+Guards against covert reward-hacking into overly smooth narrative templates ("teleological smuggling") and rich-club crystallization:
+- **Paired Selection-Coherence Correlation**: Records both selected (`1.0`) and rejected (`0.0`) coherence scores into `selection_history` / `coherence_history` so Pearson correlation $|\rho|$ reflects genuine selection bias instead of collapsing on a constant vector, and exposes `self.last_risk`.
+- **Honest Counterfactual Baselines**:
+  - `GyroidicFluxReasoner` (`src/models/gyroid_reasoner.py`) compares post-repair `h` against the actual pre-repair/pre-chordlock snapshot `h_pre_repair` (never `torch.zeros_like(h)`).
+  - `UniversalOrchestrator.check_safety` (`src/core/orchestrator.py`) audits live `current_state` against `_last_pre_flow_state` captured before Ley Line skip-jumps.
+  - `DiegeticPhysicsEngine._train_mimicry` and `_train_mimicry_step` (`src/ui/diegetic_backend.py`) audit `(current_state, seed_state)` and damp mimicry step sizes (`0.5x`) whenever artificial narrative smoothing fires.
+- **Chen-Stein Hypergraph Anomaly & Recursive Generalization**: `audit_hypergraph_stein_degree_anomaly` evaluates vertex-degree heterogeneity via Zhu, Xu & Reinert (`docs/2611.04705v1.pdf`), complementing the recursive-generalization perspective in `docs/AI's Biggest Problem Disappeared Overnight.txt` and cryptographic/topological $(t, n)$ Shamir sharing (`ShamirThresholdSharing`, `NonEulerShamirTopologySharing` in `src/p2p/bonfire_consensus.py`).
 
 

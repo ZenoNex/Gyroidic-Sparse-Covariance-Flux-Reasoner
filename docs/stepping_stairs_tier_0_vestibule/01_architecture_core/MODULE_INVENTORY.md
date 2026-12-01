@@ -34,7 +34,7 @@ Acts as the secure perimeter bridge out of the sandbox. Implements `GLYPHLOCKHan
 **Class**: `ChiralGraphCompiler`, `CompiledArtifact`  
 **Role**: Chirality-based graph compiler translating non-commutative hyper-graphs and Alien Handshake output into executable forms.
 
-Translates asymmetric reasoning graphs, state trajectories, and RP4 void puncture states into concrete, runnable Python scripts, PowerShell/Bash shell automation, and interactive HTML5/Canvas UI widgets. Enforces non-commutative directed topological order ($A \to B \neq B \to A$) and branches execution structure based on spectral chirality $\chi$: entropic high-frequency states ($\chi > 0$) compile to streaming dynamic loops, while negentropic invariant states ($\chi \le 0$) compile to declarative invariant-preserving classes.
+Translates asymmetric reasoning graphs, state trajectories, and RP4 void puncture states into concrete, runnable Python scripts, PowerShell/Bash shell automation, interactive HTML5/Canvas UI widgets, formal Lean 4 proof certificates (`compile_to_lean`, paired with [GyroidicInvariants.lean](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/formal/lean/GyroidicInvariants.lean)), and strictly typed TypeScript pipelines (`compile_to_typescript`, paired with [gyroidic_contracts.ts](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/ts/gyroidic_contracts.ts)). Enforces non-commutative directed topological order ($A \to B \neq B \to A$) and branches execution structure based on spectral chirality $\chi$: entropic high-frequency states ($\chi > 0$) compile to streaming dynamic loops, while negentropic invariant states ($\chi \le 0$) compile to declarative invariant-preserving classes.
 
 ---
 
@@ -95,7 +95,7 @@ Accelerated second-order differential operator, trajectory solver, and hardware 
 
 **Down-the-Chain Lineage (Descendants & External Interfaces)**:
 - [`src/core/__init__.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/__init__.py#L65-L115): Canonical export for all system consumers.
-- [`src/ui/diegetic_backend.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/diegetic_backend.py#L8287-L8337): Exposes live REST endpoints `POST /api/curvature/hessian_8x8` and `POST /api/trajectory/decombine_8x8`.
+- [`src/ui/diegetic_http_handler.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/diegetic_http_handler.py#L2522-L2560): Exposes live REST endpoints `POST /api/curvature/hessian_8x8` and `POST /api/trajectory/decombine_8x8`.
 - [`tests/02_math_physics_topology/test_hessian_8x8_ledger.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/tests/02_math_physics_topology/test_hessian_8x8_ledger.py): Automated test suite verifying spectral eigensystems, Bouligand kinks, cyclotomics, Coxeter chamber invariance, and trajectory decombination.
 - [`OPEN_QUESTIONS.md`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/05_implementation_and_guides/OPEN_QUESTIONS.md): Formalizes Phase 12 Philosophical Questions regarding Inversion Asymmetry, Non-Orientable Klein Bottlenecks, and Bouligand Epistemic Friction.
 
@@ -667,7 +667,7 @@ Implements mechanical yield criteria as differentiable PyTorch projections:
 ---
 
 ### [`spectral_coherence_repair.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/spectral_coherence_repair.py)
-**Classes**: `SpectralCoherenceRepair`  
+**Classes & Helpers**: `apply_energy_based_stabilization`, `SpectralCoherenceCorrector`, `BezoutCoefficientRefresh`, `SpectralSpeculationEngine`  
 **Role**: Detects and repairs Moiré pattern artifacts and spectral band-energy imbalances across prime-frequency oscillator channels, restoring harmonic phase coherence.
 
 ---
@@ -2863,7 +2863,8 @@ Temporal multimodal stream parser extracting keyframe visual patches and synchro
 - **`src/core/five_gate_pipeline.py`**: `SearchGate`, `ConfabulationDetector` — epistemic verification gates detecting unsupported confabulation drift before emission.
 - **`src/core/garden_statistical_attractors.py`**: `HealthMetricType`, `HealthMetric` — typed diagnostic health telemetry descriptors for Garden attractor basins.
 - **`src/core/gdpo_normalization.py`**: `SignalSovereignty` — preserves channel-wise signal variance against group normalization flattening.
-- **`src/core/gluing_operator.py`**: `LazarusSoftmax` — non-collapsing temperature-adaptive softmax preventing logit underflow/overflow across Klein throat transitions.
+- **`src/core/gluing_operator.py`**: `LazarusSoftmax` — exponential stabilization (`logits - max`) paired with structural transition detection (`(delta_pas > 0.3) and (current_pas_h >= 3/11)` across Klein throat transitions; does not take a softmax temperature parameter).
+- **`src/core/honest_jitter.py`**: `honest_multinomial`, `harvest_honest_jitter` — hardware-grounded Weyl / Gumbel-Max stochastic sampling used by [`diegetic_backend.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/diegetic_backend.py) and [`voxelboxter_simulation.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py) instead of greedy `argmax` token stepping.
 - **`src/core/huffman_entropy.py`**: `HuffmanEntropyCodec`, `HuffmanNode` — Canonical Huffman prefix coding, Shannon entropy computation, run-length bitstream compression.
 - **`src/core/invariants.py`**: `CatalanBranchingInvariant` — verifies that hierarchical dyadic bifurcation spectra match the normalized Catalan distribution $p_n \propto C_n / 4^n$.
 - **`src/core/non_dual_coin.py`**: `ChernSimonsValidator` — validates topological proof-of-honesty holonomy before `TripsodicLedger` minting.

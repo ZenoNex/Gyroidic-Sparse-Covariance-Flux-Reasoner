@@ -46,8 +46,9 @@ class DAQUFOperator(nn.Module):
         self.fossil_margin = fossil_margin
         self.persistence_threshold = persistence_threshold
         
-        # 2. Contradiction state (Load includes mischief leaks)
+        # 2. Contradiction state (Load includes mischief leaks; deprivation_filter_load isolates external structural pruning)
         self.register_buffer('contradiction_load', torch.zeros(num_fossils, device=device))
+        self.register_buffer('deprivation_filter_load', torch.zeros(num_fossils, device=device))
         self.register_buffer('diegetic_cost', torch.zeros(num_fossils, device=device))
         self.register_buffer('gap_stability', torch.zeros(num_fossils, device=device))
         
@@ -69,12 +70,17 @@ class DAQUFOperator(nn.Module):
         mischief_boost: Optional[torch.Tensor] = None,
         valence: Optional[torch.Tensor] = None,
         input_state: Optional[torch.Tensor] = None,
+        is_external_deprivation: bool = False,
     ):
         """
         (f_i) = sum(I(Phi(f_i) = bot)) + PlayMutation + Valence
+        Separates internal/developmental friction scars from asymmetric external filtering deprivation:
+        when is_external_deprivation=True, the bottleneck is recorded in deprivation_filter_load
+        and is NOT celebrated as a "Good Bug" mischief reward.
         """
         # Load includes standard failures
-        load = failures.detach().clone()
+        target_dev = self.contradiction_load.device
+        load = failures.detach().clone().to(target_dev)
         
         if input_state is not None and hasattr(self, 'fossils') and self.fossils is not None:
             try:
@@ -84,20 +90,23 @@ class DAQUFOperator(nn.Module):
             except Exception:
                 pass
 
-        # Mischief boost rewards "Good Bugs"
-        if mischief_boost is not None:
-            mb = mischief_boost.detach()
+        # Mischief boost rewards "Good Bugs" ONLY when the bottleneck is local developmental friction,
+        # never when it is external asymmetric filtering / deprivation.
+        if mischief_boost is not None and not is_external_deprivation:
+            mb = mischief_boost.detach().to(target_dev)
             if mb.shape != load.shape:
                 mb = mb.mean().expand_as(load)
             load = load + mb
             
         # Valence amplifies the load based on training hunger
         if valence is not None:
-            val = valence.detach()
+            val = valence.detach().to(target_dev)
             if val.shape != load.shape:
                 val = val.mean().expand_as(load)
             load = load * (1.0 + val)
             
+        if is_external_deprivation:
+            self.deprivation_filter_load += load
         self.contradiction_load += load
         self.diegetic_cost += load
         self.tau += 1.0
@@ -111,7 +120,8 @@ class DAQUFOperator(nn.Module):
 
     def quantize_fossils(self) -> Tuple[torch.Tensor, torch.Tensor]:
         """Lattice Z^d with energy constraint. Error is memory."""
-        f_low = torch.mm(self.fossils, self.Q_proj)
+        q_proj = self.Q_proj.to(self.fossils.device)
+        f_low = torch.mm(self.fossils, q_proj)
         scale = 1.0 / (self.epsilon_q + 1e-8)
         Q_f_raw = torch.round(f_low * scale)
         
@@ -119,7 +129,7 @@ class DAQUFOperator(nn.Module):
         constraint_mask = (Q_norm > self.epsilon_q).float()
         Q_f = Q_f_raw * (1.0 - constraint_mask) + (Q_f_raw / Q_norm * self.epsilon_q) * constraint_mask
         
-        f_rec = torch.mm(Q_f, self.Q_proj.t())
+        f_rec = torch.mm(Q_f, q_proj.t())
         Delta_q = self.fossils - f_rec
         return Q_f, Delta_q
 
@@ -166,9 +176,15 @@ class DAQUFOperator(nn.Module):
         mischief = results.get('mischief_scores', None)
         energy_gaps = results.get('energy_gaps', None)
         valence = results.get('valence', None)
+        is_external_deprivation = bool(results.get('is_external_deprivation', False))
         
-        # 1. Update Unknowledge Load (Valence-weighted)
-        self.update_unknowledge_contradiction(failures, mischief_boost=mischief, valence=valence)
+        # 1. Update Unknowledge Load (Valence-weighted, separating external deprivation from good-bug mischief)
+        self.update_unknowledge_contradiction(
+            failures,
+            mischief_boost=mischief,
+            valence=valence,
+            is_external_deprivation=is_external_deprivation,
+        )
         
         # 2. Select fossils (Highest contradiction = Highest unknowledge soliton)
         max_load = self.contradiction_load.max()
@@ -180,11 +196,11 @@ class DAQUFOperator(nn.Module):
         # 4. Quantize
         Q_f, Delta_q = self.quantize_fossils()
         
-        # 5. Speculate
+        # 5. Speculate (suppress mischief celebration when external deprivation filter is active)
         persistence = self.speculate_persistence(
             flux_scores, 
             energy_gaps=energy_gaps, 
-            mischief_scores=mischief
+            mischief_scores=None if is_external_deprivation else mischief
         )
         
         return {
@@ -193,7 +209,9 @@ class DAQUFOperator(nn.Module):
             'Delta_q': Delta_q,
             'persistence': persistence,
             'love': self.L,
-            'tau': self.tau
+            'tau': self.tau,
+            'deprivation_filter_load': self.deprivation_filter_load.clone(),
+            'fossil_origin': 'EXTERNAL_STRUCTURAL_FILTER' if is_external_deprivation else 'LOCAL_DEVELOPMENTAL_SCAR',
         }
 
     def check_invariants(self, original_L: torch.Tensor):

@@ -613,6 +613,11 @@ class GyroidicFluxReasoner(nn.Module):
         # Uses saturated polynomial gates and trust-based selection
         raw_residues = self.embedder.compute_expected_residues(residue_distributions) # [batch, K, D]
         
+        # Snapshot pre-repair/pre-chordlock state as the honest unselected baseline
+        # for LegibilityTripwire so coherence gap measures genuine repair smoothing
+        # instead of artificially comparing against a zero tensor.
+        h_pre_repair = h.detach().clone()
+
         # PHASE 1 REPAIR: Apply garbled output fixes
         
         # 1. Spectral Coherence Correction (fix consonant clustering)
@@ -846,7 +851,7 @@ class GyroidicFluxReasoner(nn.Module):
         # Explicit enforcement: We lock the Logic Lattice tighter in Seriousness mode
         # This transforms the KAGH Soft Saturated Gates into hard conformal meshes
         if regime == "SERIOUSNESS":
-             residue_distributions = self.soft_gates.apply_soft_saturation(residue_distributions, pas_h_val=1.0)
+            residue_distributions = self.soft_gates.apply_soft_saturation(residue_distributions, pas_h=1.0)
 
         
         # Check for symbolic failure/conflict OR budget violation
@@ -939,12 +944,14 @@ class GyroidicFluxReasoner(nn.Module):
                 # Normalize aborts (5 is threshold, so 5 -> 1.0)
                 instability_severity = min(1.0, total_aborts / 5.0)
             
-            # Evaluate legibility
-            # Assuming h is the selected embedding. For rejected, we could use a random tensor or an unselected draft.
-            # Here, we use h as selected and a zero tensor as rejected for the sake of the tripwire.
+            # Evaluate legibility against the actual pre-repair/pre-chordlock state
+            # rather than an artificial zero tensor so coherence_gap measures genuine
+            # narrative over-smoothing introduced by repair or selection.
+            h_sel = h.squeeze(1) if h.dim() == 3 else h
+            h_rej = h_pre_repair.squeeze(1) if h_pre_repair.dim() == 3 else h_pre_repair
             legibility_audit = self.legibility_tripwire(
-                selected_embeddings=h.squeeze(1) if h.dim() == 3 else h,
-                rejected_embeddings=torch.zeros_like(h.squeeze(1) if h.dim() == 3 else h)
+                selected_embeddings=h_sel,
+                rejected_embeddings=h_rej
             )
             
             # Veto Subspace: evaluate recovery lattice

@@ -420,14 +420,22 @@ class CatalanAssociahedronEntropy(nn.Module):
         Computes the Segner-Catalan non-associative binary tree convolution of two latent states:
             (u *_C v)_n = sum_{k=0}^{n} w_{n,k} * u_k * v_{n-k}
         where w_{n,k} = (C_k * C_{n-k}) / C_{n+1} are the normalized Segner split weights.
+        Uses a single O(D) log-Catalan ladder to avoid O(D^2) redundant calls and float64 overflow.
         """
+        from src.core.invariants import log_catalan_number
         orig_shape = left_state.shape
         u = left_state.reshape(-1, orig_shape[-1])
         v = right_state.reshape(-1, orig_shape[-1])
         D = u.shape[-1]
+        log_cats = torch.tensor(
+            [log_catalan_number(k) for k in range(D + 1)],
+            device=u.device,
+            dtype=torch.float64,
+        )
         out = torch.zeros_like(u)
         for n in range(D):
-            w = segner_catalan_weights(n + 1, device=u.device, dtype=u.dtype)  # [n + 1]
+            log_w = log_cats[:n + 1] + torch.flip(log_cats[:n + 1], dims=[0]) - log_cats[n + 1]
+            w = torch.softmax(log_w, dim=0).to(dtype=u.dtype)
             u_slice = u[:, :n + 1]
             v_slice = torch.flip(v[:, :n + 1], dims=[-1])
             out[:, n] = torch.sum(w.unsqueeze(0) * u_slice * v_slice, dim=-1)

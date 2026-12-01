@@ -1292,6 +1292,12 @@ class SovereignConversationalIngestor:
         
         while True:
             try:
+                if self.engine is not None and (
+                    getattr(self.engine, '_is_processing', False)
+                    or (hasattr(self.engine, '_user_request_pending') and self.engine._user_request_pending.is_set())
+                ):
+                    time.sleep(2.0)
+                    continue
                 # 1. Check Valence (Hunger for new nutrients)
                 baseline_idle = 300 # 5 minutes default between heavy background drips
                 sleep_interval = max(backoff_interval, baseline_idle)

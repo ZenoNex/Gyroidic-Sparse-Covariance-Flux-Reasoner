@@ -115,12 +115,15 @@ class LeontiefGovernor(nn.Module):
             Spectral radius as a float.
         """
         with torch.no_grad():
-            try:
-                eigenvalues = torch.linalg.eigvals(A)
-                rho = eigenvalues.abs().max().item()
-            except Exception:
-                # Fallback: use Frobenius norm as upper bound
-                rho = torch.norm(A, p='fro').item() / math.sqrt(self.state_dim)
+            from src.core.hardware_monitor import has_compute_affordance, ComputeAffordanceType
+            if self.state_dim <= 64 and has_compute_affordance(ComputeAffordanceType.ALGORITHMIC):
+                try:
+                    eigenvalues = torch.linalg.eigvals(A)
+                    rho = eigenvalues.abs().max().item()
+                except Exception:
+                    rho = torch.norm(A, p='fro').item() / math.sqrt(max(1, self.state_dim))
+            else:
+                rho = torch.norm(A, p='fro').item() / math.sqrt(max(1, self.state_dim))
         return rho
 
     def compute_leontief_inverse(

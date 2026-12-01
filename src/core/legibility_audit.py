@@ -147,19 +147,32 @@ class LegibilityTripwire(nn.Module):
         else:
             rejected_coherence = torch.tensor(0.0, device=device)
         
-        # Update history
-        ptr = self.history_ptr.item()
+        # Update history with BOTH selected (1.0) and rejected (0.0) observations so
+        # Pearson correlation between selection and narrative coherence has real variance
+        # instead of collapsing to NaN -> 0.00 on a constant-1.0 vector.
+        ptr = int(self.history_ptr.item())
         window = self.selection_history.shape[0]
         
         self.selection_history[ptr % window] = 1.0  # Selected
         self.coherence_history[ptr % window] = selected_coherence.detach()
-        self.history_ptr += 1
+        ptr += 1
+        if rejected_embeddings.shape[0] > 0:
+            self.selection_history[ptr % window] = 0.0  # Rejected
+            self.coherence_history[ptr % window] = rejected_coherence.detach()
+            ptr += 1
+        self.history_ptr.fill_(ptr)
         
-        # Compute correlation
-        if self.history_ptr >= window:
-            stacked = torch.stack([self.selection_history, self.coherence_history])
-            correlation = torch.corrcoef(stacked)[0, 1]
-            if torch.isnan(correlation):
+        # Compute correlation once at least 4 paired samples exist (or full window)
+        filled = min(ptr, window)
+        if filled >= 4:
+            sel_slice = self.selection_history[:filled]
+            coh_slice = self.coherence_history[:filled]
+            if sel_slice.std() > 1e-8 and coh_slice.std() > 1e-8:
+                stacked = torch.stack([sel_slice, coh_slice])
+                correlation = torch.corrcoef(stacked)[0, 1]
+                if torch.isnan(correlation):
+                    correlation = torch.tensor(0.0, device=device)
+            else:
                 correlation = torch.tensor(0.0, device=device)
         else:
             correlation = torch.tensor(0.0, device=device)
@@ -179,6 +192,7 @@ class LegibilityTripwire(nn.Module):
         
         # Warning condition: High coherence gap AND/OR correlation OR artificial crystallization/fracture
         coherence_gap = selected_coherence - rejected_coherence
+        self.last_risk = float(max(0.0, coherence_gap.item()))
         is_warning = (coherence_gap > self.warning_threshold) or (correlation.abs() > 0.5) or is_crystallized or is_fractured
         
         if is_warning:

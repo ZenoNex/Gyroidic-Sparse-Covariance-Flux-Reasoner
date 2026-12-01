@@ -1896,7 +1896,7 @@ This ensures the architecture can fluctuate along a threshold of metastability w
 
 ## 47. Sinkhorn-Knopp Optimal Transport (originally Topological Surgery & Earth Mover's Transition)
 
-When the state crosses from one meaning polytope $P_\alpha$ to another $P_\beta$ via the CRT residues in `ZeitgeistRouter`, the transition cost is mathematically modeled via the **Wasserstein Metric (historically Earth Mover's Distance)** representing optimal transport of the continuous probability density over the manifolds, computed efficiently using standard Sinkhorn-Knopp iterations.
+When the state crosses from one meaning polytope $P_\alpha$ to another $P_\beta$ via the CRT residues tracked by `ZeitgeistRouter`, the transition transport cost is mathematically modeled via the **Wasserstein Metric (historically Earth Mover's Distance)** representing optimal transport of the continuous probability density over the manifolds, computed using Sinkhorn-Knopp / Birkhoff projections in [`src/core/birkhoff_projection.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/birkhoff_projection.py), [`src/core/speculative_coprime_gate.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/speculative_coprime_gate.py), and [`src/models/modular_attention.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/modular_attention.py).
 
 $$ W_1(\mu_\alpha, \mu_\beta) = \inf_{\gamma \in \Gamma(\mu_\alpha, \mu_\beta)} \int_{\mathcal{M} \times \mathcal{M}} d(x, y) \, d\gamma(x, y) $$
 
@@ -1913,7 +1913,7 @@ To prevent the **Cayley Cubic** singularity from destabilizing deep topological 
 
 $$ x_{\text{lp}} = \frac{x}{\|x\|} \cdot \log(\|x\| + 1) $$
 
-This formal shift maps exponential zoom coefficients directly into additive steps. The `ZeitgeistRouter` invokes this conformal map exclusively during high `grazing_pressure`, returning to purely Euclidean evaluations during serene `interior` walks.
+This formal shift maps exponential zoom coefficients directly into additive steps. In [`src/core/zeitgeist_router.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/zeitgeist_router.py), `ZeitgeistRouter` invokes hyperspherical inversion when crossing critical `BoundaryState` conditions (`undefined` / critical boundary regimes, recorded as `hyperspherical_inversion_applied`), returning to non-inverted evaluations during serene `interior` walks, while [`src/optimization/muon_hybrid.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/optimization/muon_hybrid.py) applies wheel/L'Hôpital divide-by-zero boundary guards during matrix orthogonalization.
 
 ## 50. Fractional Anisotropic FBM Erosion (Geological Memory)
 
@@ -1944,9 +1944,9 @@ This additive bias forces the transformer core to physically "feel" geometric ch
 ## 52. Picture Gallery Conformal Warping (Saturated Hard Locking)
 
 Under the dictates of **The Picture Gallery Metaphor**, local symbolic logic must remain geometrically "square" even as the encompassing system logic warps into contradictory shapes. 
-The system triggers a direct lock in `gyroid_reasoner.py` using the `SaturatedQuantizer`. By snapping $\text{PAS}_h = 1.0$, the continuous B-splines rigidly map to exact threshold limits:
+The system triggers a conformal lock in [`src/models/gyroid_reasoner.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/gyroid_reasoner.py) via `SoftSaturatedGates.apply_soft_saturation(residue_distributions, pas_h=1.0)` (distinct from `SaturatedQuantizer` in [`src/surrogates/kagh_networks.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/surrogates/kagh_networks.py)). By snapping $\text{PAS}_h = 1.0$, continuous distributions sharpen toward exact threshold limits before `argmax` CRT majority extraction:
 
-$$ r_{\text{locked}} \leftarrow \operatorname{SaturatedQuantizer}\Big(r_{\text{soft}}, \text{levels}=64\Big) $$
+$$ r_{\text{locked}} \leftarrow \operatorname{SoftSaturatedGates.apply\_soft\_saturation}\Big(r_{\text{soft}}, \text{pas\_h}=1.0\Big) $$
 
 This isolates symbolic nodes from non-Euclidean environmental stretching (`SERIOUSNESS` operation), preserving perfect internal logical integrity.
 

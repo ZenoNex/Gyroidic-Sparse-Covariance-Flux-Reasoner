@@ -300,6 +300,25 @@ class SpectralCoherenceCorrector(nn.Module):
         
         # Compute spectral bands
         soliton_band, ergodic_band = self.compute_spectral_bands(signal)
+
+        # Dual-Real Hermitian FFT + L'Hopital Tsallis-Renyi curvature audit across both bands
+        try:
+            from src.core.invariants import (
+                compute_dual_real_bluestein_fft,
+                compute_tsallis_renyi_lhopital_curvature,
+            )
+            dual_fft = compute_dual_real_bluestein_fft(
+                soliton_band.detach().flatten(1),
+                ergodic_band.detach().flatten(1),
+            )
+            spec_power = (dual_fft["spec_a"].abs() ** 2 + dual_fft["spec_b"].abs() ** 2).mean(dim=0)
+            self.last_dual_band_spectral_metrics = {
+                "fft_path": dual_fft["fft_path"],
+                "length": dual_fft["length"],
+                **compute_tsallis_renyi_lhopital_curvature(spec_power, q=0.95),
+            }
+        except Exception:
+            pass
         
         # Update energy tracking
         self.soliton_energy = torch.norm(soliton_band).detach()

@@ -54,10 +54,13 @@ class AntiScalingMonitor(nn.Module):
         t = torch.arange(self.window_size, dtype=torch.float32)
         
         def get_slope(y):
-            # Centered x and y
+            # Centered x and y; return 0.0 for degenerate window_size <= 1
             t_centered = t - t.mean()
             y_centered = y - y.mean()
-            slope = (t_centered * y_centered).sum() / (t_centered**2).sum()
+            denom = (t_centered**2).sum()
+            if denom.item() <= 1e-12:
+                return 0.0
+            slope = (t_centered * y_centered).sum() / denom
             return slope.item()
             
         grad_slope = get_slope(self.grad_norm_history)

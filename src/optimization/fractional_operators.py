@@ -161,20 +161,21 @@ def frac_apply(
     else:
         mv_func = M
         
-    # Perform Lanczos
+    # Perform Lanczos (cap Krylov subspace steps under constrained affordance)
+    from src.core.hardware_monitor import has_compute_affordance, ComputeAffordanceType
+    if not has_compute_affordance(ComputeAffordanceType.ALGORITHMIC):
+        k_steps = min(k_steps, 4)
     Q, T = lanczos_iteration(mv_func, v, k=k_steps)
-    
+
     # Evaluate f(T) = T^alpha on small kxk matrix
-    # T is symmetric tridiagonal -> eigendecomposition is cheap
-    eigvals, eigvecs = torch.linalg.eigh(T)
-    
-    # Apply function to eigenvalues: lambda^alpha
-    # Handle negative eigenvalues via complex absolute or clamp?
-    # Hamiltonian dynamics usually implies PSD M.
-    eigvals_frac = torch.pow(torch.clamp(eigvals, min=1e-6), alpha)
-    
-    # f(T) = V diag(f(lam)) V^T
-    f_T = eigvecs @ torch.diag(eigvals_frac) @ eigvecs.T
+    # T is symmetric tridiagonal -> eigendecomposition is cheap when k_steps is small
+    if T.shape[-1] <= 32:
+        eigvals, eigvecs = torch.linalg.eigh(T)
+        eigvals_frac = torch.pow(torch.clamp(eigvals, min=1e-6), alpha)
+        f_T = eigvecs @ torch.diag(eigvals_frac) @ eigvecs.T
+    else:
+        diag_frac = torch.pow(torch.clamp(torch.diagonal(T), min=1e-6), alpha)
+        f_T = torch.diag(diag_frac)
     
     # Result approximation: ||v|| * Q * f(T) * e_1
     beta = torch.norm(v)

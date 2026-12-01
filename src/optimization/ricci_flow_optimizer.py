@@ -209,21 +209,33 @@ class RicciFlowOptimizer(Optimizer):
                 
                 # Channel B (Non-Commutative): True structural torsion via Gasket
                 # We use outer product to form a covariance metric if p is 1D
-                if p.dim() == 0:
+                if p.dim() == 0 or p.numel() == 0:
                     d_p = grad_pressure
                 elif p.dim() == 1:
-                    flux_cov = torch.outer(p, p)
-                    seam_tension = self.split_beam.compute_chern_simons_tension(flux_cov, seam_width)
+                    if p.numel() <= 256 and has_compute_affordance(ComputeAffordanceType.ALGORITHMIC) and has_headroom():
+                        flux_cov = torch.outer(p, p)
+                        seam_tension = self.split_beam.compute_chern_simons_tension(flux_cov, seam_width)
+                    else:
+                        a_diag = p * p
+                        da = torch.zeros_like(a_diag)
+                        if a_diag.numel() > 1:
+                            da[:-1] = a_diag[1:] - a_diag[:-1]
+                        seam_tension = (a_diag * da + a_diag ** 3) * seam_width
                     d_p = grad_pressure + seam_tension
                 elif p.dim() >= 2:
-                    # Flatten into square matrices if possible, else use covariance
-                    if p.shape[-1] == p.shape[-2]:
-                        flux_cov = p
-                    else:
+                    # Flatten into square matrices if possible, else gate O(rows^2) covariance on affordance & size
+                    use_cov = max(p.shape[-2:]) <= 256 and has_compute_affordance(ComputeAffordanceType.ALGORITHMIC) and has_headroom()
+                    if p.shape[-1] == p.shape[-2] and use_cov:
+                        seam_tension = self.split_beam.compute_chern_simons_tension(p, seam_width)
+                    elif p.shape[-1] != p.shape[-2] and use_cov:
                         flux_cov = torch.matmul(p, p.transpose(-1, -2))
-                        
-                    # Compute exact Chern-Simons Gasket tension through TailSlayer hardware sync
-                    seam_tension = self.split_beam.compute_chern_simons_tension(flux_cov, seam_width)
+                        seam_tension = self.split_beam.compute_chern_simons_tension(flux_cov, seam_width)
+                    else:
+                        a_diag = torch.diagonal(p, dim1=-2, dim2=-1) if p.shape[-1] == p.shape[-2] else torch.sum(p * p, dim=-1)
+                        da = torch.zeros_like(a_diag)
+                        if a_diag.shape[-1] > 1:
+                            da[..., :-1] = a_diag[..., 1:] - a_diag[..., :-1]
+                        seam_tension = (a_diag * da + a_diag ** 3) * seam_width
                     
                     if p.shape[-1] == p.shape[-2]:
                         # Diagonal tension twist

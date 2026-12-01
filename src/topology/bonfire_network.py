@@ -66,27 +66,45 @@ class BonfireNetwork:
             except Exception:
                 self.peers = []
 
-    def _save_peers(self):
-        """Saves current peer list to disk."""
+    def _save_peers_snapshot(self, peers_snapshot: List[str]):
+        """Atomically writes a peer-list snapshot to disk without holding self.lock."""
         try:
-            with open(PEERS_FILE, "w") as f:
-                json.dump({"peers": self.peers}, f, indent=4)
+            tmp_file = PEERS_FILE + ".tmp"
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump({"peers": peers_snapshot}, f, indent=4)
+            os.replace(tmp_file, PEERS_FILE)
         except Exception as e:
             print(f"[BONFIRE] Failed to save peers: {e}")
 
+    def _save_peers(self):
+        """Saves current peer list to disk safely."""
+        with self.lock:
+            peers_snapshot = list(self.peers)
+        self._save_peers_snapshot(peers_snapshot)
+
     def add_peer(self, url: str):
+        added = False
+        peers_snapshot: List[str] = []
         with self.lock:
             if url not in self.peers and url != self.local_url:
                 self.peers.append(url)
-                self._save_peers()
-                print(f"[BONFIRE] Added nomadic ring peer: {url}")
+                peers_snapshot = list(self.peers)
+                added = True
+        if added:
+            self._save_peers_snapshot(peers_snapshot)
+            print(f"[BONFIRE] Added nomadic ring peer: {url}")
 
     def remove_peer(self, url: str):
+        removed = False
+        peers_snapshot: List[str] = []
         with self.lock:
             if url in self.peers:
                 self.peers.remove(url)
-                self._save_peers()
-                print(f"[BONFIRE] Removed peer: {url}")
+                peers_snapshot = list(self.peers)
+                removed = True
+        if removed:
+            self._save_peers_snapshot(peers_snapshot)
+            print(f"[BONFIRE] Removed peer: {url}")
 
     def _background_loop(self):
         """Background loop to periodically coordinate with peers without blocking the reasoner."""

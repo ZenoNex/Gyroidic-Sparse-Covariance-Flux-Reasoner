@@ -184,3 +184,81 @@ class TestDyadFossilizerAgentSmithHuffman:
 
         restored = fossilizer.decompress_payload_huffman(packed, meta)
         assert restored == symbols
+
+
+class TestFenwickInterleavedRansBluesteinAndTsallisLHopital:
+    """Verifies 53-bit Fenwick AC, K-lane interleaved rANS + LUT, Bluestein/Mixed-Radix FFT, Tsallis-Renyi L'Hopital, and Small-Model-Trap dispatch."""
+
+    def test_fenwick_arithmetic_coder_bit_exact_roundtrip(self):
+        from src.core.huffman_entropy import HuffmanEntropyCodec
+
+        symbols = [5, 2, 5, 1, 9, 5, 2, 0, 5, 3, 5, 1, 7, 5, 2, 5] * 4
+        packed, meta = HuffmanEntropyCodec.encode_predictive_arithmetic(symbols, online_adapt=True)
+        assert meta["fenwick_53bit_safe"] is True
+        decoded = HuffmanEntropyCodec.decode_predictive_arithmetic(packed, meta)
+        assert decoded == symbols
+
+    def test_interleaved_rans_64_lanes_and_crt_lut_roundtrip(self):
+        from src.core.huffman_entropy import HuffmanEntropyCodec
+
+        symbols = [(i * 7 + 3) % 31 for i in range(180)]
+        lane_states, meta = HuffmanEntropyCodec.encode_interleaved_rans(symbols, num_lanes=64)
+        assert len(lane_states) == 64
+        decoded = HuffmanEntropyCodec.decode_interleaved_rans(lane_states, meta)
+        assert decoded == symbols
+
+        ch_states, crt_meta = HuffmanEntropyCodec.encode_rans_crt_channels(symbols, moduli=(5, 7, 11))
+        crt_decoded = HuffmanEntropyCodec.decode_rans_crt_channels(ch_states, crt_meta)
+        assert crt_decoded[5] == [s % 5 for s in symbols]
+        assert crt_decoded[7] == [s % 7 for s in symbols]
+
+    def test_dual_real_mixed_radix_576_and_prime_bluestein_fft_parity(self):
+        from src.core.invariants import compute_dual_real_bluestein_fft
+
+        # Mixed-radix 576 = 64 x 9 dual-real Hermitian packing
+        ha_576 = torch.sin(torch.linspace(0.0, 12.0, 576))
+        hb_576 = torch.cos(torch.linspace(0.0, 7.5, 576))
+        res_576 = compute_dual_real_bluestein_fft(ha_576, hb_576)
+        assert res_576["fft_path"] == "mixed_radix_64x9"
+        assert torch.allclose(res_576["spec_a"], torch.fft.rfft(ha_576), atol=1e-3)
+        assert torch.allclose(res_576["spec_b"], torch.fft.rfft(hb_576), atol=1e-3)
+
+        # Prime length T = 97 exact Bluestein Chirp-Z transform
+        ha_97 = torch.linspace(-1.0, 1.5, 97)
+        hb_97 = torch.sin(torch.linspace(0.0, 5.0, 97))
+        res_97 = compute_dual_real_bluestein_fft(ha_97, hb_97)
+        assert res_97["fft_path"] == "bluestein_chirp_z"
+        assert torch.allclose(res_97["spec_a"], torch.fft.rfft(ha_97), atol=1e-3)
+        assert torch.allclose(res_97["spec_b"], torch.fft.rfft(hb_97), atol=1e-3)
+
+    def test_tsallis_renyi_lhopital_curvature_and_alexander_wild_embedding(self):
+        from src.core.invariants import compute_tsallis_renyi_lhopital_curvature
+        from src.topology.alexander_wild_embedding import AlexanderWildEmbeddingOperator
+
+        probs = torch.tensor([0.5, 0.25, 0.125, 0.125])
+        # Near q -> 1 limit: L'Hopital recovers Shannon H1 = 1.75 bits with finite varentropy
+        lim_res = compute_tsallis_renyi_lhopital_curvature(probs, q=1.0)
+        assert lim_res["lhopital_limit_active"] is True
+        assert abs(lim_res["shannon_entropy_bits"] - 1.75) < 1e-4
+        assert abs(lim_res["tsallis_entropy_bits"] - 1.75) < 1e-4
+        assert lim_res["varentropy_bits2"] > 0.0
+
+        # Curved manifold q = 0.8 (lambda = 0.2): R_{1-lambda} matches H1 + (lambda ln2 / 2) Var + O(lambda^2)
+        curv_res = compute_tsallis_renyi_lhopital_curvature(probs, q=0.8)
+        assert curv_res["lhopital_limit_active"] is False
+        assert abs(curv_res["renyi_entropy_bits"] - curv_res["renyi_lhopital_order1_bits"]) < 0.05
+
+        op = AlexanderWildEmbeddingOperator(dim=16)
+        rep = op(torch.ones(2, 16) * 0.4, spatial_gap=1e-6, hyperbolic_shear=0.4)
+        assert "tsallis_renyi_lhopital" in rep.diagnostics
+        assert rep.diagnostics["tsallis_renyi_lhopital"]["lhopital_limit_active"] is True
+
+    def test_small_model_trap_dispatch_recommendation(self):
+        from src.core.hardware_monitor import compute_dispatch_stack_recommendation
+
+        small = compute_dispatch_stack_recommendation(num_params=33_000_000, num_vectors=64, num_rans_lanes=1)
+        assert small["recommended_backend"] == "CPU_SIMD"
+
+        large = compute_dispatch_stack_recommendation(num_params=600_000_000, num_vectors=20_000, num_rans_lanes=64)
+        assert large["recommended_backend"] in ("GPU_KERNEL_FUSED_RANS", "GPU_KERNEL_FUSED", "CPU_SIMD")
+        assert "est_cpu_ms" in large and "est_gpu_ms" in large

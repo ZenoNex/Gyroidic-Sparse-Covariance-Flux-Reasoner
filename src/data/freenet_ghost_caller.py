@@ -139,29 +139,21 @@ class FreenetGhostCaller:
                 
                 encrypted_state = refusal_filter(current_state, encrypted_state, pas_h, betti_0)
                 
-                # 3. Decode the Encrypted State via ResonanceLarynx and Audience Expressivity
+                # 3. Decode the Encrypted State via ResonanceLarynx (top_p nucleus + live PAS_h / LazarusSoftmax)
                 larynx = engine.larynx
                 larynx.eval()
-                
-                generated_chars = []
                 max_len = 500  # Generate up to 500 characters of encrypted lore
-                temp = max(1.1, 1.0 + variance) # Let audience excitement/variance drive temperature
-                
-                with torch.no_grad():
-                    for _ in range(max_len):
-                        logits, conf = larynx(encrypted_state, temperature=temp)
-                        lazarus = LazarusSoftmax(dim=-1).to(logits.device)
-                        probs, _ = lazarus(logits, 0.0, 0.0)
-                        char_idx = torch.multinomial(probs[0], 1).item()
-                        
-                        char = chr(max(32, min(126, char_idx)))
-                        generated_chars.append(char)
-                        
-                        # Apply audience feedback loop
-                        feedback = torch.tanh(larynx.proj.weight[char_idx].unsqueeze(0))
-                        encrypted_state = 0.9 * encrypted_state + 0.1 * feedback
-                
-                larynx_payload = "".join(generated_chars).strip()
+                temp = max(1.1, 1.0 + variance)  # Let audience excitement/variance drive temperature
+                decode_res = larynx.decode_sequence(
+                    seed_state=encrypted_state,
+                    max_steps=max_len,
+                    temperature=temp,
+                    top_p=0.92,
+                    decoding_mode="auto",
+                    pas_h=pas_h,
+                    jitter_scale=0.0,
+                )
+                larynx_payload = decode_res["text"]
                 
                 return f"=== ENCRYPTED SOVEREIGN RESONANCE ===\n[TOPOLOGY PROOF VALID]\n\n{larynx_payload}\n\n====================================="
             

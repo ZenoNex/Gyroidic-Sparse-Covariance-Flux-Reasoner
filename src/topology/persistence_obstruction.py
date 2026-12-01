@@ -99,7 +99,7 @@ class ResidueFiltration(nn.Module):
             complex: Dictionary mapping dimension -> list of simplices
         """
         if points.shape[0] == 0:
-            return {0: [], 1: [], 2: []}
+            return {k: [] for k in range(max_dimension + 1)}
         
         num_points = points.shape[0]
         complex = {k: [] for k in range(max_dimension + 1)}
@@ -241,21 +241,21 @@ class PersistentHomologyComputer(nn.Module):
         vertex_to_idx = {v[0]: i for i, v in enumerate(complex.get(0, []))}
         
         for j, edge in enumerate(complex.get(1, [])):
-            u, v = edge
+            u, v = sorted(edge)
             B_1[vertex_to_idx[u], j] = -1.0
             B_1[vertex_to_idx[v], j] = 1.0
             
-        # 2. Build B_2 (Boundary matrix for faces -> edges)
-        # B_2 is |E| x |F|
+        # 2. Build B_2 (Boundary matrix for faces -> edges) with consistent orientation:
+        # for sorted face (u < v < w), boundary is +(u,v) + (v,w) - (u,w) so B_1 @ B_2 == 0.
         B_2 = torch.zeros((num_edges, num_faces), dtype=torch.float32)
         edge_to_idx = {tuple(sorted(e)): i for i, e in enumerate(complex.get(1, []))}
         
         for j, face in enumerate(complex.get(2, [])):
-            u, v, w = face
-            e1, e2, e3 = tuple(sorted((u, v))), tuple(sorted((v, w))), tuple(sorted((u, w)))
+            u, v, w = sorted(face)
+            e1, e2, e3 = (u, v), (v, w), (u, w)
             if e1 in edge_to_idx: B_2[edge_to_idx[e1], j] = 1.0
             if e2 in edge_to_idx: B_2[edge_to_idx[e2], j] = 1.0
-            if e3 in edge_to_idx: B_2[edge_to_idx[e3], j] = -1.0 # arbitrary orientation
+            if e3 in edge_to_idx: B_2[edge_to_idx[e3], j] = -1.0
             
         # Spectral Approximation (Laplacian Kernels) — O(N^3) amelioration:
         # Scale dense Laplacian ceiling with Tri-Accelerator headroom (64 CPU -> 256 GPU/OpenCL);

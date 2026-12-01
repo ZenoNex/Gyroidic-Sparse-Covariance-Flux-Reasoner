@@ -132,7 +132,14 @@ class GLYPHLOCKHandshake:
             ref_prev = prev_state_tensor.detach().float().flatten() if prev_state_tensor is not None else self._last_state
             if ref_prev is not None and ref_prev.numel() > 0:
                 m = min(c_flat.numel(), ref_prev.numel())
-                rel_delta = float((torch.norm(c_flat[:m] - ref_prev[:m]) / (torch.norm(ref_prev[:m]) + 1e-8)).item())
+                num_delta = torch.norm(c_flat[:m] - ref_prev[:m])
+                den_prev = torch.norm(ref_prev[:m])
+                if float(den_prev.item()) <= 1e-8:
+                    from src.core.invariants import compute_wheel_algebra_division
+                    wheel_delta = compute_wheel_algebra_division(num_delta, den_prev)
+                    rel_delta = float(wheel_delta["regularized_quotient"].flatten()[0].item())
+                else:
+                    rel_delta = float((num_delta / den_prev).item())
                 pas_delta = abs(pas_h - (self._last_pas_h if self._last_pas_h is not None else pas_h))
                 pas_zeta = float(max(1e-6, 0.5 * rel_delta + 0.5 * pas_delta))
             else:

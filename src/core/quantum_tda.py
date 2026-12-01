@@ -124,23 +124,26 @@ class QuantumBettiApproximator(nn.Module):
         except Exception:
             engine = None
             
-        # Batched Minimax Chebyshev trace estimation
-        # Vectorized across num_probes simultaneously to eliminate redundant single-vector kernel launches
-        Z = harvest_honest_jitter((dim_size, num_probes), device=L.device, scaled=True) * 1.0
+        # Batched Minimax Chebyshev trace estimation with unit-variance probes (Var = 1.0)
+        # Uniform[-1, 1] scaled by sqrt(3) has exact unit variance E[Z_i Z_j] = delta_{ij}
+        Z = harvest_honest_jitter((dim_size, num_probes), device=L.device, scaled=False) * math.sqrt(3.0)
         x0 = Z
         use_opencl = (engine is not None and dim_size >= 1024)
         if use_opencl:
             x1 = engine.hardware_sovereign_matmul(L_norm, Z)
         else:
             x1 = torch.matmul(L_norm, Z)
-        y = 0.5 * x0 - 0.5 * x1
+        y = x0 - 0.5 * x1
         for k in range(2, poly_degree):
             if use_opencl:
                 x2 = 2.0 * engine.hardware_sovereign_matmul(L_norm, x1) - x0
             else:
                 x2 = 2.0 * torch.matmul(L_norm, x1) - x0
-            y += ((-1)**k) * (1.0 / (k+1)) * x2
+            # Jackson damping mitigates Chebyshev Gibbs ringing near eigenvalue 0
+            theta_j = math.pi / (poly_degree + 1)
+            g_k = ((poly_degree - k + 1) * math.cos(k * theta_j) + math.sin(k * theta_j) / math.tan(theta_j)) / (poly_degree + 1)
+            y = y + g_k * ((-1.0) ** k) * (1.0 / (k + 1)) * x2
             x0, x1 = x1, x2
-        trace_est = (Z * y).sum().item()
-        return max(1.0, trace_est * dim_size / num_probes)
+        trace_est = (Z * y).sum().item() / max(1, num_probes)
+        return max(1.0, trace_est)
 

@@ -87,6 +87,12 @@ class ModularAttention(nn.Module):
         # Birkhoff projector
         if use_birkhoff:
             self.birkhoff = BirkhoffProjection()
+            from src.core.honest_jitter import harvest_honest_jitter
+            self.register_buffer(
+                'bimodal_genome',
+                (harvest_honest_jitter((self.K,), scaled=False) > 0.0).long()
+            )
+            self.last_bimodal_hard_count: int = 0
         else:
             # Phase 3: Garden Statistical Attractor fallback (replaces dense softmax)
             from src.core.garden_statistical_attractors import GardenOrchestrator
@@ -321,7 +327,22 @@ class ModularAttention(nn.Module):
             if self.use_birkhoff:
                 # Project each head's attention matrix to doubly-stochastic
                 # Use training mode for annealing schedule
-                attn_weights = self.birkhoff(scores, anneal=self.training)  # [batch, num_heads, seq_len, seq_len]
+                genome_hard = bool(hasattr(self, 'bimodal_genome') and int(self.bimodal_genome[k].item()) == 1)
+                explicit_hard = kwargs.get('bimodal_hard', None)
+                eff_hard = bool(explicit_hard) if explicit_hard is not None else (genome_hard and not self.training)
+                eff_scores = scores / 0.5 if (self.training and eff_hard) else scores
+                attn_weights, used_hard = self.birkhoff.project_bimodal(
+                    eff_scores,
+                    hard_mode=eff_hard,
+                    pas_h=kwargs.get('pas_h'),
+                    pas_zeta=kwargs.get('pas_zeta'),
+                    kappa_curv=float(kwargs.get('kappa_curv', 0.0)),
+                    straight_through=True,
+                )
+                if k == 0:
+                    self.last_bimodal_hard_count = int(used_hard)
+                elif used_hard:
+                    self.last_bimodal_hard_count += 1
                 A_k = torch.matmul(attn_weights, V_k)  # [batch, num_heads, seq_len, head_dim]
             else:
                 # [PHASE 3] Replace dense softmax with topological attractor evolution
@@ -359,7 +380,11 @@ class ModularAttention(nn.Module):
             
             # Update Structural Integrity tracker
             if self.use_birkhoff:
-                integrity = self.birkhoff.validate_stochasticity(attn_weights) # [batch, num_heads]
+                integrity = (
+                    (attn_weights.sum(dim=-1) - (1.0 - self.birkhoff.delta_o)).abs().max(dim=-1)[0] < 1e-3
+                    if locals().get('used_hard', False)
+                    else self.birkhoff.validate_stochasticity(attn_weights)
+                )
                 if k == 0:
                     self.last_integrity_mask = integrity
                 else:

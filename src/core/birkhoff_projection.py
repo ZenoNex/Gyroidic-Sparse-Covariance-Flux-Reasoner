@@ -158,7 +158,7 @@ class DirectBirkhoffProjection(nn.Module):
             else:
                 T_3d = T.view(-1, self.n, self.n)
 
-            inv_n = 1.0 / float(self.n)
+            inv_n = 1.0 / float(max(1, self.n))
             row_mean = T_3d.mean(dim=-1, keepdim=True)
             col_mean = T_3d.mean(dim=-2, keepdim=True)
             grand_mean = T_3d.mean(dim=(-2, -1), keepdim=True)
@@ -240,6 +240,48 @@ class ObscuredBirkhoffManifold(nn.Module):
         target_sum = 1.0 - self.delta_o
         return T_ds * target_sum
 
+    def project_bimodal(
+        self,
+        T: torch.Tensor,
+        hard_mode: bool = False,
+        pas_h: Optional[float] = None,
+        pas_zeta: Optional[float] = None,
+        kappa_curv: float = 0.0,
+        theta_l: float = 0.85,
+        zeta_drift: float = 0.05,
+        kappa_threshold: float = 0.35,
+        straight_through: bool = True,
+        max_iterations: Optional[int] = None,
+        temperature: Optional[float] = None,
+    ) -> Tuple[torch.Tensor, bool]:
+        """
+        Bimodal Birkhoff Projection:
+          - Mode 0 (Soft): Continuous doubly-stochastic projection T_ds for exploration
+            or high-curvature (kappa > kappa_threshold) regimes.
+          - Mode 1 (Hard): Discrete permutation/assignment switch via argmax(M) when
+            hard_mode=True or CODES v40 PAS_LOCK holds under bounded curvature,
+            preserving gradients through Straight-Through Estimation when requested.
+        """
+        T_ds = self.project(T, max_iterations=max_iterations, temperature=temperature)
+        auto_hard = False
+        if pas_h is not None:
+            eff_zeta = 0.0 if pas_zeta is None else float(pas_zeta)
+            auto_hard = bool(
+                float(pas_h) >= theta_l
+                and eff_zeta <= zeta_drift
+                and float(kappa_curv) <= kappa_threshold
+            )
+        engage_hard = bool(hard_mode or auto_hard)
+        if not engage_hard:
+            return T_ds, False
+
+        hard_idx = torch.argmax(T_ds, dim=-1, keepdim=True)
+        target_mass = 1.0 - self.delta_o
+        M_hard = torch.zeros_like(T_ds).scatter_(-1, hard_idx, 1.0) * target_mass
+        if straight_through and T_ds.requires_grad:
+            return T_ds + (M_hard - T_ds).detach(), True
+        return M_hard, True
+
     def validate_stochasticity(self, T: torch.Tensor, tolerance: float = 1e-3) -> torch.Tensor:
         """
         Check if matrix T is on the Birkhoff polytope (doubly stochastic).
@@ -260,14 +302,19 @@ class ObscuredBirkhoffManifold(nn.Module):
     def _sinkhorn_knopp_internal(self, log_T: torch.Tensor, iters: int) -> torch.Tensor:
         """
         Iterative Sinkhorn-Knopp algorithm in Log-Domain (Alternating Log-Softmax).
-        Guarantees symmetrical row/column normalization without underflow.
+        Guarantees symmetrical row/column normalization without underflow, scaling
+        iteration depth when compute affordance is constrained on large matrices.
         """
-        for step in range(iters):
+        from src.core.hardware_monitor import has_compute_affordance, ComputeAffordanceType
+        eff_iters = iters
+        if max(log_T.shape[-2:]) > 64 and not has_compute_affordance(ComputeAffordanceType.ALGORITHMIC):
+            eff_iters = min(iters, 16)
+        for _step in range(eff_iters):
             # Row normalization (log-softmax)
             log_T = log_T - torch.logsumexp(log_T, dim=-1, keepdim=True)
             # Column normalization (log-softmax)
             log_T = log_T - torch.logsumexp(log_T, dim=-2, keepdim=True)
-            
+
         return torch.exp(log_T)
     
     def forward(self, T: torch.Tensor, anneal: bool = False, decay_rate: float = 0.95) -> torch.Tensor:

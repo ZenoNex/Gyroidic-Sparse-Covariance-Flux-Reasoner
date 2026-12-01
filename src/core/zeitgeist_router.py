@@ -908,7 +908,7 @@ class ZeitgeistRouter(nn.Module):
             is_critical = boundary.is_critical(self.critical_boundary_threshold)
 
         # Exterior case: D-module rank indicates rupture or boundary is critical
-        #  topological impossibility: refuse to emit (NaN-equivalent)
+        # Apply Section 48 Hyperspherical Inversion x -> x / (||x||^2 + eps) via Wheel fallback
         # Lazaraus Void (cohom_dim > dim/2) signifies entry into undefined territory
         if is_critical or is_lazarus_void:
             new_state = state.switched(
@@ -921,7 +921,11 @@ class ZeitgeistRouter(nn.Module):
             mode = 'undefined'
             diag = self._build_diagnostics(g, grazing_mask, mode, state, new_state)
             diag["cohomological_dimension"] = cohom_dim
-            out_x = x.squeeze(0) if is_1d and x.dim() == 2 and x.shape[0] == 1 else x
+            x_clean = torch.nan_to_num(x, nan=0.0, posinf=1.0, neginf=-1.0)
+            sq_n = torch.sum(x_clean * x_clean, dim=-1, keepdim=True) + 1e-6
+            x_inverted = x_clean / sq_n
+            diag["hyperspherical_inversion_applied"] = True
+            out_x = x_inverted.squeeze(0) if is_1d and x_inverted.dim() == 2 and x_inverted.shape[0] == 1 else x_inverted
             return mode, new_state, diag, out_x
 
         #  3. Mode dispatch (Affordance-Reset Dwell-Time Gibbs Routing, docs/2611.02220v1.pdf)  #

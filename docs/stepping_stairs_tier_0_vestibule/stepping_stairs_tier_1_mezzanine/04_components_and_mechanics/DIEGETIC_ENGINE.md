@@ -1,7 +1,7 @@
 # Diegetic Physics Engine
 
-> The main runtime backend  4,500-line HTTP server integrating 30+ sub-modules into a single interactive physics engine.  
-> **Source**: [`src/ui/diegetic_backend.py`](../../../../src/ui/diegetic_backend.py)
+> The main runtime engine integrating 30+ sub-modules into `DiegeticPhysicsEngine` and `HybridPhysicsBackend`, with HTTP/mindmap serving modularized into [`src/ui/diegetic_http_handler.py`](../../../../src/ui/diegetic_http_handler.py).  
+> **Sources**: [`src/ui/diegetic_backend.py`](../../../../src/ui/diegetic_backend.py), [`src/ui/diegetic_http_handler.py`](../../../../src/ui/diegetic_http_handler.py)
 
 ---
 
@@ -428,6 +428,11 @@ The documentation outlines a planned **Topological Image Surrogate** to translat
 - **BigGAN Extreme Slider**: Mapping BigGAN style glitch effects directly to **Mohr-Coulomb yield spikes** detected in TailSlayer queues.
 
 > **Current Status**: The continuous algebraic projection is live via `AudienceProjection`. The diegetic visual realization is handled by `DiegeticVisualizer`. Direct surrogate pixel synthesis via Poincaré disk geometry is reserved for a future topological rendering iteration.
+
+### 9.3 Local Neighborhood Coupling (`LeyLineTracker`, RNS VM, & `LegibilityTripwire`)
+- **Shared LeyLine Field**: `DiegeticPhysicsEngine` mounts `self.ley_line_tracker` (`LeyLineTracker(num_samples=dim)`), synchronized from `HybridAI.ley_line_tracker` during hybrid inference.
+- **Mimicry Guards (`_train_mimicry` & `_train_mimicry_step`)**: Alongside Voynich seam cuts, Chern-Simons seal, Anti-Sycophancy, TrustVault MDL, Love null-space projection, JEPA transition energy, and Hebbian updates, mimicry steps now query `ley_line_tracker.compute_local_neighborhood_signal`, `modular_rns.repunit_crt_sparse_probe`, and `legibility_tripwire(current_state, seed_state)` (damping steps by `0.5x` on RNS parity drops `< 0.25` or narrative smoothing warnings, and logging `ley_gain`, `ley_shear_active`, `rns_parity_ratio`, `legibility_warning`, and `legibility_gap` in `last_mimicry_telemetry`).
+- **KAGH/CALM Adaptation & RNS Bounds**: Online MAML loops (`self.calm.adapt`, `self.kagh_drafter.adapt_online`) receive `ley_line_tracker` and `modular_rns`, and the KAGH Kelly-safe fallback uses canonical `self.modular_rns.get_hybrid_modulus()`.
 
 ---
 

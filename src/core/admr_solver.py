@@ -1063,20 +1063,28 @@ class PolynomialADMRSolver(nn.Module):
         """
         from src.core.invariants import compute_wheel_algebra_division
 
-        s_in = states.unsqueeze(0) if states.dim() == 1 else states
+        try:
+            target_dev = next(self.parameters()).device
+        except StopIteration:
+            target_dev = states.device
+
+        s_in = (states.unsqueeze(0) if states.dim() == 1 else states).to(device=target_dev)
         if neighbor_states is None:
             n_in = s_in.unsqueeze(1)
         elif neighbor_states.dim() == 2:
-            n_in = neighbor_states.unsqueeze(0)
+            if neighbor_states.shape[0] == s_in.shape[0] and s_in.shape[0] > 1:
+                n_in = neighbor_states.unsqueeze(1).to(device=target_dev)
+            else:
+                n_in = neighbor_states.unsqueeze(0).to(device=target_dev)
         else:
-            n_in = neighbor_states
+            n_in = neighbor_states.to(device=target_dev)
 
         if adjacency_weight is None:
-            w_in = torch.ones((s_in.shape[0], n_in.shape[1]), device=s_in.device, dtype=s_in.dtype)
+            w_in = torch.ones((s_in.shape[0], n_in.shape[1]), device=target_dev, dtype=s_in.dtype)
         elif adjacency_weight.dim() == 1:
-            w_in = adjacency_weight.unsqueeze(0)
+            w_in = adjacency_weight.unsqueeze(0).to(device=target_dev)
         else:
-            w_in = adjacency_weight
+            w_in = adjacency_weight.to(device=target_dev)
 
         weighted_neighbors = torch.einsum("bn,bnd->bd", w_in, n_in)
         wheel_audit = compute_wheel_algebra_division(s_in, weighted_neighbors)

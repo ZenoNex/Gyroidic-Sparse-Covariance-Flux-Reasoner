@@ -428,8 +428,11 @@ class ChiralCoherenceEstimator(nn.Module):
             if not torch.isfinite(x).all():
                 return torch.ones(x.shape[1], device=x.device) * 1e-8
                 
-            centered = x - x.mean(dim=0, keepdim=True)
-            cov = (centered.T @ centered) / (x.shape[0] - 1)
+            if x.shape[0] <= 1:
+                cov = x.T @ x
+            else:
+                centered = x - x.mean(dim=0, keepdim=True)
+                cov = (centered.T @ centered) / float(x.shape[0] - 1)
             
             # 2. Tikhonov Regularization: Add a 'thermal floor' to ensure positive definiteness
             # Analog computing trick: adding noise/bias to prevent 'zero-division' singularities
@@ -664,8 +667,13 @@ class SpeculativeCoprimeGate(nn.Module):
                         pass # Fallback to CPU calculation
 
             try:
-                centered = converged_state - converged_state.mean(dim=0, keepdim=True)
-                cov = (centered.T @ centered) / (converged_state.shape[0] - 1)
+                b_n = converged_state.shape[0]
+                if b_n > 1:
+                    centered = converged_state - converged_state.mean(dim=0, keepdim=True)
+                    cov = (centered.T @ centered) / float(b_n - 1)
+                else:
+                    s0 = converged_state.reshape(-1, converged_state.shape[-1])
+                    cov = s0.T @ s0
                 cov = cov + 1e-6 * torch.eye(cov.shape[0], device=converged_state.device)
                 eigvals = torch.linalg.eigvalsh(cov)
                 lambda_min = eigvals.min().item()
@@ -757,6 +765,7 @@ class SpeculativeCoprimeGate(nn.Module):
             if fossilizer is None:
                 from src.core.knowledge_dyad_fossilizer import DyadFossilizer
                 fossilizer = DyadFossilizer()
+                self.fossilizer = fossilizer
             # DeepSeek Nonscalar Efficiency: Request exact budget (limit=16) instead of unconstrained scan
             fossils = fossilizer.recover_fossils_ranked_direct_access(rank_offset=0, limit=16) if hasattr(fossilizer, 'recover_fossils_ranked_direct_access') else fossilizer.recover_fossils(limit=16)
             if fossils:

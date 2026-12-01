@@ -168,12 +168,16 @@ class Hessian8x8CurvatureLedger(nn.Module):
             grad = grad_fn(state_tensor)
 
         # Affordance-governed salient perturbation budget (ALGORITHMIC + THERMAL)
+        # For compact states (<= 64 elements) outside thermal runaway, always evaluate all 8 salient
+        # axes so the 8x8 Hessian ledger retains full rank, exact Morse index, and finite condition number.
         k_salient = 8
         try:
-            from src.core.hardware_monitor import ComputeAffordanceType, get_affordance_budget
-            k_salient, _ = get_affordance_budget(ComputeAffordanceType.ALGORITHMIC, 8, min_steps=2)
-            k_therm, _ = get_affordance_budget(ComputeAffordanceType.THERMAL, k_salient, min_steps=2)
-            k_salient = min(k_salient, k_therm)
+            from src.core.hardware_monitor import HardwareMonitor, ComputeAffordanceType, get_affordance_budget
+            hm = HardwareMonitor.get_instance()
+            if hm.thermal_runaway or state_tensor.numel() > 64:
+                k_salient, _ = get_affordance_budget(ComputeAffordanceType.ALGORITHMIC, 8, min_steps=2)
+                k_therm, _ = get_affordance_budget(ComputeAffordanceType.THERMAL, k_salient, min_steps=2)
+                k_salient = min(k_salient, k_therm)
         except Exception:
             k_salient = 8
 

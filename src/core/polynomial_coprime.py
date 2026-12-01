@@ -16,6 +16,7 @@ Author: William Matthew Bryant
 Created: January 2026
 """
 
+import math
 import torch
 import torch.nn as nn
 from typing import List, Tuple, Optional, Dict
@@ -85,8 +86,12 @@ class PolynomialBasis:
         Returns:
             basis_values: [batch, ..., dim] basis function evaluations
         """
-        # Normalize x to [-1, 1]
-        x_norm = 2.0 * (x - self.domain[0]) / (self.domain[1] - self.domain[0]) - 1.0
+        # Normalize x to [-1, 1] safely via degenerate-span Wheel guard
+        domain_span = self.domain[1] - self.domain[0]
+        if abs(domain_span) <= 1e-12:
+            x_norm = torch.zeros_like(x)
+        else:
+            x_norm = 2.0 * (x - self.domain[0]) / domain_span - 1.0
         
         batch_shape = x.shape
         x_flat = x_norm.reshape(-1)
@@ -235,15 +240,18 @@ class PolynomialBasis:
         bases[:, -1] = torch.where(x >= grid[-1], torch.ones_like(bases[:, -1]), bases[:, -1])
         
         for p in range(1, k + 1):
+            # Exact Cox-de Boor 0/0 = 0 convention over degenerate knot spans
             t_i = grid_exp[:, :-1 - p]
             t_i_p = grid_exp[:, p:-1]
-            denom1 = t_i_p - t_i + 1e-8
-            term1 = ((x_exp - t_i) / denom1) * bases[:, :-1]
+            denom1 = t_i_p - t_i
+            safe_d1 = torch.where(denom1.abs() > 1e-12, denom1, torch.ones_like(denom1))
+            term1 = torch.where(denom1.abs() > 1e-12, ((x_exp - t_i) / safe_d1) * bases[:, :-1], torch.zeros_like(bases[:, :-1]))
             
             t_i_1 = grid_exp[:, 1:-p]
             t_i_p_1 = grid_exp[:, p + 1:]
-            denom2 = t_i_p_1 - t_i_1 + 1e-8
-            term2 = ((t_i_p_1 - x_exp) / denom2) * bases[:, 1:]
+            denom2 = t_i_p_1 - t_i_1
+            safe_d2 = torch.where(denom2.abs() > 1e-12, denom2, torch.ones_like(denom2))
+            term2 = torch.where(denom2.abs() > 1e-12, ((t_i_p_1 - x_exp) / safe_d2) * bases[:, 1:], torch.zeros_like(bases[:, 1:]))
             
             bases = term1 + term2
             
@@ -255,16 +263,26 @@ class PolynomialBasis:
             bases = torch.cat([bases, pad], dim=-1)
 
         try:
+            from src.core.hardware_monitor import should_offload_gpu_sovereign, has_compute_affordance, ComputeAffordanceType
             from src.core.pyopencl_sovereignty import SiliconSovereigntyEngine
-            if SiliconSovereigntyEngine._shared_ctx is not None:
+            gpu_ok, _ = should_offload_gpu_sovereign(dim=target_dim, min_dim=4)
+            if (
+                gpu_ok
+                and has_compute_affordance(ComputeAffordanceType.THERMAL)
+                and SiliconSovereigntyEngine._shared_ctx is not None
+            ):
                 engine = SiliconSovereigntyEngine()
                 if engine.is_initialized:
                     cl_bases = engine.evaluate_bspline_basis(
                         x=x.detach(),
                         grid_size=grid_size,
                         spline_order=k,
-                        target_dim=target_dim
                     ).to(device=x.device, dtype=x.dtype)
+                    if cl_bases.shape[-1] > target_dim:
+                        cl_bases = cl_bases[..., :target_dim]
+                    elif cl_bases.shape[-1] < target_dim:
+                        pad_cl = torch.zeros(*cl_bases.shape[:-1], target_dim - cl_bases.shape[-1], device=x.device, dtype=x.dtype)
+                        cl_bases = torch.cat([cl_bases, pad_cl], dim=-1)
                     if cl_bases.shape == bases.shape:
                         bases = bases + (cl_bases - bases).detach()
         except Exception:
@@ -331,8 +349,9 @@ class HypergraphOrthogonalityPressure(nn.Module):
         
         # 3. Catalan Russian-Doll (Matrioshka) Binary Parenthesization Capacity
         # For num_blocks nested blocks, there are C_{num_blocks - 1} distinct binary merge/parse trees.
-        from src.core.invariants import catalan_number
-        catalan_capacity = float(catalan_number(max(0, num_blocks - 1)))
+        from src.core.invariants import log_catalan_number
+        log_cat = log_catalan_number(max(0, num_blocks - 1))
+        catalan_capacity = math.exp(min(log_cat, 700.0))
         
         # Returns VECTOR of pressures, avoiding the Scalarization Trap.
         return {
@@ -347,12 +366,28 @@ class HypergraphOrthogonalityPressure(nn.Module):
         if K < k or k == 0:
             return torch.tensor(0.0, device=phi.device)
             
-        from itertools import combinations
-        subsets = list(combinations(range(K), k))
-        if len(subsets) > 10:
-            # Deterministic decimation to preserve geodesic drift logic
-            step = len(subsets) / 10.0
-            subsets = [subsets[int(i * step)] for i in range(10)]
+        total_subsets = math.comb(K, k)
+        if total_subsets <= 10:
+            from itertools import combinations
+            subsets = list(combinations(range(K), k))
+        else:
+            # Pascal/combinatorial unranking in O(10 * K) time without materializing C(K, k)
+            subsets = []
+            step = total_subsets / 10.0
+            for idx in range(10):
+                rank = int(idx * step)
+                combo = []
+                start = 0
+                rem = rank
+                for remaining_picks in range(k, 0, -1):
+                    for candidate in range(start, K - remaining_picks + 1):
+                        cnt = math.comb(K - 1 - candidate, remaining_picks - 1)
+                        if rem < cnt:
+                            combo.append(candidate)
+                            start = candidate + 1
+                            break
+                        rem -= cnt
+                subsets.append(tuple(combo))
             
         h_sum = 0.0
         for S in subsets:

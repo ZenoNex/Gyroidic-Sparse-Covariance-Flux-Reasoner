@@ -1437,21 +1437,27 @@ class SiliconSovereigntyEngine:
             return is_valid.astype(bool)
 
         mf = cl.mem_flags
-        candidates = np.asarray(candidates, dtype=np.int64)
-        targets = np.asarray(targets, dtype=np.int64)
-        is_valid = np.empty(candidates.shape, dtype=np.int8)
-        
-        cand_buf = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=candidates)
-        targ_buf = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=targets)
-        res_buf = cl.Buffer(self.ctx, mf.WRITE_ONLY, is_valid.nbytes)
-        
-        self._get_kernel('parity_filter')(
-            self.queue_b, candidates.shape, None,
+        candidates_arr = np.ascontiguousarray(candidates, dtype=np.int64)
+        targets_arr = np.ascontiguousarray(targets, dtype=np.int64)
+        orig_shape = candidates_arr.shape
+        candidates_flat = candidates_arr.ravel()
+        targets_flat = targets_arr.ravel()
+        is_valid_flat = np.empty(candidates_flat.shape, dtype=np.int8)
+
+        queue = self.queue_b if (hasattr(self, 'queue_b') and self.queue_b is not None) else self.queue_a
+        ctx = self.ctx_b if (queue is getattr(self, 'queue_b', None) and getattr(self, 'ctx_b', None) is not None) else self.ctx
+
+        cand_buf = cl.Buffer(ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=candidates_flat)
+        targ_buf = cl.Buffer(ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=targets_flat)
+        res_buf = cl.Buffer(ctx, mf.WRITE_ONLY, is_valid_flat.nbytes)
+
+        self._get_kernel('parity_filter', queue=queue)(
+            queue, (max(1, candidates_flat.size),), None,
             cand_buf, targ_buf, res_buf
         )
-        
-        cl.enqueue_copy(self.queue_b, is_valid, res_buf, is_blocking=True)
-        return is_valid.astype(bool)
+
+        cl.enqueue_copy(queue, is_valid_flat, res_buf, is_blocking=True)
+        return is_valid_flat.reshape(orig_shape).astype(bool)
 
     def apply_lipschitz_obstruction(self, weights):
         """Prevents gradient explosion by spectrally scaling global memory weights."""

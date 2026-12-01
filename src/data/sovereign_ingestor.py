@@ -180,45 +180,23 @@ class SovereignIngestor:
 
         if larynx is not None:
             try:
-                vowels = set('aeiouAEIOU')
-                generated_chars = []
-                with torch.no_grad():
-                    for _ in range(30):
-                        logits, _ = larynx(curr_state, temperature=1.1)
-                        if logits.dim() == 1:
-                            logits = logits.unsqueeze(0)
-
-                        prev_char = generated_chars[-1] if generated_chars else ' '
-                        for idx in range(logits.shape[-1]):
-                            if not (idx == 32 or (48 <= idx <= 57) or (65 <= idx <= 90) or (97 <= idx <= 122)):
-                                logits[0, idx] = -1e9
-                            elif idx == 32 and prev_char == ' ':
-                                logits[0, idx] = -1e9
-                        if prev_char not in vowels and prev_char.isalpha():
-                            for v in vowels:
-                                if ord(v) < logits.shape[-1]:
-                                    logits[0, ord(v)] += 1.8
-                        elif prev_char in vowels:
-                            for v in vowels:
-                                if ord(v) < logits.shape[-1]:
-                                    logits[0, ord(v)] -= 1.4
-
-                        from src.core.gluing_operator import LazarusSoftmax
-                        lazarus = LazarusSoftmax(dim=-1).to(logits.device)
-                        probs, _ = lazarus(logits, 0.0, 0.0)
-                        char_idx = torch.multinomial(probs[0], 1).item()
-                        char = chr(max(32, min(126, char_idx)))
-
-                        if char in ('.', '!', '?', ';', '\n'):
-                            break
-                        generated_chars.append(char)
-
-                        if hasattr(larynx, 'proj') and hasattr(larynx.proj, 'weight') and char_idx < larynx.proj.weight.shape[0]:
-                            feedback = torch.tanh(larynx.proj.weight[char_idx].unsqueeze(0))
-                            if feedback.shape == curr_state.shape:
-                                curr_state = 0.9 * curr_state + 0.1 * feedback
-
-                query = "".join(generated_chars).strip()
+                pas_h_live = (
+                    float(active_engine.pas_h.mean().item())
+                    if active_engine is not None and hasattr(active_engine, 'pas_h') and active_engine.pas_h is not None
+                    else None
+                )
+                decode_res = larynx.decode_sequence(
+                    seed_state=curr_state,
+                    max_steps=30,
+                    temperature=1.1,
+                    top_p=0.92,
+                    decoding_mode="auto",
+                    pas_h=pas_h_live,
+                    alphanumeric_only=True,
+                    stop_predicate=lambda _s, _c, ch: ch in ('.', '!', '?', ';', '\n'),
+                    jitter_scale=0.0,
+                )
+                query = decode_res["text"]
                 cleaned_query = re.sub(r'[^a-zA-Z0-9_\-\s]', ' ', query).strip()
                 if len(cleaned_query) >= 3:
                     return cleaned_query

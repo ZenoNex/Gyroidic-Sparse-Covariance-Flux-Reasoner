@@ -48,12 +48,12 @@ if os.path.join(PROJECT_ROOT, 'src') not in sys.path:
     sys.path.insert(0, os.path.join(PROJECT_ROOT, 'src'))
 
 # Core system imports (anti-lobotomy compliant)
-from core.polynomial_coprime import PolynomialCoprimeConfig
-from augmentation.mandelbulb_gyroidic_augmenter import MandelbulbGyroidicAugmenter, AugmentationConfig
-from training.temporal_association_trainer import TemporalAssociationTrainer, TemporalAssociationDataset
-from ui.wikipedia_integration import wikipedia_integration
+from src.core.polynomial_coprime import PolynomialCoprimeConfig
+from src.augmentation.mandelbulb_gyroidic_augmenter import MandelbulbGyroidicAugmenter, AugmentationConfig
+from src.training.temporal_association_trainer import TemporalAssociationTrainer, TemporalAssociationDataset
+from src.ui.wikipedia_integration import wikipedia_integration
 # Image Processor for Multimodal Support
-from image_extension import ImageProcessor
+from src.codec.image_extension import ImageProcessor
 
 # Silicon Sovereignty hardware resolution (PyOpenCL host staging / CPU substrate independence)
 try:

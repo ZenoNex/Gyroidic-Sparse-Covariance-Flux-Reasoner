@@ -18,9 +18,32 @@ import torch
 import torch.nn as nn
 from torch.optim import Optimizer
 
-from src.core.invariants import PHI, PHI_RECIPROCAL
-from src.core.hardware_monitor import has_headroom, has_compute_affordance, ComputeAffordanceType
+from src.core.invariants import PHI, PHI_RECIPROCAL, compute_wheel_algebra_division
+from src.core.hardware_monitor import (
+    has_headroom,
+    has_compute_affordance,
+    ComputeAffordanceType,
+    enforce_500ms_restless_thermal_guard,
+)
 from src.optimization.ricci_flow_optimizer import SplitBeamInterfactorization, RicciFlowOptimizer
+
+
+def _apply_boundary_sentinel(x: torch.Tensor) -> torch.Tensor:
+    """
+    MATHEMATICAL_DETAILS.md Section 48 + Wheel Algebra:
+    Intercepts NaN/Inf singularities via Hyperspherical Inversion x -> x / (||x||^2 + eps)
+    or Wheel Hub zero fallback so singular updates invert geometry rather than collapsing.
+    """
+    if x.numel() == 0:
+        return x
+    if torch.isfinite(x).all():
+        return x
+    finite_mask = torch.isfinite(x)
+    x_safe = torch.where(finite_mask, x, torch.zeros_like(x))
+    sq_norm = torch.sum(x_safe * x_safe, dim=-1, keepdim=True)
+    wheel = compute_wheel_algebra_division(x_safe, sq_norm + 1e-6)
+    inverted = wheel["regularized_quotient"].to(dtype=x.dtype, device=x.device)
+    return torch.where(finite_mask, inverted, torch.zeros_like(x))
 
 
 def zeropower_via_newtonschulz5(
@@ -39,6 +62,8 @@ def zeropower_via_newtonschulz5(
     """
     if G.dim() != 2:
         raise ValueError(f"zeropower_via_newtonschulz5 requires a 2D matrix, got shape {tuple(G.shape)}")
+    if G.numel() == 0:
+        return G.clone()
 
     # Affordance-aware step adaptation
     if steps is None:
@@ -56,8 +81,16 @@ def zeropower_via_newtonschulz5(
     else:
         X = G.float()
 
+    X = _apply_boundary_sentinel(X)
     norm = torch.norm(X)
-    X = X / (norm + eps)
+    if not torch.isfinite(norm) or float(norm.item()) <= eps:
+        wheel = compute_wheel_algebra_division(X, norm)
+        # Preserve zero tensor on identically zero input (no phantom weight drift)
+        if float(X.abs().max().item()) == 0.0:
+            return torch.zeros_like(G)
+        X = wheel["regularized_quotient"].to(dtype=X.dtype, device=X.device)
+    else:
+        X = X / norm
 
     # Transpose so that inner dimension is minimal for cheaper Gram matrix (X @ X.T)
     transposed = False
@@ -106,7 +139,7 @@ class MuonOptimizer(Optimizer):
         lr: float = 0.02,
         momentum: float = 0.95,
         nesterov: bool = True,
-        ns_steps: Optional[int] = 5,
+        ns_steps: Optional[int] = None,
         weight_decay: float = 0.0,
         scale_mode: str = "spectral"
     ):
@@ -122,6 +155,8 @@ class MuonOptimizer(Optimizer):
 
     @torch.no_grad()
     def step(self, closure=None):
+        import time
+        t_start = time.perf_counter()
         loss = None
         if closure is not None:
             with torch.enable_grad():
@@ -136,12 +171,13 @@ class MuonOptimizer(Optimizer):
             scale_mode = group['scale_mode']
 
             for p in group['params']:
-                if p.grad is None:
+                if p.grad is None or p.numel() == 0:
                     continue
 
                 grad = p.grad
                 if grad.is_sparse:
                     raise RuntimeError("MuonOptimizer does not support sparse gradients.")
+                grad = _apply_boundary_sentinel(grad)
 
                 state = self.state[p]
                 if len(state) == 0:
@@ -178,6 +214,7 @@ class MuonOptimizer(Optimizer):
                     # Fallback for non-2D tensors if accidentally included
                     p.add_(update_matrix, alpha=-lr)
 
+        enforce_500ms_restless_thermal_guard((time.perf_counter() - t_start) * 1000.0)
         return loss
 
 
@@ -199,7 +236,7 @@ class MuonRicciHybridOptimizer(Optimizer):
         lr_1d: float = 1e-3,
         momentum: float = 0.95,
         nesterov: bool = True,
-        ns_steps: Optional[int] = 5,
+        ns_steps: Optional[int] = None,
         weight_decay: float = 0.0,
         seam_width: float = 0.1,
         fuse_chern_simons: bool = True,
@@ -209,7 +246,9 @@ class MuonRicciHybridOptimizer(Optimizer):
         mdl_beta: float = 1.0,
     ):
         self.fuse_chern_simons = fuse_chern_simons
-        self.split_beam = SplitBeamInterfactorization(engine=engine)
+        # Only bind engines that actually implement hardware Chern-Simons kernels
+        hw_engine = engine if (engine is not None and hasattr(engine, 'evaluate_chern_simons_gasket')) else None
+        self.split_beam = SplitBeamInterfactorization(engine=hw_engine)
         self.min_2d_dim = min_2d_dim
         self.enable_mdl_gate = enable_mdl_gate
         self.mdl_beta = mdl_beta
@@ -272,10 +311,14 @@ class MuonRicciHybridOptimizer(Optimizer):
 
     @torch.no_grad()
     def step(self, closure=None):
+        import time
+        t_start = time.perf_counter()
         loss = None
         if closure is not None:
             with torch.enable_grad():
                 loss = closure()
+
+        use_algo_cov = has_compute_affordance(ComputeAffordanceType.ALGORITHMIC) and has_headroom()
 
         for group in self.param_groups:
             is_muon = group.get('is_muon', False)
@@ -289,10 +332,10 @@ class MuonRicciHybridOptimizer(Optimizer):
                 ns_steps = group['ns_steps']
 
                 for p in group['params']:
-                    if p.grad is None:
+                    if p.grad is None or p.numel() == 0:
                         continue
 
-                    grad = p.grad
+                    grad = _apply_boundary_sentinel(p.grad)
                     state = self.state[p]
                     if len(state) == 0:
                         state['step'] = 0
@@ -304,19 +347,27 @@ class MuonRicciHybridOptimizer(Optimizer):
                     if weight_decay != 0.0:
                         p.mul_(1.0 - lr * weight_decay)
 
-                    # Non-Commutative Chern-Simons Tension fusion
+                    # Non-Commutative Chern-Simons Tension fusion (affordance & dim gated)
                     if self.fuse_chern_simons:
-                        if p.shape[-1] == p.shape[-2]:
-                            flux_cov = p
-                        else:
+                        if p.shape[-1] == p.shape[-2] and max(p.shape) <= 256 and use_algo_cov:
+                            seam_tension = self.split_beam.compute_chern_simons_tension(p, seam_width)
+                        elif p.shape[-1] != p.shape[-2] and max(p.shape) <= 256 and use_algo_cov and getattr(self.split_beam, 'engine', None) is not None:
                             flux_cov = torch.matmul(p, p.transpose(-1, -2))
-                        seam_tension = self.split_beam.compute_chern_simons_tension(flux_cov, seam_width)
+                            seam_tension = self.split_beam.compute_chern_simons_tension(flux_cov, seam_width)
+                        else:
+                            # O(D) exact diagonal Chern-Simons proxy (matches diag(p @ p.T))
+                            a_diag = torch.diagonal(p, dim1=-2, dim2=-1) if p.shape[-1] == p.shape[-2] else torch.sum(p * p, dim=-1)
+                            da = torch.zeros_like(a_diag)
+                            if a_diag.shape[-1] > 1:
+                                da[..., :-1] = a_diag[..., 1:] - a_diag[..., :-1]
+                            seam_tension = (a_diag * da + a_diag ** 3) * seam_width
+
                         if p.shape[-1] == p.shape[-2]:
                             twist = torch.diag_embed(seam_tension)
                         else:
                             twist = seam_tension.unsqueeze(-1).expand_as(p)
                         # Add topological twist to raw gradient pressure
-                        effective_grad = grad + twist
+                        effective_grad = _apply_boundary_sentinel(grad + twist)
                     else:
                         effective_grad = grad
 
@@ -347,10 +398,10 @@ class MuonRicciHybridOptimizer(Optimizer):
                 eps = group.get('eps', 1e-8)
 
                 for p in group['params']:
-                    if p.grad is None:
+                    if p.grad is None or p.numel() == 0:
                         continue
 
-                    grad = p.grad
+                    grad = _apply_boundary_sentinel(p.grad)
                     state = self.state[p]
                     if len(state) == 0:
                         state['step'] = 0
@@ -365,11 +416,18 @@ class MuonRicciHybridOptimizer(Optimizer):
                     if weight_decay != 0.0:
                         p.mul_(1.0 - lr * weight_decay)
 
-                    # Topological 1D tension
+                    # Topological 1D tension (O(D) exact diagonal when constrained or D > 256)
                     if p.dim() == 1:
-                        flux_cov = torch.outer(p, p)
-                        tension = self.split_beam.compute_chern_simons_tension(flux_cov, seam_width)
-                        effective_grad = grad + tension
+                        if p.numel() <= 256 and use_algo_cov and getattr(self.split_beam, 'engine', None) is not None:
+                            flux_cov = torch.outer(p, p)
+                            tension = self.split_beam.compute_chern_simons_tension(flux_cov, seam_width)
+                        else:
+                            a_diag = p * p
+                            da = torch.zeros_like(a_diag)
+                            if a_diag.numel() > 1:
+                                da[:-1] = a_diag[1:] - a_diag[:-1]
+                            tension = (a_diag * da + a_diag ** 3) * seam_width
+                        effective_grad = _apply_boundary_sentinel(grad + tension)
                     else:
                         effective_grad = grad
 
@@ -383,4 +441,5 @@ class MuonRicciHybridOptimizer(Optimizer):
                     step_size = lr / bias_correction1
                     p.addcdiv_(exp_avg, denom, value=-step_size)
 
+        enforce_500ms_restless_thermal_guard((time.perf_counter() - t_start) * 1000.0)
         return loss

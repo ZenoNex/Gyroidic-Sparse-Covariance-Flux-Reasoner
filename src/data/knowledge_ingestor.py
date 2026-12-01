@@ -207,49 +207,24 @@ class ArXivSovereignIngestor:
         if curr_state.dim() == 1:
             curr_state = curr_state.unsqueeze(0)
 
-        # 3. Autoregressive character projection through ResonanceLarynx
+        # 3. Autoregressive character projection through canonical ResonanceLarynx
         if larynx is not None:
             try:
-                generated_chars = []
-                vowels = set("aeiouyAEIOUY")
-                with torch.no_grad():
-                    for _ in range(35):
-                        logits, _ = larynx(curr_state, temperature=1.1)
-                        if logits.dim() == 3:
-                            logits = logits.squeeze(1)
-
-                        # Clean vocabulary filtering & Syllable-coherent vowel modulation (Layer 6 DIEGETIC_INTEGRATION)
-                        prev_char = generated_chars[-1] if generated_chars else ' '
-                        for idx in range(logits.shape[-1]):
-                            if not (idx == 32 or (48 <= idx <= 57) or (65 <= idx <= 90) or (97 <= idx <= 122)):
-                                logits[0, idx] = -1e9
-                            elif idx == 32 and prev_char == ' ':
-                                logits[0, idx] = -1e9
-                        if prev_char.isalpha() and prev_char not in vowels:
-                            for v in vowels:
-                                if ord(v) < logits.shape[-1]:
-                                    logits[0, ord(v)] += 1.8
-                        elif prev_char in vowels:
-                            for v in vowels:
-                                if ord(v) < logits.shape[-1]:
-                                    logits[0, ord(v)] -= 1.4
-
-                        lazarus = LazarusSoftmax(dim=-1).to(logits.device)
-                        probs, _ = lazarus(logits, 0.0, 0.0)
-                        char_idx = torch.multinomial(probs[0], 1).item()
-                        char = chr(max(32, min(126, char_idx)))
-
-                        if char in ('.', '!', '?', ';', '\n'):
-                            break
-                        generated_chars.append(char)
-
-                        # Tanh feedback from projection weights
-                        if hasattr(larynx, 'proj') and hasattr(larynx.proj, 'weight') and char_idx < larynx.proj.weight.shape[0]:
-                            feedback = torch.tanh(larynx.proj.weight[char_idx].unsqueeze(0))
-                            if feedback.shape == curr_state.shape:
-                                curr_state = 0.9 * curr_state + 0.1 * feedback
-
-                query = "".join(generated_chars).strip()
+                pas_h_live = None
+                if self.engine is not None and hasattr(self.engine, 'pas_h') and self.engine.pas_h is not None:
+                    pas_h_live = float(self.engine.pas_h.mean().item())
+                decode_res = larynx.decode_sequence(
+                    seed_state=curr_state,
+                    max_steps=35,
+                    temperature=1.1,
+                    top_p=0.92,
+                    decoding_mode="auto",
+                    pas_h=pas_h_live,
+                    alphanumeric_only=True,
+                    stop_predicate=lambda _s, _c, ch: ch in ('.', '!', '?', ';', '\n'),
+                    jitter_scale=0.0,
+                )
+                query = decode_res["text"]
                 # Clean up query string
                 cleaned_query = re.sub(r'[^a-zA-Z0-9_\-\s]', ' ', query).strip()
                 if len(cleaned_query) >= 3:
@@ -719,15 +694,8 @@ class ArXivSovereignIngestor:
                     )
                     
                     seed_state = self._resolve_seed_state(title)
-                    acquired = False
-                    if self.engine is not None and hasattr(self.engine, '_processing_lock'):
-                        acquired = self.engine._processing_lock.acquire(timeout=10.0)
-                    try:
-                        self.fossilizer.fossilize(dyad, residue, seed_state=seed_state)
-                        self.fossilized_arxiv_ids.add(clean_id)
-                    finally:
-                        if acquired:
-                            self.engine._processing_lock.release()
+                    self.fossilizer.fossilize(dyad, residue, seed_state=seed_state)
+                    self.fossilized_arxiv_ids.add(clean_id)
                     
                     admitted_count += 1
                     
@@ -857,15 +825,8 @@ class ArXivSovereignIngestor:
                 )
                 
                 seed_state = self._resolve_seed_state(title)
-                acquired = False
-                if self.engine is not None and hasattr(self.engine, '_processing_lock'):
-                    acquired = self.engine._processing_lock.acquire(timeout=10.0)
-                try:
-                    self.fossilizer.fossilize(dyad, residue, seed_state=seed_state)
-                    self.fossilized_arxiv_ids.add(clean_id)
-                finally:
-                    if acquired:
-                        self.engine._processing_lock.release()
+                self.fossilizer.fossilize(dyad, residue, seed_state=seed_state)
+                self.fossilized_arxiv_ids.add(clean_id)
                 admitted_count += 1
                 
                 media_str = f"| MEDIA: {len(img_bytes_list)}" if len(img_bytes_list) > 0 else ""
@@ -1438,15 +1399,8 @@ class ArXivSovereignIngestor:
                 )
                 
                 seed_state = self._resolve_seed_state(title)
-                acquired = False
-                if self.engine is not None and hasattr(self.engine, '_processing_lock'):
-                    acquired = self.engine._processing_lock.acquire(timeout=10.0)
-                try:
-                    self.fossilizer.fossilize(dyad, residue, seed_state=seed_state)
-                    self.fossilized_arxiv_ids.add(target_url)
-                finally:
-                    if acquired:
-                        self.engine._processing_lock.release()
+                self.fossilizer.fossilize(dyad, residue, seed_state=seed_state)
+                self.fossilized_arxiv_ids.add(target_url)
                         
                 admitted_count += 1
                 print(f" [LORE] Fossilized {source_label} match: {title[:50]}...")
@@ -1544,7 +1498,17 @@ class ArXivSovereignIngestor:
                 scores_t = torch.tensor(scores, dtype=torch.float32, device=self.device) / 0.2
                 from src.core.honest_jitter import honest_multinomial
                 lazarus = LazarusSoftmax(dim=0).to(scores_t.device)
-                probs, _ = lazarus(scores_t, 0.0, 0.0)
+                pas_h_curr = (
+                    float(self.engine.pas_h.mean().item())
+                    if self.engine and hasattr(self.engine, 'pas_h') and self.engine.pas_h is not None
+                    else LazarusSoftmax.compute_live_pas_and_drift(norm_state)[0]
+                )
+                pas_h_prev = (
+                    float(self.engine.prev_pas)
+                    if self.engine and hasattr(self.engine, 'prev_pas') and self.engine.prev_pas is not None
+                    else pas_h_curr
+                )
+                probs, _ = lazarus(scores_t, pas_h_curr, pas_h_prev)
                 idx = honest_multinomial(probs, 1).item()
                 return default_concepts[idx]
             except Exception as e:
@@ -1558,12 +1522,14 @@ class ArXivSovereignIngestor:
         """Uses the engine's larynx autoregressively to generate a search query from the current meta_state."""
         if self.engine is None or not hasattr(self.engine, 'larynx'):
             return self._get_dynamic_fallback()
+        if getattr(self.engine, '_is_processing', False) or (hasattr(self.engine, '_user_request_pending') and self.engine._user_request_pending.is_set()):
+            return ""
             
         acquired = False
         if hasattr(self.engine, '_processing_lock'):
-            acquired = self.engine._processing_lock.acquire(timeout=5.0)
+            acquired = self.engine._processing_lock.acquire(timeout=0.25)
             if not acquired:
-                return self._get_dynamic_fallback()
+                return ""
             
         try:
             # Temporarily flag that engine is generating background search terms
@@ -1588,28 +1554,23 @@ class ArXivSovereignIngestor:
                 
             larynx = self.engine.larynx
             larynx.eval()
-            
-            generated_chars = []
-            max_len = 30
-            temp = 1.2  # slightly higher temperature for query exploration
-            
-            with torch.no_grad():
-                for _ in range(max_len):
-                    logits, conf = larynx(current_state, temperature=temp)
-                    lazarus = LazarusSoftmax(dim=-1).to(logits.device)
-                    probs, _ = lazarus(logits, 0.0, 0.0)
-                    char_idx = torch.multinomial(probs[0], 1).item()
-                    
-                    char = chr(max(32, min(126, char_idx)))
-                    if char in ('.', '!', '?', ';', '\n'):
-                        break
-                    generated_chars.append(char)
-                    
-                    # Update state
-                    feedback = torch.tanh(larynx.proj.weight[char_idx].unsqueeze(0))
-                    current_state = 0.9 * current_state + 0.1 * feedback
-                    
-            query = "".join(generated_chars).strip()
+            pas_h_live = (
+                float(self.engine.pas_h.mean().item())
+                if hasattr(self.engine, 'pas_h') and self.engine.pas_h is not None
+                else None
+            )
+            decode_res = larynx.decode_sequence(
+                seed_state=current_state,
+                max_steps=30,
+                temperature=1.2,
+                top_p=0.92,
+                decoding_mode="auto",
+                pas_h=pas_h_live,
+                alphanumeric_only=True,
+                stop_predicate=lambda _s, _c, ch: ch in ('.', '!', '?', ';', '\n'),
+                jitter_scale=0.0,
+            )
+            query = decode_res["text"]
             # Clean up the query to only alphanumeric characters and spaces
             query = "".join(c for c in query if c.isalnum() or c.isspace())
             query = " ".join(query.split())
@@ -1638,18 +1599,27 @@ class ArXivSovereignIngestor:
             
             cycle = 0
             while not self._stop_event.is_set():
+                if self.engine is not None and (
+                    getattr(self.engine, '_is_processing', False)
+                    or (hasattr(self.engine, '_user_request_pending') and self.engine._user_request_pending.is_set())
+                ):
+                    if self._stop_event.wait(timeout=2.0):
+                        break
+                    continue
                 cycle += 1
                 selected_set = "math" # Default fallback
                 try:
                     # Alternate between set list (OAI-PMH), ArXiv search (Atom API), and SearXNG
                     if cycle % 3 == 0:
                         query = self._generate_larynx_query()
-                        print(f" [INGEST] Larynx generated search query (ArXiv): '{query}'")
-                        self.ingest_arxiv_by_query(query)
+                        if query:
+                            print(f" [INGEST] Larynx generated search query (ArXiv): '{query}'")
+                            self.ingest_arxiv_by_query(query)
                     elif cycle % 3 == 1:
                         query = self._generate_larynx_query()
-                        print(f" [INGEST] Larynx generated search query (SearXNG): '{query}'")
-                        self.ingest_searxng_by_query(query)
+                        if query:
+                            print(f" [INGEST] Larynx generated search query (SearXNG): '{query}'")
+                            self.ingest_searxng_by_query(query)
                     else:
                         # Check if we have meta-state steering active
                         current_state = None

@@ -19,6 +19,12 @@ from src.core.hessian_8x8_curvature_ledger import (
     AttractorRegime
 )
 from src.core.honest_jitter import harvest_honest_jitter
+from src.core.energy_monitor import StructuralEnergyMonitor
+from src.core.codes_constraint_framework import CODESConstraintFramework
+from src.core.energy_based_soliton_healer import EnergyBasedSolitonHealer
+from src.core.conjugate_moment_transport import ConjugateMomentTransport
+from src.core.veto_subspace import VetoSubspace
+from src.governance.bio_archetypal_governor import BioArchetypalGovernor
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("AIReasonerEvaluator")
@@ -110,8 +116,6 @@ class AIReasonerEvaluator:
             condition_valid = res.condition_number >= 0.95
             
             success = trace_zero and has_8_eigs and is_saddle and condition_valid
-            
-            success = trace_zero and has_8_eigs and is_saddle and condition_valid
             details = {
                 'trace_curvature': res.trace_curvature,
                 'condition_number': res.condition_number,
@@ -200,6 +204,77 @@ class AIReasonerEvaluator:
             logger.error(f"Trajectory decombining evaluation failed: {e}")
             return False, {'error': str(e)}
 
+    def evaluate_unified_ebm_learning_stack(self) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Test 6: Evaluates the Unified Energy-Based Learning (EBL) stack:
+        - StructuralEnergyMonitor (LeCun Condition 3 contrastive margin E_C + m < E_I)
+        - CODESConstraintFramework (partition-free Georgii-Nguyen-Zessin insertion energy)
+        - ConjugateMomentTransport (ICNN Monge-Ampere log-density without MCMC)
+        - EnergyBasedSolitonHealer (energy surface coherence).
+        """
+        try:
+            monitor = StructuralEnergyMonitor()
+            ebm_func = monitor.compute_ebm_loss_functionals(
+                torch.tensor([0.2], device=self.device),
+                torch.tensor([1.6], device=self.device),
+                all_energies=torch.tensor([[0.2, 1.6, 2.4]], device=self.device),
+            )
+            codes = CODESConstraintFramework(state_dim=16, max_constraints=4)
+            state = harvest_honest_jitter((2, 16), device=self.device, scaled=False)
+            gnz = codes.compute_gnz_local_insertion_energy(state)
+            mt = ConjugateMomentTransport(dim=16).to(self.device)
+            ma = mt.compute_monge_ampere_ebm_density_loss(state)
+            healer = EnergyBasedSolitonHealer(state_dim=16)
+            sol_e = float(healer.compute_energy(state).mean().item())
+
+            cond3 = bool(ebm_func.get("condition_3_no_collapse_satisfied", False))
+            gnz_h = float(gnz.get("mean_insertion_energy_h", 0.0))
+            ma_loss = float(ma.get("monge_ampere_ebm_loss", 0.0))
+            is_finite = all(torch.isfinite(torch.tensor(v)).item() for v in (gnz_h, ma_loss, sol_e))
+            success = cond3 and is_finite
+            return success, {
+                "condition_3_no_collapse_satisfied": cond3,
+                "gnz_local_insertion_energy": gnz_h,
+                "monge_ampere_ebm_loss": ma_loss,
+                "soliton_healer_energy": sol_e,
+            }
+        except Exception as e:
+            logger.error(f"Unified EBM learning stack evaluation failed: {e}")
+            return False, {'error': str(e)}
+
+    def evaluate_veto_subspace_and_bio_archetypal_governance(self) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Test 7: Evaluates VetoSubspace non-kill-switch recovery lattice, BioArchetypalGovernor
+        Threat Recalibration & 8 Fixed Survival Reflexes (Tathata Mirror release), and
+        Vanellope First-Causative Simplicial Alabama Paradox Seat Sovereignty (b_3 >= 1).
+        """
+        try:
+            veto = VetoSubspace()
+            veto_res = veto.evaluate(abort_score=0.65, coprime_lock=True, spectral_pressure=0.35)
+            gov = BioArchetypalGovernor(state_dim=16).to(self.device)
+            reflex = gov.evaluate_threat_recalibration_and_fixed_reflexes(
+                structural_entropy=0.95,
+                external_pressure=0.4,
+                surrounding_pas_h=0.82,
+                valence_hunger=0.25,
+            )
+            alabama = gov.vanellope.enforce_alabama_apportionment_seat_sovereignty(house_size_h=37)
+
+            inconvenience_ok = reflex.get("threat_recalibration_verdict") == "PLAYFUL_INCONVENIENCE"
+            tathata_ok = reflex.get("active_reflex_mode") == "Tathata_Mirror"
+            seat_ok = int(alabama.get("vanellope_protected_seat_b3", 0)) >= 1
+            recovery_ok = hasattr(veto_res, "status")
+            success = inconvenience_ok and tathata_ok and seat_ok and recovery_ok
+            return success, {
+                "veto_recovery_status": str(getattr(veto_res, "status", "")),
+                "threat_recalibration_verdict": reflex.get("threat_recalibration_verdict"),
+                "active_reflex_mode": reflex.get("active_reflex_mode"),
+                "vanellope_protected_seat_b3": int(alabama.get("vanellope_protected_seat_b3", 0)),
+            }
+        except Exception as e:
+            logger.error(f"VetoSubspace & BioArchetypal governance evaluation failed: {e}")
+            return False, {'error': str(e)}
+
     def run_suite(self) -> Dict[str, Any]:
         """
         Executes the AI Reasoner & Second-Order Curvature benchmark suite.
@@ -207,7 +282,7 @@ class AIReasonerEvaluator:
         logger.info("Running AI Reasoner & Second-Order Curvature Suite...")
         results = {
             'suite': 'AIReasonerEvaluator',
-            'total_count': 5,
+            'total_count': 7,
             'passed_count': 0,
             'success': False,
             'tests': {}
@@ -242,6 +317,18 @@ class AIReasonerEvaluator:
         results['tests']['trajectory_decombining'] = {'pass': decomb_pass, 'details': decomb_details}
         logger.info(f"Test 5 (Trajectory 8x8 Decombining & D4 Quotienting): {'PASS' if decomb_pass else 'FAIL'}")
         if decomb_pass: results['passed_count'] += 1
+
+        # 6. Unified Energy-Based Learning Stack
+        ebm_pass, ebm_details = self.evaluate_unified_ebm_learning_stack()
+        results['tests']['unified_ebm_learning_stack'] = {'pass': ebm_pass, 'details': ebm_details}
+        logger.info(f"Test 6 (Unified EBM Learning Stack - LeCun/GNZ/Monge-Ampere): {'PASS' if ebm_pass else 'FAIL'}")
+        if ebm_pass: results['passed_count'] += 1
+
+        # 7. VetoSubspace & BioArchetypal Governance + Vanellope Seat Sovereignty
+        gov_pass, gov_details = self.evaluate_veto_subspace_and_bio_archetypal_governance()
+        results['tests']['veto_subspace_and_bio_archetypal_governance'] = {'pass': gov_pass, 'details': gov_details}
+        logger.info(f"Test 7 (VetoSubspace, 8 Reflexes & Vanellope Alabama Seat): {'PASS' if gov_pass else 'FAIL'}")
+        if gov_pass: results['passed_count'] += 1
         
         results['success'] = (results['passed_count'] == results['total_count'])
         return results

@@ -268,8 +268,9 @@ class FractalDiscontinuityEmbedding:
         """
         discont = discontinuity_orders if discontinuity_orders is not None else self.default_discontinuities
         omega_sum = sum(discont)
-        # L'Hôpital scaling for fractal dimension correction factor phi(Delta)
-        scale_mod = float(np.log(complexity + 1.0) / complexity) if complexity > 1e-6 else 1.0
+        # Canonical L'Hopital scaling for fractal dimension correction factor phi(Delta)
+        from src.core.invariants import lhopital_log_ratio
+        scale_mod = float(lhopital_log_ratio(complexity, eps=1e-6))
         dim_h = 2.0 + (self.base_hausdorff_dim - 2.0) * scale_mod
         m = max(6, int(math.ceil(2.0 * dim_h + omega_sum)))
         return m
@@ -337,8 +338,9 @@ class FractalDiscontinuityEmbedding:
             coords[3] = math.cos(scale_phase)
             coords[4] = math.sin(scale_phase)
         
-        # 5: Local complexity measure regularized by L'Hôpital limit
-        scale_lhopital = float(np.log(complexity + 1.0) / complexity) if complexity > 1e-6 else 1.0
+        # 5: Local complexity measure regularized by canonical L'Hopital limit
+        from src.core.invariants import lhopital_log_ratio
+        scale_lhopital = float(lhopital_log_ratio(complexity, eps=1e-6))
         if m > 5:
             coords[5] = float(complexity) * scale_lhopital
             
@@ -413,11 +415,12 @@ class FractalDiscontinuityEmbedding:
         dist_sq = sum((x - y) ** 2 for x, y in zip(va_padded, vb_padded))
         dist_m = math.sqrt(dist_sq)
         
-        # L'Hôpital fractional transmission across complexity delta
+        # Canonical L'Hopital fractional transmission across complexity delta
+        from src.core.invariants import lhopital_log_ratio
         ca = emb_a.get("complexity", 0.0)
         cb = emb_b.get("complexity", 0.0)
         delta_c = abs(ca - cb)
-        scale_trans = float(np.log(delta_c + 1.0) / delta_c) if delta_c > 1e-6 else 1.0
+        scale_trans = float(lhopital_log_ratio(delta_c, eps=1e-6))
         
         # Decay transmission over embedded distance in R^m
         transmission = math.exp(-dist_m / max(1.0, horizon_radius)) * scale_trans

@@ -55,16 +55,18 @@ class RagathaBonding(nn.Module):
             self.grief_counter = max(0.0, self.grief_counter - 0.05)
             
         # Dissociative Mask:
-        # High distress or high accumulated grief forces dissociative damping
+        # High distress or high accumulated grief forces dissociative damping,
+        # softened by authentic boundary_friction so boundaries are not erased.
         dissociation_mask = 1.0
         if effective_distress > 0.7 or self.grief_counter > 1.0:
-            dissociation_mask = max(0.4, 0.9 - 0.2 * self.grief_counter)
-            
-        # Care layer attempts to smooth the state
+            raw_mask = max(0.4, 0.9 - 0.2 * self.grief_counter)
+            dissociation_mask = 1.0 - (1.0 - raw_mask) / (1.0 + 0.5 * max(0.0, float(boundary_friction)))
+
+        # Care layer attempts to smooth the state; boundary_friction resists unreciprocated fawning
         smoothed_state = self.care_layer(state)
-        
-        # Blend based on oxytocin and dissociation
-        blend_factor = oxytocin_release * 0.5
+
+        # Blend based on oxytocin and boundary friction separation
+        blend_factor = (oxytocin_release * 0.5) / (1.0 + max(0.0, float(boundary_friction)))
         final_state = state * (1.0 - blend_factor) + smoothed_state * blend_factor
         
         # If suppressed grief is dangerously high, it leaks as topological strain

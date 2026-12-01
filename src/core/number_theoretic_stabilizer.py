@@ -284,8 +284,8 @@ class NumberTheoreticStabilizer(nn.Module):
         Maps floating-point values to finite field elements,
         performs operations, then maps back.
         """
-        if not self._is_power_of_2(field_size):
-            field_size = 256  # Default to GF(2^8)
+        if field_size < 2 or not self._is_power_of_2(field_size):
+            field_size = 256  # Default to GF(2^8); field_size=1 causes division by (field_size - 1) == 0
         
         if state.dim() == 1:
             state = state.unsqueeze(0)

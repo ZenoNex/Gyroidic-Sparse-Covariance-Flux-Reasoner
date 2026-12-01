@@ -68,9 +68,19 @@ class KingerConsolidation(nn.Module):
             relaxed_state = self.relax_quantization_grid(state, scale_factor=2.0)
             bridged_state = self.bridge_polynomial_spaces(relaxed_state, self.grant_admin_coefficients)
             
-            # Replay and average memories
+            # Replay memories via scar-preserving cosine attention (avoids ergodic mean flatlining)
             if self.memory_buffer:
-                replay_tensor = torch.stack(self.memory_buffer).mean(dim=0)
+                mem_stack = torch.stack(self.memory_buffer)
+                mem_flat = mem_stack.reshape(mem_stack.shape[0], -1)
+                cur_flat = state.detach().reshape(1, -1)
+                if mem_flat.shape[1] == cur_flat.shape[1] and mem_stack.shape[0] > 1:
+                    sim = torch.nn.functional.cosine_similarity(mem_flat, cur_flat.expand_as(mem_flat), dim=-1)
+                    weights = torch.softmax(sim * 2.0, dim=0)
+                    while weights.dim() < mem_stack.dim():
+                        weights = weights.unsqueeze(-1)
+                    replay_tensor = (mem_stack * weights).sum(dim=0)
+                else:
+                    replay_tensor = mem_stack.mean(dim=0)
                 
                 # Survivor's Guilt Trauma Loop: if a memory was recently lost (abstracted),
                 # Kinger obsessively biases towards the replay memory to "protect" what's left

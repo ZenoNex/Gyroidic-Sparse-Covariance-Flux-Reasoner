@@ -223,6 +223,18 @@ class FractalMetaFunctional(nn.Module):
         # The equation sums these terms.
         # In a deep learning context, we sum them to form the new "Meta State".
         new_meta_state = term_crt + term_admr + term_ring + term_osc
+
+        # --- Fractal Problem-Space Renormalization & Modified L'Hopital Boundary Regularization ---
+        # Connects compute_fractal_lhopital_boundary_ratio (docs/Recursive Fractals and L'Hopital.txt)
+        # to prevent gradient/state explosion across multifractal decision/trainability boundaries.
+        from src.core.invariants import compute_fractal_lhopital_boundary_ratio
+        fractal_boundary_diag = compute_fractal_lhopital_boundary_ratio(
+            residue_state=new_meta_state,
+            target_state=meta_state_prev,
+            alpha_fractional=0.5,
+        )
+        lhopital_damping = float(fractal_boundary_diag.get("damping_factor", 1.0))
+        new_meta_state = new_meta_state * lhopital_damping
         
         # --- Collapse-Aware Normalization (Upstream Variance Guard) ---
         # Naive layer_norm is the final attractor for the 0.8824 flatline:
@@ -263,6 +275,7 @@ class FractalMetaFunctional(nn.Module):
                 "raw_force_norm": raw_force.norm().item(),  # diagnostic
                 "bounded_force_norm": bounded_force.norm().item(),  # diagnostic
                 "collapsed": bool(is_collapsed),  # diagnostic
+                "fractal_lhopital_boundary": fractal_boundary_diag,
             }
         }
 

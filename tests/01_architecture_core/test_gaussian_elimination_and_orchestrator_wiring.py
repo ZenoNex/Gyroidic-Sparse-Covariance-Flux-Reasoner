@@ -57,9 +57,23 @@ def test_leontief_governor_pivoted_solve_and_fallback():
 
 
 def test_chebyshev_and_landau_and_bezout_pivoted_solves():
-    cheb = MinimaxPolynomialApproximation(degree=4)
-    cheb.fit_remez_proxy(lambda x: x ** 2)
+    cheb = MinimaxPolynomialApproximation(degree=4, domain_range=(-2.0, 3.0))
+    target_fn = lambda x: (x ** 3) - 0.5 * (x ** 2) + 0.25 * x + 1.0
+    cheb.fit_remez_proxy(target_fn)
     assert torch.isfinite(cheb.coefficients).all()
+    xs = torch.linspace(-2.0, 3.0, 17)
+    y_clenshaw = cheb(xs)
+    y_naive = cheb._evaluate_naive(cheb._to_chebyshev_domain(xs), apply_dc_jitter=False)
+    assert y_clenshaw.shape == xs.shape
+    assert torch.allclose(y_clenshaw, target_fn(xs), atol=1e-4)
+    assert torch.allclose(y_clenshaw, y_naive, atol=1e-5)
+
+    # Degree-0 constant polynomial must preserve input tensor shape
+    cheb0 = MinimaxPolynomialApproximation(degree=0)
+    cheb0.fit_remez_proxy(lambda x: torch.full_like(x, 2.5))
+    y0 = cheb0(xs)
+    assert y0.shape == xs.shape
+    assert torch.allclose(y0, torch.full_like(xs, 2.5), atol=1e-5)
 
     hc = compute_landau_homoenergetic_compression_audit(torch.eye(4) * 0.1, time_t=0.5)
     assert abs(hc["det_i_plus_tl0"] - (1.05 ** 4)) < 1e-4
