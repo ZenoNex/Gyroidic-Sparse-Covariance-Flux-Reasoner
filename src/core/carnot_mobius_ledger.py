@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 import math
 
-from typing import Dict, Tuple, Optional, Any, Union
+from typing import Dict, Tuple, Optional, Any, Union, List
 
 class CarnotMobiusLedger(nn.Module):
     """
@@ -176,6 +176,37 @@ class CarnotMobiusLedger(nn.Module):
             "kelly_win_probability": float(p_win),
             "kelly_optimal_fraction": float(kelly_fraction),
             "byzantine_throttled": bool(kelly_fraction <= 1e-4),
+        }
+
+    def evaluate_lock_contention_zeta_sagawa_bound(
+        self,
+        lock_wait_ms: List[float],
+        mutual_info_bits: float = 4.0,
+        zeta_k: float = 2.0,
+        temperature: float = 1.0,
+        payoff_odds: float = 1.0,
+    ) -> Dict[str, Any]:
+        """
+        Couples heavy-tail lock-contention latency analysis (System zeta(k) & Moser
+        entropy compression backoff) with the Sagawa-Ueda generalized second law
+        and Kelly consensus fraction.
+        """
+        from src.core.invariants import compute_system_zeta_k_diagnostics
+        z_diag = compute_system_zeta_k_diagnostics(
+            k=zeta_k,
+            lock_wait_ms=lock_wait_ms,
+            mutual_info_bits=mutual_info_bits,
+        )
+        su_kelly = self.evaluate_sagawa_ueda_and_kelly_governance(
+            mutual_info_bits=mutual_info_bits,
+            pred_error_bits=z_diag["sagawa_ueda_zeta_pred_bits"],
+            temperature=temperature,
+            payoff_odds=payoff_odds,
+        )
+        return {
+            "zeta_diagnostics": z_diag,
+            "sagawa_ueda_kelly": su_kelly,
+            "contention_starvation_alert": z_diag["lock_contention_regime"] != "finite_variance_stable",
         }
 
     def compute_parallel_sorting_entropy(

@@ -3281,9 +3281,9 @@
                 const dy = cur.y - target.y;
                 const dz = cur.z - target.z;
                 const newPos = {
-                    x: target.x + dx * (1 / factor),
-                    y: target.y + dy * (1 / factor),
-                    z: target.z + dz * (1 / factor)
+                    x: target.x + dx * (1 / Math.max(0.05, Math.abs(factor))),
+                    y: target.y + dy * (1 / Math.max(0.05, Math.abs(factor))),
+                    z: target.z + dz * (1 / Math.max(0.05, Math.abs(factor)))
                 };
                 window.Graph.cameraPosition(newPos, target, 250);
             } catch (err) {
@@ -5296,7 +5296,7 @@
 
                 // Hann-windowed frame energies (K+1 frames)
                 const frameCount = K + 1;
-                const frameSize = Math.floor(arrN / frameCount);
+                const frameSize = Math.max(1, Math.floor(arrN / frameCount));
                 const frameEnergies = new Float64Array(frameCount);
                 for (let f = 0; f < frameCount; f++) {
                     const start = f * frameSize;
@@ -5319,21 +5319,21 @@
                 const xF = new Float64Array(frameCount);
                 for (let f = 0; f < frameCount; f++) xF[f] = 2 * (frameEnergies[f] - eMin) / eRange - 1;
 
-                // Chebyshev recurrence T_k (same formula as audio)
+                // Chebyshev recurrence T_k in O(K * frameCount) linear pass
                 const rawCoeffs = new Float64Array(K);
-                for (let k = 0; k < K; k++) {
+                const T_prev = new Float64Array(frameCount).fill(1.0);
+                const T_curr = new Float64Array(xF);
+                for (let f = 0; f < frameCount; f++) rawCoeffs[0] += T_prev[f] / frameCount;
+                if (K > 1) {
+                    for (let f = 0; f < frameCount; f++) rawCoeffs[1] += T_curr[f] / frameCount;
+                }
+                for (let k = 2; k < K; k++) {
                     let acc = 0;
                     for (let f = 0; f < frameCount; f++) {
-                        const x = xF[f];
-                        let T_curr;
-                        if (k === 0) { T_curr = 1.0; }
-                        else if (k === 1) { T_curr = x; }
-                        else {
-                            let T_p = 1.0, T_c = x;
-                            for (let n = 2; n <= k; n++) { const T_n = 2 * x * T_c - T_p; T_p = T_c; T_c = T_n; }
-                            T_curr = T_c;
-                        }
-                        acc += T_curr;
+                        const T_next = 2 * xF[f] * T_curr[f] - T_prev[f];
+                        T_prev[f] = T_curr[f];
+                        T_curr[f] = T_next;
+                        acc += T_next;
                     }
                     rawCoeffs[k] = acc / frameCount;
                 }
@@ -5713,7 +5713,7 @@
                 // Frame boundaries are co-prime to avoid harmonic aliasing —
                 // same principle as PolynomialCoprimeConfig.k coprime functionals.
                 const frameCount = K + 1;
-                const frameSize = Math.floor(N / frameCount);
+                const frameSize = Math.max(1, Math.floor(N / frameCount));
                 const frameEnergies = new Float64Array(frameCount);
 
                 for (let f = 0; f < frameCount; f++) {
@@ -7664,7 +7664,8 @@ Association: ${data.association_report || 'Entangled in Dyad Fossilizer'}`);
                 if (!canvas || !mat || !mat.length) return;
                 const ctx = canvas.getContext('2d');
                 const rows = mat.length;
-                const cols = mat[0].length;
+                const cols = (mat[0] && mat[0].length) || 0;
+                if (rows <= 0 || cols <= 0) return;
                 const cellW = canvas.width / cols;
                 const cellH = canvas.height / rows;
                 ctx.clearRect(0, 0, canvas.width, canvas.height);

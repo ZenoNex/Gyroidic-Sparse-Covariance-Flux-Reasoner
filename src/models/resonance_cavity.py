@@ -1146,3 +1146,72 @@ class ResonanceCavity(nn.Module):
             dt=dt,
         )
 
+    def evaluate_bessel_j0_and_seiche_standing_wave(
+        self,
+        state_u: Optional[torch.Tensor] = None,
+        pool_length_m: float = 10.0,
+        pool_depth_m: float = 2.5,
+        gravity_g: float = 9.80665,
+    ) -> Dict[str, Any]:
+        """
+        Implements the Circular Pool Bessel J_0(k_n r) Axisymmetric Standing-Wave Substrate
+        and Merian's Hydro-Seismic Seiche Resonance Coupling from:
+            docs/.../03_philosophy_lore/Gyroidic Reasoner,Physics, Math, Love,an overview.md
+        - Roots of J'_0(k_n R) = 0: j'_{0,1} = 3.8317, j'_{0,2} = 7.0156, j'_{0,3} = 10.1735, j'_{0,4} = 13.3237
+        - Normalized Nodal Radii (r/R): Fundamental = 0.6276; Mode 2 = (0.3426, 0.7608)
+        - Merian's Seiche Period Formula: T = 2 * L / sqrt(g * h), coupling internal standing waves
+          to the Earth Hum (1-20 mHz) and oceanic microseisms (0.05-1.0 Hz).
+        """
+        target = state_u if state_u is not None else self.M
+        t_flat = target.detach().float().reshape(-1)
+        if t_flat.numel() == 0:
+            t_flat = torch.zeros(4)
+
+        # Roots of J'_0(k_n R) = 0
+        j0_prime_roots = [3.8317, 7.0156, 10.1735, 13.3237]
+        nodal_radii_r_over_R = [0.6276, 0.3426, 0.7608, 0.2359, 0.5244, 0.8351]
+
+        # Radial coordinate r/R in [0, 1] for each state element
+        n_pts = t_flat.numel()
+        r_norm = torch.linspace(0.0, 1.0, steps=n_pts, device=t_flat.device)
+
+        # Exact Bessel J_0(z) evaluation via torch.special.bessel_j0 (prevents degree-6 Taylor blowup for z > 4)
+        def _bessel_j0(z: torch.Tensor) -> torch.Tensor:
+            if hasattr(torch.special, "bessel_j0"):
+                return torch.special.bessel_j0(z)
+            # High-order fallback up to m=24 for environments without torch.special.bessel_j0
+            acc = torch.ones_like(z)
+            half_z_sq = 0.25 * (z * z)
+            term = torch.ones_like(z)
+            for m in range(1, 25):
+                term = -term * half_z_sq / float(m * m)
+                acc = acc + term
+            return acc
+
+        mode_energies = []
+        for k_root in j0_prime_roots:
+            j0_profile = _bessel_j0(k_root * r_norm)
+            proj = float(torch.mean(t_flat * j0_profile).item())
+            mode_energies.append(abs(proj))
+
+        center_peak_j0_0 = 1.0  # J_0(0) = 1 focal energy convergence anchor
+        dimple_jet_active = bool(max(mode_energies) > 0.15)
+
+        # Merian's formula: T = 2 * L / sqrt(g * h)
+        L_safe = max(0.5, float(pool_length_m))
+        h_safe = max(0.1, float(pool_depth_m))
+        merian_period_s = (2.0 * L_safe) / math.sqrt(float(gravity_g) * h_safe)
+        seiche_freq_hz = 1.0 / max(1e-6, merian_period_s)
+        in_microseism_band = (0.05 <= seiche_freq_hz <= 1.0)
+
+        return {
+            "j0_prime_roots": j0_prime_roots,
+            "nodal_radii_r_over_R": nodal_radii_r_over_R,
+            "bessel_mode_energies": mode_energies,
+            "central_peak_j0_origin": center_peak_j0_0,
+            "dimple_jet_triggered": dimple_jet_active,
+            "merian_seiche_period_sec": merian_period_s,
+            "merian_seiche_freq_hz": seiche_freq_hz,
+            "oceanic_microseism_phase_locked": in_microseism_band,
+        }
+

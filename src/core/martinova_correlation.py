@@ -59,7 +59,11 @@ def compute_bounded_correlation(X: torch.Tensor, r: Optional[float] = None) -> t
         # Prevent division by zero
         r_val = torch.clamp(r_val, min=1e-6)
     else:
-        r_val = torch.tensor(r, device=device).view(1, 1, 1)
+        if isinstance(r, torch.Tensor):
+            r_scalar = r.to(device=device, dtype=dist.dtype)
+            r_val = (r_scalar.abs().mean() if r_scalar.numel() > 1 else r_scalar.abs()).clamp(min=1e-6).view(1, 1, 1)
+        else:
+            r_val = torch.tensor(float(r), device=device, dtype=dist.dtype).abs().clamp(min=1e-6).view(1, 1, 1)
         
     # Smooth kernel representation of count within distance r (differentiable Ripley's K)
     # Using Gaussian kernel: K_ij = exp(-d_ij^2 / (2 * r^2))

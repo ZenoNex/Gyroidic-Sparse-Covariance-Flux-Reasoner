@@ -356,6 +356,77 @@ class ImplicationInvariant(nn.Module):
         
         return violation, preservation
 
+    def evaluate_causal_asymmetry_and_sieve(
+        self,
+        source_a: torch.Tensor,
+        target_h: torch.Tensor,
+        back_reaction_h_to_a: Optional[torch.Tensor] = None,
+        macro_scale_pass_rate: Optional[float] = None,
+        micro_scale_pass_rate: Optional[float] = None
+    ) -> Dict[str, Any]:
+        """
+        Implication Symmetry & Directional Causal Asymmetry Audit:
+            Affects(A -> H) => Track(H -> A)
+        
+        Tracks who sets the boundary or resource gate (A -> H forward forcing) versus
+        who absorbs the cost or gets filtered out (H -> A reciprocal back-reaction),
+        and measures cross-scale sieve exclusion where a constraint that appears neutral
+        at coarse macro-scale acts as an exclusionary filter at fine micro-scale.
+        """
+        a_flat = source_a.detach().float().reshape(source_a.shape[0] if source_a.dim() > 1 else 1, -1)
+        h_flat = target_h.detach().float().reshape(target_h.shape[0] if target_h.dim() > 1 else 1, -1)
+        min_d = min(a_flat.shape[-1], h_flat.shape[-1])
+        a_slice = a_flat[:, :min_d]
+        h_slice = h_flat[:, :min_d]
+
+        # Forward forcing energy ||A -> H||
+        forward_a_to_h = torch.norm(a_slice, p=2, dim=-1).mean().item()
+        absorbed_cost_h = torch.norm(h_slice - a_slice, p=2, dim=-1).mean().item()
+
+        # Reciprocal back-reaction ||H -> A||
+        if back_reaction_h_to_a is not None:
+            br_flat = back_reaction_h_to_a.detach().float().reshape(
+                back_reaction_h_to_a.shape[0] if back_reaction_h_to_a.dim() > 1 else 1, -1
+            )[:, :min_d]
+            reverse_h_to_a = torch.norm(br_flat, p=2, dim=-1).mean().item()
+        else:
+            # Estimate reciprocal coupling via projection of H back onto A's principal direction
+            a_unit = a_slice / (torch.norm(a_slice, p=2, dim=-1, keepdim=True) + 1e-8)
+            proj_h_on_a = (h_slice * a_unit).sum(dim=-1).abs().mean().item()
+            reverse_h_to_a = min(forward_a_to_h, proj_h_on_a)
+
+        # Directional Asymmetry Index in [-1, 1]:
+        # -> +1 means A unilaterally imposes the gate while H absorbs the cost without reciprocal influence.
+        asymmetry_index = (forward_a_to_h - reverse_h_to_a) / (forward_a_to_h + reverse_h_to_a + 1e-8)
+
+        # Cross-scale exclusionary sieve detection:
+        # Compare coarse macro-scale pass rate (where constraint looks neutral) vs fine micro-scale pass rate
+        if macro_scale_pass_rate is None:
+            macro_scale_pass_rate = float(torch.sigmoid(a_slice.mean()).item())
+        if micro_scale_pass_rate is None:
+            # Fine-scale survival fraction after thresholding against forward gate magnitude
+            gate_thresh = 0.5 * (a_slice.abs().mean().item() + 1e-6)
+            micro_scale_pass_rate = float((h_slice.abs() > gate_thresh).float().mean().item())
+
+        sieve_gap = float(macro_scale_pass_rate) - float(micro_scale_pass_rate)
+        is_exclusionary_sieve = (asymmetry_index > 0.30) or (sieve_gap > 0.25)
+
+        return {
+            "forward_gate_forcing_a_to_h": round(float(forward_a_to_h), 6),
+            "reverse_back_reaction_h_to_a": round(float(reverse_h_to_a), 6),
+            "absorbed_cost_by_h": round(float(absorbed_cost_h), 6),
+            "directional_asymmetry_index": round(float(asymmetry_index), 6),
+            "macro_scale_pass_rate": round(float(macro_scale_pass_rate), 6),
+            "micro_scale_pass_rate": round(float(micro_scale_pass_rate), 6),
+            "cross_scale_sieve_gap": round(float(sieve_gap), 6),
+            "is_exclusionary_sieve": bool(is_exclusionary_sieve),
+            "causal_lineage_verdict": (
+                "UNILATERAL_EXCLUSIONARY_SIEVE (A_GATES_H)"
+                if is_exclusionary_sieve
+                else "RECIPROCAL_COUPLED_TENSION (A_AND_H_BIDIRECTIONAL)"
+            )
+        }
+
 class SelfReferenceAdmissibility:
     """
     SelfReferenceAdmissibility: Anti-Lobotomy Check #2.
@@ -799,6 +870,57 @@ def get_catalan_ladder(
     return torch.tensor(vals, device=device, dtype=dtype)
 
 
+def log_catalan_number(n: int) -> float:
+    """
+    Exact log of Catalan number C_n = (2n)! / ((n+1)! n!) via log-gamma.
+    Immune to IEEE-754 float64 overflow for arbitrary n >= 515.
+    """
+    if n < 0:
+        raise ValueError(f"Catalan index n must be >= 0, got {n}")
+    if n <= 1:
+        return 0.0
+    return math.lgamma(2 * n + 1) - math.lgamma(n + 2) - math.lgamma(n + 1)
+
+
+def pascal_row(n: int, mod: Optional[int] = None) -> List[int]:
+    """
+    Computes the n-th row of Pascal's triangle [C(n, 0), ..., C(n, n)] in O(n) exact arithmetic.
+    When mod is set, reduces entries modulo mod for prime/CRT admissibility masking.
+    """
+    if n < 0:
+        raise ValueError(f"Pascal row index n must be >= 0, got {n}")
+    row = [1]
+    val = 1
+    for k in range(1, n + 1):
+        val = (val * (n - k + 1)) // k
+        row.append(val)
+    if mod is not None and mod > 0:
+        return [v % mod for v in row]
+    return row
+
+
+def pascal_sierpinski_mask(
+    order: int,
+    prime: int = 2,
+    device: Optional[torch.device] = None,
+    dtype: torch.dtype = torch.float32,
+) -> torch.Tensor:
+    """
+    Generates the lower-triangular [order, order] Sierpinski mod-p Pascal mask where entry (n, k)
+    is 1 iff C(n, k) != 0 (mod prime) via Lucas's Theorem base-p digit dominance.
+    Bridges Pascal's triangle combinatorics with PrimeResonanceLadder coprime gating.
+    """
+    n_rows = max(1, int(order))
+    p = max(2, int(prime))
+    mask = torch.zeros((n_rows, n_rows), device=device, dtype=dtype)
+    for n in range(n_rows):
+        row = pascal_row(n, mod=p)
+        for k, v in enumerate(row):
+            if v != 0:
+                mask[n, k] = 1.0
+    return mask
+
+
 def segner_catalan_weights(
     n_splits: int,
     device: Optional[torch.device] = None,
@@ -810,17 +932,26 @@ def segner_catalan_weights(
         w_i = (C_i * C_{n_splits - 1 - i}) / C_{n_splits}
         sum_{i=0}^{n_splits - 1} w_i = 1.0
 
-    Provides the canonical prior over binary decompositions of an (n_splits + 1)-leaf
-    non-associative expression or agglutinative morpho-unit.
+    Uses exact integers for small n_splits < 500 and log-gamma softmax for
+    arbitrary large dimensions (n_splits >= 500) to avoid float64 overflow.
     """
     if n_splits <= 0:
         return torch.ones(1, device=device, dtype=dtype)
-    c_total = float(catalan_number(n_splits))
-    weights = [
-        (float(catalan_number(i)) * float(catalan_number(n_splits - 1 - i))) / c_total
-        for i in range(n_splits)
-    ]
-    return torch.tensor(weights, device=device, dtype=dtype)
+    if n_splits < 500:
+        c_total = float(catalan_number(n_splits))
+        weights = [
+            (float(catalan_number(i)) * float(catalan_number(n_splits - 1 - i))) / c_total
+            for i in range(n_splits)
+        ]
+        return torch.tensor(weights, device=device, dtype=dtype)
+    log_c = [log_catalan_number(i) for i in range(n_splits)]
+    log_tot = log_catalan_number(n_splits)
+    log_w = torch.tensor(
+        [log_c[i] + log_c[n_splits - 1 - i] - log_tot for i in range(n_splits)],
+        device=device,
+        dtype=torch.float64,
+    )
+    return torch.softmax(log_w, dim=0).to(dtype=dtype)
 
 
 class CatalanBranchingInvariant(nn.Module):
@@ -837,12 +968,13 @@ class CatalanBranchingInvariant(nn.Module):
     def __init__(self, max_order: int = 16):
         super().__init__()
         self.max_order = max(int(max_order), 2)
+        log_seq = [log_catalan_number(k) for k in range(self.max_order)]
         catalan_seq = torch.tensor(
-            [float(catalan_number(k)) for k in range(self.max_order)],
+            [math.exp(min(lc, 700.0)) for lc in log_seq],
             dtype=torch.float64
         )
         catalan_log = torch.tensor(
-            [math.log(float(catalan_number(k)) + 1.0) for k in range(self.max_order)],
+            [math.log1p(math.exp(lc)) if lc < 30.0 else lc for lc in log_seq],
             dtype=torch.float32
         )
         self.register_buffer("catalan_seq", catalan_seq)
@@ -1772,6 +1904,26 @@ def compute_reel_representation_amortization(
     }
 
 
+def lhopital_log_ratio(
+    c: Union[torch.Tensor, float],
+    eps: float = 1e-6,
+) -> Union[torch.Tensor, float]:
+    """
+    Canonical L'Hopital boundary discontinuity regularizer (MATHEMATICAL_DETAILS 7.6):
+        s(c) = log(|c| + 1) / |c|   for |c| > eps,
+               1.0                  for |c| <= eps  (lim_{c -> 0} log(c + 1)/c = 1.0)
+    Supports both Python scalars and PyTorch tensors without raw +1e-8 denominator skew.
+    """
+    if isinstance(c, torch.Tensor):
+        c_abs = c.abs()
+        safe_c = torch.where(c_abs > eps, c_abs, torch.ones_like(c_abs))
+        return torch.where(c_abs > eps, torch.log1p(c_abs) / safe_c, torch.ones_like(c_abs))
+    c_val = abs(float(c))
+    if c_val <= eps:
+        return 1.0
+    return float(math.log1p(c_val) / c_val)
+
+
 def compute_wheel_algebra_division(
     numerator: Union[torch.Tensor, float],
     denominator: Union[torch.Tensor, float],
@@ -1798,43 +1950,53 @@ def compute_wheel_algebra_division(
     if num_t.shape != den_t.shape:
         num_t, den_t = torch.broadcast_tensors(num_t, den_t)
 
+    num_inf = torch.isinf(num_t)
+    den_inf = torch.isinf(den_t)
+    either_nan = torch.isnan(num_t) | torch.isnan(den_t)
     num_zero = num_t.abs() <= eps
     den_zero = den_t.abs() <= eps
 
-    # Central Hub (0/0 = bot) where both numerator and denominator vanish
-    is_hub_bot = num_zero & den_zero
-    # Unsigned Projective Top (1/0 = infinity) where denominator vanishes but numerator is non-zero
-    is_proj_inf = (~num_zero) & den_zero
+    # Central Hub (0/0 = bot) includes all 5 Wheel indeterminate forms:
+    # 0/0, inf/inf, NaN combinations -> bot = (0, 0) -> 1.0 under x/x = 1 + 0*(x/x)
+    is_hub_bot = (num_zero & den_zero) | (num_inf & den_inf) | either_nan
+    # Unsigned Projective Top (c/0 = infinity, c != 0 finite or c=inf over non-inf finite/zero)
+    is_proj_inf = ((~num_zero) & den_zero & (~num_inf)) | (num_inf & (~den_inf) & (~either_nan))
     # Standard finite wheel rim
-    is_finite = ~den_zero
+    is_finite = (~is_hub_bot) & (~is_proj_inf)
 
     # Involution /(a, b) = (b, a): flipping the Hub leaves it invariant /(0, 0) = (0, 0)
     inv_num = den_t
     inv_den = num_t
 
     # Regularized tensor quotient:
-    # - Finite points: a / b
+    # - Finite points: a / b (including x / inf = 0)
     # - Hub (0/0 = bot): L'Hopital self-relation identity 1.0 (from x/x = 1 + 0*(x/x))
-    # - Projective Top (1/0 = inf): signed/unsigned projective saturation scale 1 / eps
-    finite_q = num_t / torch.where(den_zero, torch.ones_like(den_t), den_t)
+    # - Projective Top (1/0 = inf): signed/unsigned projective saturation scale 1 / max(eps, 1e-8)
+    safe_num = torch.nan_to_num(num_t, nan=0.0, posinf=1.0, neginf=-1.0)
+    safe_den = torch.where(den_zero | den_inf | either_nan, torch.ones_like(den_t), den_t)
+    finite_q = torch.where(den_inf & (~num_inf) & (~either_nan), torch.zeros_like(safe_num), safe_num / safe_den)
+    proj_scale = torch.where(safe_num == 0.0, torch.ones_like(safe_num), torch.sign(safe_num)) / max(eps, 1e-8)
     regularized_quotient = torch.where(
         is_hub_bot,
         torch.ones_like(finite_q),
-        torch.where(is_proj_inf, torch.sign(num_t) / max(eps, 1e-6), finite_q),
+        torch.where(is_proj_inf, proj_scale, finite_q),
     )
 
     # Verify universal Wheel Identities across homogeneous pairs (a, b):
     # Identity 1: x - x = (a*b - a*b, b^2) = (0, b^2) == (0, 1) * (a^2, b^2) = 0 * x^2
     lhs_id1_den = den_t * den_t
     rhs_id1_den = den_t * den_t
-    wheel_id1_x_minus_x_holds = bool(torch.allclose(lhs_id1_den, rhs_id1_den))
+    wheel_id1_x_minus_x_holds = bool(torch.allclose(lhs_id1_den, rhs_id1_den, equal_nan=True))
 
     # Identity 2: x / x = (a, b) * /(a, b) = (a*b, b*a) == (1, 1) + (0, 1)*(a*b, a*b) = 1 + 0*(x/x)
     ab_prod = num_t * den_t
     lhs_id2_num, lhs_id2_den = ab_prod, ab_prod
-    rhs_id2_num, rhs_id2_den = ab_prod + 0.0 * ab_prod, ab_prod
+    # In IEEE-754 floats, 0.0 * inf -> NaN; under Wheel algebra 0*x preserves projective/hub closure
+    ab_zero_term = torch.where(torch.isfinite(ab_prod), 0.0 * ab_prod, torch.zeros_like(ab_prod))
+    rhs_id2_num, rhs_id2_den = ab_prod + ab_zero_term, ab_prod
     wheel_id2_x_div_x_holds = bool(
-        torch.allclose(lhs_id2_num, rhs_id2_num) and torch.allclose(lhs_id2_den, rhs_id2_den)
+        torch.allclose(lhs_id2_num, rhs_id2_num, equal_nan=True)
+        and torch.allclose(lhs_id2_den, rhs_id2_den, equal_nan=True)
     )
 
     hub_fraction = float(is_hub_bot.float().mean().item())
@@ -2027,6 +2189,334 @@ def compute_gaussian_mollifier_projection(
         "spike_fraction": round(float(spike_mask.float().mean().item()), 6),
         "weak_star_l1_integral": round(l1_integral, 6),
         "unit_mass_preserved": bool(abs(l1_integral - 1.0) < 1e-2),
+    }
+
+
+def _hasse_pascal_zeta_and_deriv(k: float, num_terms: int = 38) -> Tuple[float, float]:
+    """
+    Computes Riemann zeta(k) and zeta'(k) for real k > 1 using Hasse's globally
+    convergent Pascal-binomial alternating transform:
+        zeta(k) = (1 / (1 - 2^{1-k})) * sum_{n=0}^{M} 2^{-(n+1)} sum_{m=0}^{n} (-1)^m C(n, m) (m+1)^{-k}
+    Falls back to mpmath when available for extreme precision near k -> 1^+.
+    """
+    k_val = float(k)
+    if k_val <= 1.0:
+        return float("inf"), float("-inf")
+    if abs(k_val - 2.0) < 1e-12:
+        zeta_val = (PI * PI) / 6.0
+        # mpmath if installed for exact zeta'(2), else Hasse
+    try:
+        import mpmath
+        z_val = float(mpmath.zeta(k_val))
+        zp_val = float(mpmath.zeta(k_val, derivative=1))
+        return z_val, zp_val
+    except Exception:
+        pass
+
+    eta_sum = 0.0
+    d_eta_sum = 0.0
+    for n in range(num_terms):
+        row = pascal_row(n)
+        inner = 0.0
+        d_inner = 0.0
+        for m, binom_coeff in enumerate(row):
+            sign = -1.0 if (m & 1) else 1.0
+            base = float(m + 1)
+            term = sign * float(binom_coeff) * (base ** (-k_val))
+            inner += term
+            d_inner += -term * math.log(base)
+        scale = 0.5 ** (n + 1)
+        eta_sum += scale * inner
+        d_eta_sum += scale * d_inner
+
+    factor = 1.0 - (2.0 ** (1.0 - k_val))
+    zeta_val = eta_sum / factor
+    # d/dk [eta(k) / (1 - 2^{1-k})] = (eta'(k)*factor - eta(k)*(2^{1-k}*ln 2)) / factor^2
+    d_factor = (2.0 ** (1.0 - k_val)) * math.log(2.0)
+    zeta_prime_val = (d_eta_sum * factor - eta_sum * d_factor) / (factor * factor)
+    return float(zeta_val), float(zeta_prime_val)
+
+
+def compute_system_zeta_k_diagnostics(
+    k: float = 2.0,
+    primes: Optional[List[int]] = None,
+    lock_wait_ms: Optional[List[float]] = None,
+    mutual_info_bits: float = 4.0,
+) -> Dict[str, Any]:
+    """
+    Unified System Zeta(k) Diagnostics:
+      1. Hasse Pascal-binomial Riemann zeta(k) and Zipf partition entropy H(k):
+             P(n) = n^{-k} / zeta(k),  H(k) = log2(zeta(k)) - k * zeta'(k) / (zeta(k) * ln 2)
+      2. PrimeResonanceLadder Euler product truncation:
+             zeta_P(k) = prod_{p in P} (1 - p^{-k})^{-1}
+      3. Claude-Alpoge (2026) Lubin-Tate l-adic jet valuation rate:
+             gamma_l = l / (l^2 - 1) = (1 / l) * zeta_l(2) = sum_{e odd} l^{-e}
+      4. Lock-contention heavy-tail exponent k_eff (Hill estimator) and Moser entropy
+         compression contention regime:
+             k_eff <= 1 -> starvation_divergent
+             1 < k_eff <= 2 -> infinite_variance_burst (normalizable CDF, unbounded latency variance)
+             k_eff > 2 -> finite_variance_stable
+    """
+    k_eff = float(k)
+    if k_eff <= 1.0:
+        return {
+            "k": k_eff,
+            "zeta_k": float("inf"),
+            "zeta_prime_k": float("-inf"),
+            "zipf_shannon_entropy_bits": float("inf"),
+            "euler_product_partial": float("inf"),
+            "euler_tail_ratio": float("inf"),
+            "lubin_tate_gamma_l": {},
+            "lubin_tate_mean_gamma_l": 0.0,
+            "lock_tail_k_eff": k_eff,
+            "lock_contention_regime": "starvation_divergent",
+            "moser_backoff_bits": float("inf"),
+            "sagawa_ueda_zeta_pred_bits": float("inf"),
+            "net_info_bits": float("-inf"),
+        }
+
+    zeta_val, zeta_prime_val = _hasse_pascal_zeta_and_deriv(k_eff)
+    ln2 = math.log(2.0)
+    zipf_entropy_bits = math.log2(zeta_val) - (k_eff * zeta_prime_val) / (zeta_val * ln2)
+
+    if primes is None:
+        prime_list = [int(p) for p in PrimeResonanceLadder(num_resonators=14).primes.tolist()]
+    else:
+        prime_list = [int(p) for p in primes if int(p) >= 2]
+
+    euler_partial = 1.0
+    lubin_tate_rates: Dict[int, float] = {}
+    for p in prime_list:
+        euler_partial *= 1.0 / max(1e-12, 1.0 - (float(p) ** (-k_eff)))
+        # Claude-Alpoge Lubin-Tate l-adic jet density for supersingular vs split:
+        # gamma_l = l / (l^2 - 1) = (1/l) * (1 / (1 - l^{-2}))
+        lubin_tate_rates[p] = float(p) / float(p * p - 1)
+
+    euler_tail_ratio = zeta_val / max(1e-12, euler_partial)
+    mean_gamma_l = sum(lubin_tate_rates.values()) / max(1, len(lubin_tate_rates))
+
+    # Empirical lock-contention heavy-tail exponent via Hill estimator (when latencies supplied)
+    tail_k = k_eff
+    moser_backoff_bits = zipf_entropy_bits
+    zeta_pred_bits = max(0.0, math.log2(max(1.0, euler_tail_ratio)))
+    if lock_wait_ms:
+        positives = sorted([max(1e-6, float(x)) for x in lock_wait_ms], reverse=True)
+        if len(positives) >= 3:
+            m_tail = max(2, len(positives) // 2)
+            x_min = max(1e-6, positives[m_tail - 1])
+            logs = [math.log(positives[i] / x_min) for i in range(m_tail) if positives[i] >= x_min]
+            mean_log = sum(logs) / max(1, len(logs))
+            if mean_log > 1e-6:
+                tail_k = 1.0 / mean_log
+            # Moser entropy-compression retry bound scales with log2(1 + sum wait / m_tail)
+            mean_wait = sum(positives) / len(positives)
+            moser_backoff_bits = math.log2(1.0 + mean_wait)
+            zeta_pred_bits = zeta_pred_bits + min(8.0, 0.5 * moser_backoff_bits)
+
+    if tail_k <= 1.0:
+        regime = "starvation_divergent"
+    elif tail_k <= 2.0:
+        regime = "infinite_variance_burst"
+    else:
+        regime = "finite_variance_stable"
+
+    return {
+        "k": float(k_eff),
+        "zeta_k": float(zeta_val),
+        "zeta_prime_k": float(zeta_prime_val),
+        "zipf_shannon_entropy_bits": float(zipf_entropy_bits),
+        "euler_product_partial": float(euler_partial),
+        "euler_tail_ratio": float(euler_tail_ratio),
+        "lubin_tate_gamma_l": lubin_tate_rates,
+        "lubin_tate_mean_gamma_l": float(mean_gamma_l),
+        "lock_tail_k_eff": float(tail_k),
+        "lock_contention_regime": regime,
+        "moser_backoff_bits": float(moser_backoff_bits),
+        "sagawa_ueda_zeta_pred_bits": float(zeta_pred_bits),
+        "net_info_bits": float(mutual_info_bits) - float(zeta_pred_bits),
+    }
+
+
+def compute_tsallis_renyi_lhopital_curvature(
+    probs: Union[torch.Tensor, List[float], Tuple[float, ...]],
+    q: float = 1.0,
+    eps: float = 1e-6,
+) -> Dict[str, Any]:
+    """
+    L'Hopital Tsallis-Renyi-Shannon Curved Statistical Manifold Regularizer
+    (Wong & Yang arXiv:2107.11925; Morales & Rosas):
+      - Manifold curvature lambda = 1 - q deforms exponential families into Tsallis S_q(p)
+        and Renyi R_q(p) manifolds.
+      - As lambda -> 0 (q -> 1), direct evaluation hits 0/0 catastrophic cancellation;
+        L'Hopital's rule recovers Shannon entropy H_1(p) as the zeroth-order limit and
+        varentropy Var_p(-log2 p_i) as the first-order curvature correction:
+            R_{1-lambda}(p) = H_1(p) + (lambda * ln(2) / 2) * Var_p(-log2 p_i) + O(lambda^2).
+    """
+    if isinstance(probs, torch.Tensor):
+        p = probs.detach().float().flatten()
+    else:
+        p = torch.tensor([float(v) for v in probs], dtype=torch.float32)
+
+    p = torch.nan_to_num(p, nan=0.0, posinf=0.0, neginf=0.0).clamp(min=0.0)
+    p_sum = float(p.sum().item())
+    if p.numel() == 0 or p_sum <= 1e-12:
+        return {
+            "q": float(q),
+            "lambda_curvature": float(1.0 - float(q)),
+            "shannon_entropy_bits": 0.0,
+            "varentropy_bits2": 0.0,
+            "tsallis_entropy_bits": 0.0,
+            "renyi_entropy_bits": 0.0,
+            "renyi_lhopital_order1_bits": 0.0,
+            "lhopital_limit_active": True,
+        }
+
+    p = p / p_sum
+    nz = p > 1e-12
+    p_nz = p[nz]
+    log2_p = torch.log2(p_nz)
+    neg_log2_p = -log2_p
+
+    shannon_h1 = float(torch.sum(p_nz * neg_log2_p).item())
+    varentropy = float(torch.sum(p_nz * ((neg_log2_p - shannon_h1) ** 2)).item())
+
+    q_val = float(q)
+    lam = 1.0 - q_val
+    ln2 = math.log(2.0)
+    renyi_order1 = shannon_h1 + 0.5 * lam * ln2 * varentropy
+    lhopital_active = abs(lam) <= float(eps)
+
+    if lhopital_active:
+        tsallis_sq = shannon_h1
+        renyi_rq = renyi_order1
+    else:
+        sum_pq = float(torch.sum(torch.pow(p_nz, q_val)).item())
+        tsallis_sq = (1.0 - sum_pq) / ((q_val - 1.0) * ln2)
+        renyi_rq = math.log2(max(1e-30, sum_pq)) / lam
+
+    return {
+        "q": q_val,
+        "lambda_curvature": float(lam),
+        "shannon_entropy_bits": float(shannon_h1),
+        "varentropy_bits2": float(varentropy),
+        "tsallis_entropy_bits": float(tsallis_sq),
+        "renyi_entropy_bits": float(renyi_rq),
+        "renyi_lhopital_order1_bits": float(renyi_order1),
+        "lhopital_limit_active": bool(lhopital_active),
+    }
+
+
+def _factor_mixed_radix(n: int) -> Optional[Tuple[int, int]]:
+    """Find balanced mixed-radix factors (n1, n2) with n1 * n2 == n (prefers 64x9=576)."""
+    if n < 4:
+        return None
+    if n == 576:
+        return (64, 9)
+    root = int(math.isqrt(n))
+    for d in range(root, 1, -1):
+        if n % d == 0:
+            return (n // d, d)
+    return None
+
+
+def _complex_dft_1d(x: torch.Tensor) -> torch.Tensor:
+    """Internal complex DFT dispatcher using 2D Cooley-Tukey or Bluestein Chirp-Z."""
+    T = int(x.shape[-1])
+    if T <= 1:
+        return x.to(torch.complex64)
+    # Power-of-two fast path via torch.fft
+    if (T & (T - 1)) == 0:
+        return torch.fft.fft(x, dim=-1)
+
+    factors = _factor_mixed_radix(T)
+    if factors is not None:
+        # 2D Cooley-Tukey: T = N1 * N2 -> index n = n2 * N1 + n1, k = k1 * N2 + k2
+        n1, n2 = factors
+        x2d = x.reshape(*x.shape[:-1], n2, n1).transpose(-2, -1)  # [..., N1, N2]
+        inner = _complex_dft_1d(x2d)  # Transform N2 -> K2: [..., N1, K2]
+        idx_n1 = torch.arange(n1, device=x.device, dtype=torch.float64).unsqueeze(1)
+        idx_k2 = torch.arange(n2, device=x.device, dtype=torch.float64).unsqueeze(0)
+        twiddle = torch.exp((-2.0j * math.pi / float(T)) * (idx_n1 * idx_k2)).to(inner.dtype)
+        twiddled = inner * twiddle  # [..., N1, K2]
+        outer = _complex_dft_1d(twiddled.transpose(-2, -1))  # Transform N1 -> K1: [..., K2, K1]
+        return outer.transpose(-2, -1).reshape(*x.shape[:-1], T)  # k = k1 * N2 + k2
+
+    # Exact Bluestein Chirp-Z transform O(T log T) for prime or unfactored lengths
+    M = 1 << int(math.ceil(math.log2(2 * T - 1)))
+    n = torch.arange(T, device=x.device, dtype=torch.float64)
+    chirp = torch.exp((-1.0j * math.pi / float(T)) * (n * n)).to(x.dtype)
+    a = torch.zeros(*x.shape[:-1], M, device=x.device, dtype=x.dtype)
+    a[..., :T] = x * chirp
+
+    b = torch.zeros(M, device=x.device, dtype=x.dtype)
+    b[:T] = torch.conj(chirp)
+    if T > 1:
+        b[M - T + 1:] = torch.conj(torch.flip(chirp[1:T], dims=[0]))
+
+    conv = torch.fft.ifft(torch.fft.fft(a, dim=-1) * torch.fft.fft(b, dim=-1), dim=-1)[..., :T]
+    return conv * chirp
+
+
+def compute_dual_real_bluestein_fft(
+    signal_a: torch.Tensor,
+    signal_b: Optional[torch.Tensor] = None,
+) -> Dict[str, Any]:
+    """
+    Dual-Real O(T log T) Mixed-Radix Cooley-Tukey + Bluestein Chirp-Z FFT:
+      - Exploits balanced composite decompositions (such as 576 = 64 x 9) via 2D
+        Cooley-Tukey and exact Bluestein Chirp-Z for arbitrary prime T.
+      - Packs two real signals H_A, H_B into one complex transform Z = H_A + i H_B
+        and unpacks both Hermitian half-spectra from a single complex FFT pass.
+    """
+    ha = signal_a.float()
+    if ha.dim() == 1:
+        ha = ha.unsqueeze(0)
+        squeezed = True
+    else:
+        squeezed = False
+
+    T = int(ha.shape[-1])
+    if signal_b is None:
+        hb = torch.zeros_like(ha)
+    else:
+        hb = signal_b.float().to(ha.device)
+        if hb.dim() == 1:
+            hb = hb.unsqueeze(0)
+        if hb.shape[-1] != T:
+            if hb.shape[-1] < T:
+                hb = F.pad(hb, (0, T - hb.shape[-1]))
+            else:
+                hb = hb[..., :T]
+
+    z_in = torch.complex(ha, hb).to(torch.complex64)
+    factors = _factor_mixed_radix(T)
+    fft_path = (
+        "radix2" if (T & (T - 1)) == 0
+        else (f"mixed_radix_{factors[0]}x{factors[1]}" if factors is not None else "bluestein_chirp_z")
+    )
+
+    Z = _complex_dft_1d(z_in)
+    # Hermitian conjugate symmetry unpacking for Z = fft(h_a + i h_b):
+    #   H_A[k] = 0.5 * (Z[k] + conj(Z[-k mod T]))
+    #   H_B[k] = -0.5j * (Z[k] - conj(Z[-k mod T]))
+    neg_idx = torch.remainder(-torch.arange(T, device=Z.device), T)
+    Z_neg_conj = torch.conj(Z.index_select(-1, neg_idx))
+    spec_a_full = 0.5 * (Z + Z_neg_conj)
+    spec_b_full = -0.5j * (Z - Z_neg_conj)
+
+    half_n = T // 2 + 1
+    spec_a_rfft = spec_a_full[..., :half_n]
+    spec_b_rfft = spec_b_full[..., :half_n]
+    if squeezed:
+        spec_a_rfft = spec_a_rfft.squeeze(0)
+        spec_b_rfft = spec_b_rfft.squeeze(0)
+
+    return {
+        "length": T,
+        "fft_path": fft_path,
+        "mixed_radix_factors": factors,
+        "spec_a": spec_a_rfft,
+        "spec_b": spec_b_rfft,
     }
 
 

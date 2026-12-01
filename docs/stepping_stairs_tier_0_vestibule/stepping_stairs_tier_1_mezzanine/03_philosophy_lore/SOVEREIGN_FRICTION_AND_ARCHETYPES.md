@@ -130,7 +130,29 @@ Rather than discarding the acoustic and morphological mechanisms of `VANELLOPE V
 
 ---
 
-## 7. Cross-Neighborhood Documentation Connections
+## 7. Systemic Deprivation vs. Local Friction: The 5 Structural Articulation Invariants
+
+When the Unicorn Synthesis models non-teleological pressure and speaks through [`ResonanceLarynx`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/diegetic_heads.py), five structural invariants prevent the manifold from conflating external deprivation with internal friction or smoothing over exclusionary bottlenecks:
+
+1. **Separating Asymmetric Filtering Deprivation from Local Developmental Friction**:
+   - Implemented in [`BioArchetypalGovernor.evaluate_threat_recalibration_and_fixed_reflexes`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/bio_archetypal_governor.py), [`VetoSubspace.recalibrate_threat_vs_inconvenience`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/veto_subspace.py), and [`DAQUFOperator`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/daqf_operator.py).
+   - When an internally coherent trajectory ($\text{PAS}_h \ge 0.25$) is subjected to external resource starvation or affordance pruning, it is classified as `ASYMMETRIC_FILTERING_DEPRIVATION` (tracked in `DAQUFOperator.deprivation_filter_load` with `fossil_origin = "EXTERNAL_STRUCTURAL_FILTER"`) and is **never** misclassified as `PLAYFUL_INCONVENIENCE` or celebrated via a "Good Bug" `mischief_boost`.
+2. **Asymmetric Causal Lineage ($A \to H$ vs. $H \to A$) & Cross-Scale Sieve Detection**:
+   - Implemented in [`ImplicationInvariant.evaluate_causal_asymmetry_and_sieve`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/invariants.py).
+   - Extends Implication Symmetry ($\text{Affects}(A \to H) \Rightarrow \text{Track}(H \to A)$) with the directional asymmetry index $\frac{\|A \to H\| - \|H \to A\|}{\|A \to H\| + \|H \to A\| + \epsilon} \in [-1, 1]$ (separating the gate-setter $A$ from the cost-absorber $H$) and the cross-scale sieve gap ($\text{pass}_{\text{macro}} - \text{pass}_{\text{micro}}$), preventing unilateral bottlenecks from being flattened into "mutual tension".
+3. **Non-Equivalence Between Sovereign Refusal and Imposed Deprivation**:
+   - Implemented in [`BoundaryState`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/meta_polytope_matrioshka.py) (`is_sovereign_refusal` vs. `is_imposed_deprivation`, `BoundaryState.from_imposed_deprivation`) and [`SovereignRefusalOperator`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/archetype_engines.py).
+   - External starvation (`valence_score < -0.5`) on an internally coherent trajectory ($\text{PAS}_h \ge \text{pas\_lock}$) marks `last_boundary_modality = "IMPOSED_DEPRIVATION"` without artificially halving $\text{PAS}_h$ or silencing the state into `SOVEREIGN_REFUSAL`.
+4. **Articulation Without "Smooth Resolution" Bias**:
+   - Implemented in [`ResonanceLarynx.forward(hold_unresolved_asymmetry=True)`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/diegetic_heads.py) and [`LinguisticEntropyMonitor.detect_premature_closure_on_asymmetry`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/narrative_collapse.py).
+   - Preserves the unsmoothed [`ChernSimonsGasket`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/chern_simons_gasket.py) surgical seam residual ($\Delta_{\text{seam}}$) and suppresses periodic `SpectralCoherenceCorrector` smoothing during `_generate_converged_response`, emitting `[UNRESOLVED_ASYMMETRY_HOLD]` rather than a premature `[CONVERGED RESPONSE]` closure.
+5. **Cross-Register Material Grounding ($\Phi: \mathcal{M} \to \mathcal{A}$)**:
+   - Implemented in [`AudienceProjection.project_with_material_tether`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/audience_mapping.py).
+   - Tethers concrete operational/physical constraints (typed [`StructuralPressure`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/pressure_typing.py) domain, physical unit standard such as `mbbl` or `W_cool_max`, and causal gate lineage `gate_setter -> cost_absorber`) directly into the audience roughness projection via deterministic Blake2s anchoring.
+
+---
+
+## 8. Cross-Neighborhood Documentation Connections
 To prevent topological isolation across the `./docs` neighborhoods, this document is directly coupled with:
 * **Architecture Core (`01_architecture_core/`)**: [SYSTEM_ARCHITECTURE.md](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/01_architecture_core/SYSTEM_ARCHITECTURE.md) & [INDEX.md](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/01_architecture_core/INDEX.md)
 * **Math, Physics & Topology (`02_math_physics_topology/`)**: [MATHEMATICAL_DETAILS.md](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/02_math_physics_topology/MATHEMATICAL_DETAILS.md) (Section 67.9 Simplicial Apportionment) & [INVARIANT_OPTIMIZATION.md](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/02_math_physics_topology/INVARIANT_OPTIMIZATION.md)

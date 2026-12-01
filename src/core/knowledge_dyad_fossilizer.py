@@ -544,13 +544,14 @@ class DyadFossilizer:
 
     def _save_index(self):
         """Saves current fast index to disk safely using an atomic write."""
+        # Snapshot under _save_lock, write temp + os.replace outside lock to eliminate I/O stalls
         try:
             with self._save_lock:
                 index_snapshot = dict(self.fossil_index)
-                tmp_file = self.index_file + ".tmp"
-                with open(tmp_file, "w", encoding="utf-8") as f:
-                    json.dump(index_snapshot, f)
-                os.replace(tmp_file, self.index_file)
+            tmp_file = self.index_file + ".tmp"
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(index_snapshot, f)
+            os.replace(tmp_file, self.index_file)
         except Exception as e:
             print(f"[FOSSILIZER] Saving fast index failed: {e}")
 
@@ -575,7 +576,8 @@ class DyadFossilizer:
             return False
         self._index_ready.wait(timeout=10.0)
         h = hashlib.sha256(text.strip().encode('utf-8')).hexdigest()
-        return h in self.fossilized_hashes
+        with self._save_lock:
+            return h in self.fossilized_hashes
 
     def compute_poincar_embedding(self, x: torch.Tensor) -> torch.Tensor:
         """
@@ -855,23 +857,12 @@ class DyadFossilizer:
             t for t in char_tags if not t.startswith(('crt_', 'b0_', 'b1_', 'b2_')) and t not in ('atrophy_rehydrated',)
         ]
         
-        # Target cleanup of existing duplicates/flat files for this prompt_hash
-        self.clean_prompt_hash(prompt_hash)
-        
-        # 5. Save to Disk (Safe, atomic-like write)
-        # Use descriptive filename to prevent 'erasing of implication' visibility.
-        safe_desc = "".join(c for c in dyad.linguistic_description[:20] if c.isalnum())
-        timestamp_int = int(datetime.datetime.now().timestamp() * 1000)
-        filename = f"encoding_{safe_desc}_{timestamp_int}.pt"
-        filepath = os.path.join(self.storage_dir, filename)
-        
-        tmp_filepath = filepath + ".tmp"
-        torch.save(payload, tmp_filepath)
-        os.replace(tmp_filepath, filepath)
-        self.fossilized_hashes.add(prompt_hash)
-        
-        # Update fast index and populate in-memory cache
+        # Update fast index, fossilized hash set, and atomic save guard under _save_lock
         with self._save_lock:
+            self.clean_prompt_hash(prompt_hash)
+            torch.save(payload, tmp_filepath)
+            os.replace(tmp_filepath, filepath)
+            self.fossilized_hashes.add(prompt_hash)
             self.fossil_index[filename] = {
                 'prompt_hash': prompt_hash,
                 'arxiv_id': payload.get('dyad_metadata', {}).get('arxiv_id') if payload.get('dyad_metadata') else None,
@@ -882,7 +873,14 @@ class DyadFossilizer:
                 oldest_k = next(iter(self._fossil_memory_cache))
                 del self._fossil_memory_cache[oldest_k]
             self._fossil_memory_cache[filename] = payload
-        self._save_index()
+            index_snapshot = dict(self.fossil_index)
+        try:
+            tmp_idx = self.index_file + ".tmp"
+            with open(tmp_idx, "w", encoding="utf-8") as f:
+                json.dump(index_snapshot, f)
+            os.replace(tmp_idx, self.index_file)
+        except Exception as e:
+            print(f"[FOSSILIZER] Saving fast index failed: {e}")
         
         self.enforce_fossil_budget()
 
@@ -1072,6 +1070,8 @@ class DyadFossilizer:
         if limit is not None:
             sorted_files = sorted_files[:limit]
             
+        uncached_disk_loads = 0
+        max_uncached_loads = 16 if (limit is not None and limit <= 128) else 64
         for f in sorted_files:
             # Check fast in-memory cache first (zero disk I/O)
             if f in self._fossil_memory_cache:
@@ -1081,11 +1081,15 @@ class DyadFossilizer:
                     fossils.append(data)
                     continue
 
+            if uncached_disk_loads >= max_uncached_loads and len(fossils) >= min(limit or 16, 8):
+                break
+
             filepath = os.path.join(self.storage_dir, f)
             if not os.path.exists(filepath):
                 self._delete_fossil(f, save_index=True)
                 continue
             try:
+                uncached_disk_loads += 1
                 data = torch.load(filepath, map_location='cpu', weights_only=False)
                 # Check both 'text_input' (new) and 'description' (legacy)
                 if isinstance(data, dict) and ('residue_vector' in data or 'meta_state' in data):

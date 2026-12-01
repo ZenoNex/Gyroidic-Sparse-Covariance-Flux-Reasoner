@@ -1201,6 +1201,11 @@ class HybridAI:
 
         # Superposed Tag Stacker (Ganbreeder fallback)
         self.tag_stacker = SuperposedTagStacker(state_dim=256, device=self.torch_device)
+        if getattr(self, 'tail_slayer_image_gen', None) is not None and hasattr(self.tail_slayer_image_gen, 'bind_tag_stacker'):
+            self.tail_slayer_image_gen.bind_tag_stacker(
+                getattr(self.engine, 'tag_stacker', None) or self.tag_stacker,
+                getattr(self.engine, 'fractional_tag_stacker', None),
+            )
 
         # Reconnect VoynichLinguist, RNS ModularVirtualizationLayer, InputConvexNeuralNetwork, and ResonanceCavity
         try:
@@ -1548,7 +1553,7 @@ class HybridAI:
     def _initialize_manifold_state(self):
         """Initialize the manifold with the FGRT harmonic seed (Love Vector Norm 3.127)."""
         t_basis = torch.linspace(0, 2 * 3.14159265, 256, device=self.torch_device)
-        initial_seed = torch.sin(t_basis) * (3.127 / torch.norm(torch.sin(t_basis)))
+        initial_seed = torch.sin(t_basis) * (3.127 / torch.norm(torch.sin(t_basis)).clamp(min=1e-8))
         self.hidden_state = initial_seed.clone()
         self.hidden_state_scarred = initial_seed.clone()
         print("[INIT] Manifold soul initialized with harmonic seed (Norm 3.127).")
@@ -1627,7 +1632,9 @@ class HybridAI:
             # 7. Shadow Logs & Multimodal Collisions
             if self.engine:
                 try:
-                    if hasattr(self.engine, 'shadow_replay_queue'):
+                    if hasattr(self.engine, '_shadow_replay_queue'):
+                        save_dict['shadow_logs'] = list(self.engine._shadow_replay_queue)
+                    elif hasattr(self.engine, 'shadow_replay_queue'):
                         save_dict['shadow_logs'] = list(self.engine.shadow_replay_queue)
                     if hasattr(self.engine, 'multimodal_collisions'):
                         save_dict['multimodal_collisions'] = list(self.engine.multimodal_collisions)
@@ -1715,7 +1722,7 @@ class HybridAI:
                 
                 # VALIDATION: Check against Phase 18 Harmonic Seed Dynamics (Norm 3.127)
                 t_basis = torch.linspace(0, 2 * 3.14159265, 256, device=self.torch_device)
-                harmonic_seed = torch.sin(t_basis) * (3.127 / torch.norm(torch.sin(t_basis), p=2))
+                harmonic_seed = torch.sin(t_basis) * (3.127 / torch.norm(torch.sin(t_basis), p=2).clamp(min=1e-8))
                 
                 loaded_norm = torch.norm(loaded_state, p=2).item()
                 # Correlation check to ensure the manifold hasn't flattened into ergodic noise
@@ -1792,7 +1799,9 @@ class HybridAI:
             if self.engine:
                 if 'shadow_logs' in checkpoint:
                     from collections import deque
-                    self.engine.shadow_replay_queue = deque(checkpoint['shadow_logs'], maxlen=1000)
+                    restored_q = deque(checkpoint['shadow_logs'], maxlen=1000)
+                    self.engine._shadow_replay_queue = restored_q
+                    self.engine.shadow_replay_queue = restored_q
                 if 'multimodal_collisions' in checkpoint:
                     from collections import deque
                     self.engine.multimodal_collisions = deque(checkpoint['multimodal_collisions'], maxlen=500)
@@ -2141,17 +2150,31 @@ class HybridAI:
                             # 1. Influence pull (treating hidden state as concept vector)
                             pull_forces = self.influence_attractor.compute_statistical_pull(self.hidden_state.unsqueeze(0))
                             
-                            # 2. Update Ley Line Tracker (treating 256 dims as resonance nodes)
-                            # Simple identity adjacency and zero defects for isolated inference
-                            adj = torch.eye(256, device=self.torch_device)
-                            love = torch.zeros(256, device=self.torch_device)
-                            defects = torch.zeros(256, device=self.torch_device)
+                            # 2. Update Ley Line Tracker from real hidden-state relational adjacency,
+                            #    love magnitude, and pull-force defects (no zero-tensor mocks),
+                            #    and synchronize with DiegeticPhysicsEngine.ley_line_tracker.
+                            h_vec = self.hidden_state.detach().float().view(-1)
+                            h_norm = h_vec / (h_vec.norm() + 1e-8)
+                            n_ley = min(h_vec.shape[0], self.ley_line_tracker.V.shape[0])
+                            h_sl = h_norm[:n_ley]
+                            adj = torch.clamp(torch.outer(h_sl, h_sl), min=0.0)
+                            love = h_vec[:n_ley].pow(2)
+                            pf = pull_forces.detach().float().view(-1)
+                            defects = torch.abs(h_vec[:n_ley] - (pf[:n_ley] if pf.numel() >= n_ley else pf.mean()))
                             self.ley_line_tracker.update_potential(adj, love, defects)
                             
+                            # Mirror live potential field into DiegeticPhysicsEngine so _train_mimicry
+                            # and local KAGH/CALM adaptors share the same LeyLine streamline state
+                            eng_ref = getattr(self, 'engine', None) or getattr(self, 'diegetic_engine', None)
+                            eng_ley = getattr(eng_ref, 'ley_line_tracker', None)
+                            if eng_ley is not None and hasattr(eng_ley, 'V'):
+                                m_sync = min(eng_ley.V.shape[0], self.ley_line_tracker.V.shape[0])
+                                eng_ley.V[:m_sync].copy_(self.ley_line_tracker.V[:m_sync].to(eng_ley.V.device))
+                            
                             # 3. Nudge the hidden state along the preferred flow
-                            ley_flow = self.ley_line_tracker.get_preferred_flow(torch.arange(256, device=self.torch_device))
+                            ley_flow = self.ley_line_tracker.get_preferred_flow(torch.arange(n_ley, device=self.torch_device))
                             nudge = ley_flow * pull_forces.mean() * 0.05
-                            self.hidden_state = self.hidden_state + nudge
+                            self.hidden_state = self.hidden_state + nudge[:self.hidden_state.shape[0]]
                         except Exception as e:
                             print(f"[WARN] Phase 1 Topological Nudge failed: {e}")
                     # -----------------------------------------------------
@@ -2588,10 +2611,19 @@ class HybridAI:
                     'percolation_regime': perc_res.get('regime', 'MELIPONINI_ISOLATED_CERUMEN'),
                 }
                 null_res = compute_null_self_relation_unfolding(state_2d)
-                wheel_res = compute_wheel_algebra_division(
-                    torch.tensor([0.0, 1.0, float(state_2d.flatten()[0].item())]),
-                    torch.tensor([0.0, 0.0, float(state_2d.flatten()[1].item())]),
-                )
+                prev_wheel_state = getattr(self, '_last_wheel_state_2d', None)
+                if prev_wheel_state is not None and prev_wheel_state.shape == state_2d.shape:
+                    wheel_num = state_2d - prev_wheel_state
+                    wheel_den = prev_wheel_state
+                elif getattr(self, 'hidden_state', None) is not None and self.hidden_state.numel() == state_2d.numel():
+                    base_state = self.hidden_state.detach().reshape_as(state_2d)
+                    wheel_num = state_2d - base_state
+                    wheel_den = base_state
+                else:
+                    wheel_num = state_2d
+                    wheel_den = torch.zeros_like(state_2d)
+                wheel_res = compute_wheel_algebra_division(wheel_num, wheel_den)
+                self._last_wheel_state_2d = state_2d.clone()
                 diagnostics['ontological_null_wheel_hub'] = {
                     'null_specificity_I': float(null_res.get('null_zero_sum_residual', 0.0)),
                     'emergent_time_asymmetry': float(null_res.get('temporal_1d_circular_gradient', 0.0)),
@@ -2600,6 +2632,18 @@ class HybridAI:
                 }
             except Exception as inv_err:
                 print(f"[WARN] Invariants/Wheel Hub telemetry sync notice: {inv_err}")
+
+            if getattr(self, 'veto_subspace', None) is not None:
+                try:
+                    veto_res = self.veto_subspace.evaluate(
+                        pas_h=float(diagnostics.get('pas_h', 0.75)),
+                        external_depth_d=max(0.0, float(diagnostics.get('codes_energy', 0.4))),
+                        instability_severity=float(diagnostics.get('spectral_entropy', 0.0)),
+                        homological_pressure=float(diagnostics.get('codes_energy', 0.0)),
+                    )
+                    diagnostics['veto_subspace'] = veto_res.to_dict()
+                except Exception as veto_err:
+                    print(f"[WARN] VetoSubspace telemetry sync notice: {veto_err}")
 
             # 6. Threat Recalibration, 8 Fixed Survival Reflexes & Vanellope First-Causative Seat Sovereignty
             if getattr(self, 'bio_governor', None) is not None:
@@ -3220,13 +3264,24 @@ class HybridAI:
                 'timestamp': timestamp
             }
             
-            # Reintegrate betti numbers updates
+            # Reintegrate betti numbers updates (affordance- and node-capped)
             try:
+                import time as _time
+                _t_betti = _time.perf_counter()
+                from src.core.hardware_monitor import (
+                    has_compute_affordance,
+                    ComputeAffordanceType,
+                    enforce_500ms_restless_thermal_guard,
+                )
                 from src.topology.persistence_obstruction import ResidueFiltration, PersistentHomologyComputer
-                if self.graph_manager and self.graph_manager.nodes:
-                    points = torch.stack([n.state for n in self.graph_manager.nodes])
-                    # Ensure dim=256
-                    if points.dim() == 2:
+                if (
+                    self.graph_manager
+                    and self.graph_manager.nodes
+                    and has_compute_affordance(ComputeAffordanceType.ALGORITHMIC)
+                ):
+                    sampled_nodes = list(self.graph_manager.nodes)[-64:]
+                    points = torch.stack([n.state for n in sampled_nodes])
+                    if points.dim() == 2 and points.shape[0] >= 2:
                         rf = ResidueFiltration(torch.zeros(1), torch.zeros(1))
                         complex = rf.build_simplicial_complex(points, max_dimension=1)
                         phc = PersistentHomologyComputer(max_dimension=1)
@@ -3235,7 +3290,8 @@ class HybridAI:
                         fossil_data['betti_1'] = betti.get(1, 0)
                         metrics['betti_0'] = betti.get(0, 0)
                         metrics['betti_1'] = betti.get(1, 0)
-            except Exception as e:
+                enforce_500ms_restless_thermal_guard((_time.perf_counter() - _t_betti) * 1000.0)
+            except Exception:
                 pass
             
             torch.save(fossil_data, filepath)
@@ -3451,12 +3507,14 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
                     force_reload = query.get('force', ['false'])[0].lower() in ('true', '1')
                     gm = AI_SYSTEM.graph_manager
                     last_scan_lim = int(getattr(gm, '_last_scan_limit', 0) or 0)
-                    if force_reload or len(getattr(gm, 'nodes', [])) == 0 or last_scan_lim < limit:
+                    snapshot_exhausted = bool(getattr(gm, '_snapshot_exhausted', False))
+                    if force_reload or len(getattr(gm, 'nodes', [])) == 0 or (last_scan_lim < limit and not snapshot_exhausted):
                         gm.load_fossils(
                             limit=limit,
                             scan_limit=min(max(500, limit * 2), 4000),
                             use_snapshot=not force_reload,
                         )
+                        gm._snapshot_exhausted = True
                     is_procedural = query.get('procedural', ['false'])[0].lower() in ('true', '1')
                     if is_procedural and hasattr(gm, 'query_procedural_graph'):
                         cx = float(query.get('cam_x', [0.0])[0])
@@ -3509,6 +3567,12 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
         elif parsed_path.path == '/api/local_datasets':
             self._handle_local_datasets()
         elif parsed_path.path in ['/api/status', '/api/system_status']:
+            now_status_ts = time.perf_counter()
+            cached_status = getattr(HybridHandler, '_status_response_cache', None)
+            if cached_status is not None and (now_status_ts - cached_status[0]) < 1.0:
+                self._send_json(cached_status[1])
+                return
+
             status_data = {
                 'status': 'online',
                 'active_fingerprint': {
@@ -3553,7 +3617,7 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
                 mean_chi = (sum(chirals) / len(chirals)) if chirals else 0.0
 
                 from src.core.honest_jitter import harvest_honest_jitter
-                hj = float(harvest_honest_jitter())
+                hj = float(harvest_honest_jitter((1,), device=torch.device('cpu')).item())
 
                 dmg = float(status_data['active_fingerprint']['damage'])
                 betti_0 = max(1, len(gm_nodes) - min(len(gm_nodes) - 1, e_cnt)) if n_cnt > 0 else 1
@@ -3585,6 +3649,7 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
                 }
             except Exception:
                 pass
+            HybridHandler._status_response_cache = (now_status_ts, status_data)
             self._send_json(status_data)
         elif parsed_path.path == '/api/affordances':
             try:
@@ -4038,33 +4103,35 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
                 const xNorm = arr.map(v => 2 * (v - vMin) / vRange - 1);
                 
                 const frameCount = K + 1;
-                const frameSize = Math.floor(arrN / frameCount);
+                const frameSize = Math.max(1, Math.floor(arrN / frameCount));
                 const xF = new Float64Array(frameCount);
                 
                 for (let f = 0; f < frameCount; f++) {
                     const start = f * frameSize;
                     let energy = 0;
                     for (let i = 0; i < frameSize; i++) {
-                        const w = 0.5 * (1 - Math.cos(2 * Math.PI * i / (frameSize - 1)));
-                        const s = xNorm[start + i] * w;
+                        const w = 0.5 * (1 - Math.cos(2 * Math.PI * i / Math.max(1, frameSize - 1)));
+                        const s = xNorm[Math.min(start + i, arrN - 1)] * w;
                         energy += s * s;
                     }
-                    xF[f] = 2 * (Math.sqrt(energy / frameSize) || 0) - 1;
+                    xF[f] = 2 * (Math.sqrt(energy / Math.max(1, frameSize)) || 0) - 1;
                 }
 
+                // O(K * frameCount) linear 3-term Chebyshev recurrence
                 const rawCoeffs = new Float64Array(K);
-                for (let k = 0; k < K; k++) {
+                const T_prev = new Float64Array(frameCount).fill(1.0);
+                const T_curr = new Float64Array(xF);
+                for (let f = 0; f < frameCount; f++) rawCoeffs[0] += T_prev[f] / frameCount;
+                if (K > 1) {
+                    for (let f = 0; f < frameCount; f++) rawCoeffs[1] += T_curr[f] / frameCount;
+                }
+                for (let k = 2; k < K; k++) {
                     let acc = 0;
                     for (let f = 0; f < frameCount; f++) {
-                        const x = xF[f];
-                        let T_curr = 1.0;
-                        if (k === 1) T_curr = x;
-                        else if (k > 1) {
-                            let T_p = 1.0, T_c = x;
-                            for (let n = 2; n <= k; n++) { let T_n = 2*x*T_c - T_p; T_p = T_c; T_c = T_n; }
-                            T_curr = T_c;
-                        }
-                        acc += T_curr;
+                        const T_next = 2 * xF[f] * T_curr[f] - T_prev[f];
+                        T_prev[f] = T_curr[f];
+                        T_curr[f] = T_next;
+                        acc += T_next;
                     }
                     rawCoeffs[k] = acc / frameCount;
                 }
@@ -4267,7 +4334,14 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
                                     best_r = 0.0
                                     for f in cache[:16]:
                                         if 'residue_vector' in f:
-                                            r_vec = f['residue_vector'].to(engine.device).flatten()
+                                            r_vec = f['residue_vector'].to(engine.device).float().flatten()
+                                            if r_vec.numel() == 0:
+                                                continue
+                                            if r_vec.numel() < s_flat.numel():
+                                                repeats = (s_flat.numel() + r_vec.numel() - 1) // r_vec.numel()
+                                                r_vec = r_vec.repeat(repeats)[:s_flat.numel()]
+                                            elif r_vec.numel() > s_flat.numel():
+                                                r_vec = r_vec[:s_flat.numel()]
                                             r_norm = torch.norm(r_vec) + 1e-8
                                             score = float(torch.dot(s_flat, r_vec).item() / (s_norm * r_norm).item())
                                             if score > best_r:

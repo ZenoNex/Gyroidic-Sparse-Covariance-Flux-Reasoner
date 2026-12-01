@@ -751,18 +751,21 @@ async def auto_temporal_training_loop(
                                         tags_list = data.get('tags', [])
                                         tags_dict = {tag: 1.0 for tag in tags_list}
                                         
-                                        # Run full background training step (System 1 + System 2)
+                                        # Run full background training step (System 1 + System 2), yielding if an interactive user request is pending
                                         engine = trainer.model
+                                        if hasattr(engine, '_user_request_pending') and engine._user_request_pending.is_set():
+                                            break
                                         acquired = False
                                         if hasattr(engine, '_processing_lock'):
-                                            acquired = engine._processing_lock.acquire(timeout=10.0)
-                                        try:
-                                            trainer.train_on_interaction(in_tensor, out_tensor, tag_weights=tags_dict)
-                                            if hasattr(engine, 'trainer') and engine.trainer is not None:
-                                                engine.trainer.train_step(in_tensor)
-                                        finally:
-                                            if acquired:
-                                                engine._processing_lock.release()
+                                            acquired = engine._processing_lock.acquire(timeout=0.5)
+                                        if acquired or not hasattr(engine, '_processing_lock'):
+                                            try:
+                                                trainer.train_on_interaction(in_tensor, out_tensor, tag_weights=tags_dict)
+                                                if hasattr(engine, 'trainer') and engine.trainer is not None:
+                                                    engine.trainer.train_step(in_tensor)
+                                            finally:
+                                                if acquired:
+                                                    engine._processing_lock.release()
                                             
                                         # Replace the stale/sterile data with fresh, non-semisimple projections
                                         data['meta_state'] = in_tensor.detach().cpu()
@@ -809,9 +812,15 @@ async def auto_temporal_training_loop(
         try:
             for in_tensor, out_tensor, tags, user_text, assistant_text in harvester.harvest_interactions():
                 engine = trainer.model
+                if hasattr(engine, '_user_request_pending') and engine._user_request_pending.is_set():
+                    time.sleep(0.2)
+                    continue
                 acquired = False
                 if hasattr(engine, '_processing_lock'):
-                    acquired = engine._processing_lock.acquire(timeout=10.0)
+                    acquired = engine._processing_lock.acquire(timeout=0.5)
+                if not acquired and hasattr(engine, '_processing_lock'):
+                    time.sleep(0.1)
+                    continue
                 try:
                     metrics = trainer.train_on_interaction(
                         in_tensor, out_tensor, tag_weights=tags

@@ -140,8 +140,11 @@ class RoguePredictorDefense:
             jitter_tensor = harvest_honest_jitter((1,), scaled=False)
             jitter_scalar = float(jitter_tensor.abs().item())
         except Exception:
-            import random
-            jitter_scalar = random.random()
+            seed_bytes = hashlib.blake2s(
+                f"{time.perf_counter_ns()}:{self.requests_shielded}".encode("utf-8"),
+                digest_size=8,
+            ).digest()
+            jitter_scalar = float(int.from_bytes(seed_bytes, "little") & 0xFFFFFFFF) / float(0xFFFFFFFF)
             
         jitter_ms = self.jitter_min_ms + (self.jitter_max_ms - self.jitter_min_ms) * (jitter_scalar % 1.0)
         self.requests_shielded += 1

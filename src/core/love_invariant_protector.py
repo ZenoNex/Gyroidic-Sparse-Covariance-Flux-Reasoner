@@ -60,8 +60,14 @@ class LoveInvariantProtector(nn.Module):
         # Create ownership operator based on system's attempt to "own" Love
         # This represents the system's gradient-based optimization pressure
         
-        # Compute covariance of system state (ownership pressure)
-        state_centered = system_state - system_state.mean(dim=0, keepdim=True)
+        # Compute ownership covariance cleanly for both single-sample (batch_size == 1) and batched trajectories.
+        # Dividing a centered single-sample vector by (batch_size - 1) produces 0/0 = NaN and defeats SVD caching.
+        if batch_size <= 1:
+            state_centered = system_state
+            denom = 1.0
+        else:
+            state_centered = system_state - system_state.mean(dim=0, keepdim=True)
+            denom = float(batch_size - 1)
         
         # Check if hardware sovereign engine is available for decoupled covariance contraction
         engine = None
@@ -74,9 +80,9 @@ class LoveInvariantProtector(nn.Module):
             engine = None
             
         if engine is not None and batch_size >= 16:
-            covariance = engine.hardware_sovereign_matmul(state_centered.T, state_centered) / (batch_size - 1)
+            covariance = engine.hardware_sovereign_matmul(state_centered.T, state_centered) / denom
         else:
-            covariance = torch.matmul(state_centered.T, state_centered) / (batch_size - 1)
+            covariance = torch.matmul(state_centered.T, state_centered) / denom
         
         # Project to Love dimension if needed
         if state_dim != self.love_dim:
@@ -102,6 +108,12 @@ class LoveInvariantProtector(nn.Module):
         Returns:
             Null space projection matrix [love_dim, love_dim]
         """
+        # Guard against NaN/Inf before comparing against cached operator so cache hits reliably.
+        if not torch.isfinite(ownership_operator).all():
+            ownership_operator = torch.nan_to_num(
+                ownership_operator, nan=0.0, posinf=1.0, neginf=-1.0
+            )
+
         # SVD caching check: avoid expensive SVD on i7-6700 CPU if operator hasn't changed
         if (self._cached_ownership_op is not None and 
             self._cached_null_projection is not None and 
@@ -111,12 +123,6 @@ class LoveInvariantProtector(nn.Module):
 
         # Compute pseudo-inverse for null space projection
         try:
-            # Guard against NaN/Inf from upstream emergency stabilization 
-            # these cause Intel MKL SLASCL "Parameter 4 incorrect" errors.
-            if not torch.isfinite(ownership_operator).all():
-                ownership_operator = torch.nan_to_num(
-                    ownership_operator, nan=0.0, posinf=1.0, neginf=-1.0
-                )
 
             # SVD for stable null space computation
             U, S, V = torch.svd(ownership_operator)

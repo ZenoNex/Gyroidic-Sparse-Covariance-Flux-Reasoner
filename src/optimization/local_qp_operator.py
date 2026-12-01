@@ -241,9 +241,15 @@ class LocalActuationQPOperator(ConstraintProbeOperator):
             self.Q.copy_((self.Q + self.Q.t()) * 0.5)
 
             # Eigenvalue clamping to ensure strictly positive definite cone (Q >= 0.01 I)
-            evals, evecs = torch.linalg.eigh(self.Q)
-            evals_clamped = torch.clamp(evals, min=0.01)
-            self.Q.copy_(evecs @ torch.diag(evals_clamped) @ evecs.t())
+            from src.core.hardware_monitor import has_compute_affordance, ComputeAffordanceType
+            if self.Q.shape[-1] <= 128 and has_compute_affordance(ComputeAffordanceType.ALGORITHMIC):
+                evals, evecs = torch.linalg.eigh(self.Q)
+                evals_clamped = torch.clamp(evals, min=0.01)
+                self.Q.copy_(evecs @ torch.diag(evals_clamped) @ evecs.t())
+            else:
+                # Diagonal dominance floor fallback under constrained affordance / large dim
+                diag_vals = torch.diagonal(self.Q).clamp(min=0.01)
+                self.Q.diagonal().copy_(diag_vals)
 
     def evolve_trust_selection(self, survivorship_streak: int, survival_threshold: int = 5, decay: float = 0.98):
         """

@@ -201,18 +201,19 @@ class AlexanderWildEmbeddingOperator(nn.Module):
         
         Regularizes quotient near boundary contact points where gap distance approaches zero.
         """
+        from src.core.invariants import lhopital_log_ratio
         eps = float(abs(spatial_gap))
         gamma = float(abs(boundary_tension))
-        
+
         if eps > 1e-5:
-            # Regular Euclidean ratio
-            raw_ratio = gamma / eps
-            scale = float(math.log(raw_ratio + 1.0) / raw_ratio) if raw_ratio > 1e-6 else 1.0
+            scale = float(lhopital_log_ratio(gamma / eps, eps=1e-6))
+        elif gamma <= 1e-6:
+            # Exact Wheel Hub (0/0 = bot) -> L'Hopital unit self-relation 1.0
+            scale = 1.0
         else:
-            # L'Hopital boundary limit: d(ln(1+u))/du -> 1.0 as u -> 0
-            # Directional derivative of negentropy flux along the fractal boundary
+            # Non-zero tension across vanishing gap -> bounded asymptotic core 1 / (1 + gamma)
             scale = 1.0 / (1.0 + gamma)
-            
+
         return float(max(1e-4, min(10.0, scale)))
 
     def project_bouligand_contingent_cone(
@@ -273,6 +274,14 @@ class AlexanderWildEmbeddingOperator(nn.Module):
         # L'Hopital boundary scaling
         lhopital_scale = self.evaluate_lhopital_boundary_limit(spatial_gap, boundary_tension)
 
+        # Curved Statistical Manifold Tsallis-Renyi-Shannon L'Hopital Audit (arXiv:2107.11925)
+        from src.core.invariants import compute_tsallis_renyi_lhopital_curvature
+        flat_energy = torch.abs(sheared_state.detach().float().flatten()) + 1e-8
+        q_manifold = 1.0 - min(0.5, abs(float(hyperbolic_shear)) * 0.25)
+        if abs(float(spatial_gap)) <= 1e-5:
+            q_manifold = 1.0
+        tsallis_renyi_diag = compute_tsallis_renyi_lhopital_curvature(flat_energy, q=q_manifold)
+
         # Bouligand contingent cone projection if update vector provided
         if update_vector is not None:
             clean_update, kink_intensity = self.project_bouligand_contingent_cone(sheared_state, update_vector)
@@ -295,7 +304,8 @@ class AlexanderWildEmbeddingOperator(nn.Module):
             "singularity_threshold": self.singularity_threshold,
             "hyperbolic_shear": hyperbolic_shear,
             "negentropy_flux": negentropy_flux,
-            "rp4_projective_rank": 4
+            "rp4_projective_rank": 4,
+            "tsallis_renyi_lhopital": tsallis_renyi_diag,
         }
 
         return AlexanderTransversalityReport(

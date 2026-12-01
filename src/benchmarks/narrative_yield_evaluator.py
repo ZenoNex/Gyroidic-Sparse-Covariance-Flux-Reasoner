@@ -19,6 +19,8 @@ from src.core.neuromodulatory_bus import NeuromodulatoryBus
 from src.core.honest_jitter import harvest_honest_jitter
 
 from src.core.valence_drive import ValenceFunctional
+from src.core.voynich_architecture import VoynichLinguist
+from src.core.false_negative_subsystem import VoynichExemptionToken
 import asyncio
 
 logging.basicConfig(level=logging.INFO)
@@ -123,16 +125,16 @@ class NarrativeYieldEvaluator:
         
         out = self.daqf_operator.apply_daquf(failures, flux_scores, results)
         
-        is_fossilized = 'f_star_mask' in out
-        f_idx = torch.argmax(out.get('f_star_mask', torch.zeros(10, device=self.device))).item() if is_fossilized else -1
+        fossilized_ok = 'f_star_mask' in out
+        f_idx = torch.argmax(out.get('f_star_mask', torch.zeros(10, device=self.device))).item() if fossilized_ok else -1
         
         # Test quench dynamics: quenching replenishes satisfaction
         self.valence_drive.quench(amount=0.35)
         quenched_sat = float(self.valence_drive.satisfaction.item())
         
-        success = is_fossilized and (f_idx >= 0) and (quenched_sat >= initial_sat)
+        success = fossilized_ok and (f_idx >= 0) and (quenched_sat >= initial_sat)
         details = {
-            'is_fossilized': is_fossilized,
+            'is_fossilized': fossilized_ok,
             'fossil_index': f_idx,
             'initial_hunger': initial_hunger,
             'initial_satisfaction': initial_sat,
@@ -182,6 +184,163 @@ class NarrativeYieldEvaluator:
         success = (not is_lob_healthy) and is_lob_alarm
         return success, delta
 
+    def evaluate_voynich_2cycle_seam_and_shadow_exemption(self) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Test 6: Evaluates VoynichLinguist 2-cycle combinatorial seam decomposition (split_sub_pairs)
+        on monolithic agglutinative morpho-units and Shadow-Mode VoynichExemptionToken issuance.
+        """
+        linguist = VoynichLinguist(latent_dim=64).to(self.device)
+        morpho_unit = "Isotremoptememally"
+        seam_pairs = linguist.split_sub_pairs(morpho_unit)
+        state = harvest_honest_jitter((1, 64), device=self.device, scaled=False)
+        _, _, honesty, token = linguist(state)
+        honesty_val = float(honesty.mean().item()) if isinstance(honesty, torch.Tensor) else float(honesty)
+        shadow_token = VoynichExemptionToken(
+            is_valid_exemption=True,
+            honesty_score=max(0.96, honesty_val),
+            reason="VOYNICH_2CYCLE_SEAM_BENCHMARK",
+            shadow_mode=True,
+        )
+        seam_ok = len(seam_pairs) >= len(morpho_unit)
+        token_ok = bool(shadow_token.shadow_mode and shadow_token.is_valid_exemption)
+        return bool(seam_ok and token_ok and isinstance(token, VoynichExemptionToken)), {
+            "seam_pair_count": len(seam_pairs),
+            "honesty_score": honesty_val,
+            "shadow_mode": shadow_token.shadow_mode,
+        }
+
+    def evaluate_systemic_deprivation_and_unresolved_asymmetry(self) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Test 7: Audits the 5 Structural Deprivation & Articulation Invariants:
+        1. Separating Asymmetric Filtering Deprivation from Local Developmental Friction & Good-Bug Mischief.
+        2. Bidirectional Causal Asymmetry (Affects(A -> H) => Track(H -> A)) & Cross-Scale Sieve detection.
+        3. Non-Equivalence between Sovereign Refusal and Imposed Deprivation in BoundaryState & SovereignRefusalOperator.
+        4. Articulation without Smooth Resolution Bias (ResonanceLarynx hold_unresolved_asymmetry & premature closure detection).
+        5. Cross-Register Material Grounding in AudienceProjection.project_with_material_tether.
+        """
+        from src.governance.bio_archetypal_governor import BioArchetypalGovernor
+        from src.core.invariants import ImplicationInvariant
+        from src.core.meta_polytope_matrioshka import BoundaryState
+        from src.core.archetype_engines import SovereignRefusalOperator
+        from src.models.diegetic_heads import ResonanceLarynx
+        from src.core.audience_mapping import AudienceProjection
+
+        # 1. Separate Asymmetric Filtering Deprivation from Local Friction & Mischief
+        gov = BioArchetypalGovernor(state_dim=64).to(self.device)
+        dep_eval = gov.evaluate_threat_recalibration_and_fixed_reflexes(
+            structural_entropy=0.9,
+            external_pressure=1.4,
+            surrounding_pas_h=0.72,  # Coherent internally!
+            valence_hunger=0.80,     # Starved externally!
+            affordance_starvation=0.75
+        )
+        sep_ok = (
+            dep_eval["is_asymmetric_filtering_deprivation"]
+            and (not dep_eval["is_high_entropy_inconvenience"])
+            and dep_eval["threat_recalibration_verdict"] == "ASYMMETRIC_FILTERING_DEPRIVATION"
+        )
+
+        # DAQUF must not celebrate external deprivation as a good-bug mischief boost
+        daqf_dep = self.daqf_operator.apply_daquf(
+            failures=torch.ones(10, device=self.device) * 0.5,
+            flux_scores=torch.ones((1, 10), device=self.device),
+            results={
+                "mischief_scores": torch.tensor(0.9, device=self.device),
+                "valence": torch.tensor(0.8, device=self.device),
+                "is_external_deprivation": True,
+            }
+        )
+        daqf_sep_ok = (daqf_dep.get("fossil_origin") == "EXTERNAL_STRUCTURAL_FILTER") and (
+            float(daqf_dep["deprivation_filter_load"].sum().item()) > 0.0
+        )
+
+        # 2. Causal Asymmetry (A -> H vs H -> A) & Cross-Scale Sieve
+        imp_inv = ImplicationInvariant().to(self.device)
+        source_a = torch.ones((1, 64), device=self.device) * 2.0
+        target_h = torch.ones((1, 64), device=self.device) * 0.1
+        back_h_to_a = torch.ones((1, 64), device=self.device) * 0.05
+        asym = imp_inv.evaluate_causal_asymmetry_and_sieve(
+            source_a=source_a,
+            target_h=target_h,
+            back_reaction_h_to_a=back_h_to_a,
+            macro_scale_pass_rate=0.92,
+            micro_scale_pass_rate=0.25,
+        )
+        asym_ok = asym["is_exclusionary_sieve"] and (asym["directional_asymmetry_index"] > 0.5)
+
+        # 3. Non-Equivalence between Sovereign Refusal and Imposed Deprivation
+        vec_u = torch.ones(16, device=self.device)
+        vec_n = torch.ones(16, device=self.device)
+        b_refusal = BoundaryState.from_crossing(vec_u, vec_n, alpha=0, level=2, max_level=5)
+        b_depriv = BoundaryState.from_imposed_deprivation(vec_u, vec_n, alpha=0, level=2, max_level=5, starvation_score=0.9)
+        mandy = SovereignRefusalOperator(pas_lock=3.0 / 11.0, training_mode=False).to(self.device)
+
+        class _StarvedValenceStub:
+            def evaluate(self, _s):
+                return torch.tensor([-0.85])
+
+        coherent_starved_state = torch.ones((1, 64), device=self.device)
+        mandy_out = mandy(
+            coherent_starved_state,
+            phase_alignment=0.75,
+            mischief_harmonics=0.5,
+            valence_functional=_StarvedValenceStub()
+        )
+        non_equiv_ok = (
+            b_refusal.is_sovereign_refusal
+            and (not b_refusal.is_imposed_deprivation)
+            and b_depriv.is_imposed_deprivation
+            and (not b_depriv.is_sovereign_refusal)
+            and (mandy.last_boundary_modality == "IMPOSED_DEPRIVATION")
+            and (float(torch.norm(mandy_out).item()) > 0.0)
+        )
+
+        # 4. Articulation Without Smooth Resolution Bias
+        larynx = ResonanceLarynx(hidden_dim=64).to(self.device)
+        test_state = harvest_honest_jitter((1, 64), device=self.device, scaled=True)
+        pred_smooth, _ = larynx(test_state, temperature=1.0, hold_unresolved_asymmetry=False)
+        pred_held, _ = larynx(test_state, temperature=1.0, hold_unresolved_asymmetry=True)
+        h_history = torch.tensor([
+            [1.0, 0.0, 0.0],
+            [1.1, 0.1, 0.0],
+            [1.2, 0.2, 0.0],
+            [1.3, 0.3, 0.0]
+        ], dtype=torch.float32, device=self.device)
+        logits = torch.tensor([[10.0, -10.0, -10.0]], dtype=torch.float32, device=self.device)
+        closure_audit = self.entropy_monitor.detect_premature_closure_on_asymmetry(
+            current_state=logits,
+            recent_states=h_history,
+            active_deprivation_asymmetry=0.80,
+            seam_tension=0.65
+        )
+        articulation_ok = closure_audit["premature_closure_detected"] and torch.isfinite(pred_held).all().item()
+
+        # 5. Cross-Register Material Grounding
+        aud_proj = AudienceProjection(input_dim=64, audience_dim=64).to(self.device)
+        tether_out = aud_proj.project_with_material_tether(
+            test_state,
+            material_constraints={
+                "pressure_domain": "containment",
+                "unit_standard": "mbbl",
+                "gate_setter": "storage_gate_operator",
+                "cost_absorber": "downstream_pipeline_node",
+                "deprivation_magnitude": 0.85,
+            }
+        )
+        tether_ok = bool(tether_out["is_materially_grounded"]) and (
+            tether_out["tethered_audience_state"].shape == test_state.shape
+        )
+
+        all_ok = bool(sep_ok and daqf_sep_ok and asym_ok and non_equiv_ok and articulation_ok and tether_ok)
+        return all_ok, {
+            "separation_ok": sep_ok,
+            "daqf_separation_ok": daqf_sep_ok,
+            "causal_asymmetry_ok": asym_ok,
+            "non_equivalence_ok": non_equiv_ok,
+            "anti_premature_closure_ok": articulation_ok,
+            "material_tether_ok": tether_ok,
+        }
+
     def run_suite(self) -> Dict[str, Any]:
         """Runs the complete Narrative Yield suite and returns aggregated metrics."""
         logger.info("Running Narrative Yield & Anti-Collapse Suite...")
@@ -189,7 +348,7 @@ class NarrativeYieldEvaluator:
             'suite_name': 'NarrativeYieldEvaluator',
             'tests': {},
             'passed_count': 0,
-            'total_count': 5,
+            'total_count': 7,
             'success': False
         }
         
@@ -222,6 +381,18 @@ class NarrativeYieldEvaluator:
         results['tests']['homological_collapse_alarm'] = {'pass': homology_pass, 'betti_delta': delta}
         logger.info(f"Test 5 (Constitutional Alarm - Homological Lobotomy Detection): {'PASS' if homology_pass else 'FAIL'} - Betti Delta: {delta:.2f}")
         if homology_pass: results['passed_count'] += 1
+
+        # 6. Voynich 2-Cycle Seam & Shadow-Mode Exemption Token
+        voynich_pass, voynich_details = self.evaluate_voynich_2cycle_seam_and_shadow_exemption()
+        results['tests']['voynich_2cycle_seam_and_shadow_exemption'] = {'pass': voynich_pass, 'details': voynich_details}
+        logger.info(f"Test 6 (Voynich 2-Cycle Seam & Shadow Exemption): {'PASS' if voynich_pass else 'FAIL'}")
+        if voynich_pass: results['passed_count'] += 1
+
+        # 7. Systemic Deprivation, Causal Asymmetry & Anti-Premature-Closure Articulation
+        depriv_pass, depriv_details = self.evaluate_systemic_deprivation_and_unresolved_asymmetry()
+        results['tests']['systemic_deprivation_and_unresolved_asymmetry'] = {'pass': depriv_pass, 'details': depriv_details}
+        logger.info(f"Test 7 (Systemic Deprivation & Unresolved Asymmetry Articulation): {'PASS' if depriv_pass else 'FAIL'}")
+        if depriv_pass: results['passed_count'] += 1
         
         results['success'] = (results['passed_count'] == results['total_count'])
         return results

@@ -63,6 +63,20 @@ class StructuralPressure:
         
     def __truediv__(self, other: Union[int, float, torch.Tensor]):
         if isinstance(other, (int, float, torch.Tensor)):
+            if isinstance(other, torch.Tensor):
+                denom = other.to(dtype=self.value.dtype, device=self.value.device)
+            else:
+                denom = torch.tensor(float(other), dtype=self.value.dtype, device=self.value.device)
+            bad_mask = (denom.abs() <= 1e-8) | torch.isnan(denom) | torch.isinf(denom)
+            if torch.any(bad_mask):
+                from src.core.invariants import compute_wheel_algebra_division
+                wheel = compute_wheel_algebra_division(self.value, denom)
+                wheel_q = wheel["regularized_quotient"].to(dtype=self.value.dtype, device=self.value.device)
+                safe_denom = torch.where(bad_mask, torch.ones_like(denom), denom)
+                num_b, den_b = torch.broadcast_tensors(self.value, safe_denom)
+                mask_b = torch.broadcast_to(bad_mask, num_b.shape)
+                quotient = torch.where(mask_b, wheel_q, num_b / den_b)
+                return StructuralPressure(quotient, self.domain)
             return StructuralPressure(self.value / other, self.domain)
         raise TypeError(f"Cannot divide StructuralPressure by {type(other)}.")
 

@@ -22,10 +22,33 @@ from enum import Enum, auto
 
 try:
     import pybevy
-    from pybevy import App, DefaultPlugins, Commands, Res, ResMut, Query, Transform, Vec3, Color
-except ImportError:
-    logging.warning("PyBevy is not installed or failed to load. Running in headless simulation fallback mode.")
+    from pybevy.prelude import (
+        App,
+        DefaultPlugins,
+        MinimalPlugins,
+        WindowPlugin,
+        Window,
+        Commands,
+        Res,
+        ResMut,
+        Query,
+        Transform,
+        Vec3,
+        Color,
+        Startup,
+        Update,
+        Resource,
+        Camera3d,
+        PointLight,
+    )
+    from pybevy.window import WindowResolution
+    _pybevy_resource_decorator = getattr(pybevy, "resource", lambda cls: cls)
+    _PyBevyResourceBase = Resource
+except Exception as _pybevy_err:
+    logging.warning("PyBevy is not installed or failed to load (%s). Running in headless simulation fallback mode.", _pybevy_err)
     pybevy = None
+    _pybevy_resource_decorator = lambda cls: cls
+    _PyBevyResourceBase = object
 
 import torch
 from src.core.honest_jitter import harvest_honest_jitter
@@ -80,9 +103,12 @@ class EngineMode(Enum):
     CREATION = auto()  # Admin/Creative mode: edit addon routines freely
     PLAY = auto()      # Survival/Physics mode: lock routines, apply physics
 
-class PatchStateResource:
+@_pybevy_resource_decorator
+class PatchStateResource(_PyBevyResourceBase):
     """ECS Resource holding the simulation graph, roles, worldgen state, and reasoner telemetry."""
     def __init__(self, api_url: str = None, worldgen_config: dict = None, lightweight: bool = False):
+        if _PyBevyResourceBase is not object:
+            super().__init__()
         self.graph = StructuralGraph()
         self.routine = AddonRoutine() # The layered blueprint
         self.mesh_dirty = False
@@ -117,7 +143,7 @@ class PatchStateResource:
         # Reasoner Telemetry
         self.fingerprint_energy = 0.0
         self.last_update = time.time()
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         
         # Physical Scripting Window
         self.node_editor = None
@@ -417,14 +443,20 @@ def switch_game_mode(state: PatchStateResource, target_mode: EngineMode):
                 state.graph.dirty = True
 
 def setup_scene(commands: 'Commands'):
-    """Setup the environment and camera."""
+    """Setup the environment and camera using PyBevy 0.3+ prelude primitives."""
     logging.info("Setting up Voxelboxter Dual Engine Scene...")
     
     if pybevy:
-        commands.spawn_camera(Vec3(0, 50, 100), look_at=Vec3(0, 0, 0))
-        commands.spawn_light(Vec3(10, 100, 10), Color.WHITE, intensity=10000.0)
+        commands.spawn(
+            Camera3d(),
+            Transform.from_xyz(0.0, 50.0, 100.0).looking_at(Vec3.ZERO, Vec3.Y),
+        )
+        commands.spawn(
+            PointLight(color=Color.WHITE, intensity=10000.0),
+            Transform.from_xyz(10.0, 100.0, 10.0),
+        )
 
-def simulate_engine(state: 'ResMut<PatchStateResource>', commands: 'Commands'):
+def simulate_engine(state: 'ResMut[PatchStateResource]', commands: 'Commands'):
     """
     ECS System: Processes the Dual Engine logic.
     Uses separate graph.dirty and mesh_dirty flags so rebuilding the graph
@@ -449,7 +481,7 @@ def simulate_engine(state: 'ResMut<PatchStateResource>', commands: 'Commands'):
                 state.graph.dirty = False
                 state.mesh_dirty = True
 
-def render_dirty_chunks(state: 'ResMut<PatchStateResource>'):
+def render_dirty_chunks(state: 'ResMut[PatchStateResource]'):
     """
     ECS System: Detects dirty mesh regions in the StructuralGraph and 
     regenerates PyBevy meshes using PyOpenCL zero-copy when available.
@@ -525,7 +557,16 @@ def process_abeb_power_cycle(
                 logging.debug("[ABEB Power System] Battery exhausted! Engine brownout (Lazarus Transition) triggered.")
 
 
-def monitor_chat_system(state: 'ResMut<PatchStateResource>'):
+def abeb_lifecycle_system(state: 'ResMut[PatchStateResource]'):
+    """
+    PyBevy 0.3+ ECS System bridging PatchStateResource to ABEB intake/power simulation
+    and VoxelboxterEngine tick progression without requiring Rust-side custom components.
+    """
+    if state.engine is not None:
+        state.engine.tick(0.016)
+
+
+def monitor_chat_system(state: 'ResMut[PatchStateResource]'):
     """
     ECS System: Polls the chat queue and applies the SVNN Oracle for 
     constructive subversion vs hostility. Soft censors hostile voxels.
@@ -702,34 +743,38 @@ def run_client(
             pybevy is not None,
             headless_ticks,
         )
-        for _ in range(max(1, int(headless_ticks))):
-            if state.engine is not None:
-                state.engine.tick(0.016)
+        if pybevy is not None:
+            app = App()
+            app.add_plugins(MinimalPlugins())
+            app.insert_resource(state)
+            app.add_systems(Startup, setup_scene)
+            app.add_systems(Update, (simulate_engine, render_dirty_chunks, monitor_chat_system, abeb_lifecycle_system))
+            for _ in range(max(1, int(headless_ticks))):
+                app.update()
+        else:
+            for _ in range(max(1, int(headless_ticks))):
+                if state.engine is not None:
+                    state.engine.tick(0.016)
         state.stop_event.set()
         return boot_report
 
-    app = pybevy.App()
-    app.insert_resource(pybevy.WindowDescriptor(
-        title=f"Voxelboxter - {state.worldgen_config.preset} (seed {state.worldgen_config.seed})",
-        width=1280,
-        height=720,
-        vsync=True
-    ))
-    
-    app.add_plugins(pybevy.DefaultPlugins)
+    app = App()
+    window_plugin = WindowPlugin(
+        primary_window=Window(
+            title=f"Voxelboxter - {state.worldgen_config.preset} (seed {state.worldgen_config.seed})",
+            resolution=WindowResolution(1280, 720),
+        )
+    )
+    app.add_plugins(DefaultPlugins().set(window_plugin))
     app.insert_resource(state)
     
     # Start the async networking daemon AFTER boot_sequence completes
     daemon = threading.Thread(target=fetch_telemetry_loop, args=(state,), daemon=True, name="VoxelboxterTelemetry")
     daemon.start()
     
-    # Attach Systems
-    app.add_startup_system(setup_scene)
-    app.add_system(simulate_engine)
-    app.add_system(render_dirty_chunks)
-    app.add_system(monitor_chat_system)
-    app.add_system(update_abeb_intake_system)
-    app.add_system(process_abeb_power_cycle)
+    # Attach Systems (PyBevy 0.3+ Schedule API)
+    app.add_systems(Startup, setup_scene)
+    app.add_systems(Update, (simulate_engine, render_dirty_chunks, monitor_chat_system, abeb_lifecycle_system))
     
     # Opt-in delayed PLAY mode switch (never forced by default)
     if auto_play:

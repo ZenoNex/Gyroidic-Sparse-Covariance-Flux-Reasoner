@@ -662,7 +662,11 @@ class GardenOrchestrator(nn.Module):
         temperature = 1.0
         from src.core.gluing_operator import LazarusSoftmax
         lazarus = LazarusSoftmax(dim=-1).to(concepts.device)
-        probs, _ = lazarus(concepts / temperature, 0.0, 0.0)
+        cur_p, prev_p, _ = LazarusSoftmax.compute_live_pas_and_drift(
+            concepts, prev_pas_h=getattr(self, '_last_pas_h', None)
+        )
+        self._last_pas_h = cur_p
+        probs, _ = lazarus(concepts / temperature, cur_p, prev_p)
         
         # [ARCHITECTURAL REMEDIATION] Removed hard scalar clamp 
         # (MohrCoulombProjection handles structural yielding separately if needed)
@@ -947,7 +951,11 @@ class GardenOrchestrator(nn.Module):
             if attractor_sums.sum() > 1e-8:
                 from src.core.gluing_operator import LazarusSoftmax
                 lazarus = LazarusSoftmax(dim=0).to(attractor_sums.device)
-                attractor_probs, _ = lazarus(attractor_sums, 0.0, 0.0)
+                cur_p, prev_p, _ = LazarusSoftmax.compute_live_pas_and_drift(
+                    concepts_stable, prev_pas_h=getattr(self, '_last_pas_h', None)
+                )
+                self._last_pas_h = cur_p
+                attractor_probs, _ = lazarus(attractor_sums, cur_p, prev_p)
                 attractor_entropy = -torch.sum(attractor_probs * torch.log(attractor_probs + 1e-8))
                 metrics['attractor_diversity'] = HealthMetric(HealthMetricType.SCALAR, attractor_entropy.item())
             else:

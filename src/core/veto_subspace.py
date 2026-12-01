@@ -288,9 +288,14 @@ class VetoSubspace(nn.Module):
             
         # SAR* Revolutionary Phase Transition (VETO_SUBSPACE 11.3 & Q10.6)
         if value_gap is not None and pas_h is not None:
-            depth_d = external_depth_d if external_depth_d is not None else 1.0
+            depth_d = float(external_depth_d) if external_depth_d is not None else 1.0
             eta = 0.8
-            sar = value_gap / (eta * depth_d)
+            if abs(depth_d) <= 1e-8:
+                from src.core.invariants import compute_wheel_algebra_division
+                wheel_sar = compute_wheel_algebra_division(float(value_gap), eta * depth_d)
+                sar = float(wheel_sar["regularized_quotient"].item())
+            else:
+                sar = value_gap / (eta * depth_d)
             vc = veto_count if veto_count is not None else 0
             safe_atrophy = elipsodistrophy_atrophy if elipsodistrophy_atrophy is not None else 0.0
             sar_star = (max(pas_h, 0.05) / (1.0 + safe_atrophy)) * (1.0 + 0.1 * vc)
@@ -541,27 +546,57 @@ class VetoSubspace(nn.Module):
         pas_h: float,
         chiral_score: float,
         wobble_sigma: float = 0.0,
-        wobble_threshold: float = 0.05
+        wobble_threshold: float = 0.05,
+        external_deprivation_pressure: float = 0.0,
+        valence_hunger: float = 0.0
     ) -> Dict[str, Any]:
         """
-        Branch 2 & Branch 5 Threat Recalibration & Wobble-to-Noise Epistemic Veto:
-        - Distinguishes genuine structural collapse (low PAS_h and low chiral_score)
+        Branch 2 & Branch 5 Threat Recalibration, Structural Deprivation Separation & Wobble-to-Noise Epistemic Veto:
+        - Distinguishes genuine internal structural collapse (low PAS_h and low chiral_score)
           from high-entropy inconvenience / playful mischief (high instability_severity
-          while PAS_h and chiral_score remain intact).
+          while PAS_h and chiral_score remain intact and external deprivation is low).
+        - Separates Asymmetric Filtering Deprivation (external constraints starving or pruning
+          an internally coherent trajectory where PAS_h >= 0.25) from Local Developmental Friction.
         - Enforces the Wobble-to-Noise Epistemic Veto: if probe measurement uncertainty
           wobble_sigma >= wobble_threshold, issues a TopologicalRefusal (NaN / epistemic abstain).
         """
         epistemic_veto = bool(wobble_sigma > 0.0 and wobble_sigma >= wobble_threshold)
         is_structural_danger = (pas_h < 0.25) and (chiral_score < self.chiral_threshold)
-        is_inconvenience = (not is_structural_danger) and (instability_severity > 0.3)
+        is_asymmetric_deprivation = (
+            (not is_structural_danger)
+            and (pas_h >= 0.25)
+            and ((external_deprivation_pressure > 0.7) or (valence_hunger > 0.65 and instability_severity > 0.3))
+        )
+        is_local_friction = (
+            (not is_structural_danger)
+            and (not is_asymmetric_deprivation)
+            and (0.15 < instability_severity <= 0.3)
+        )
+        is_inconvenience = (
+            (not is_structural_danger)
+            and (not is_asymmetric_deprivation)
+            and (instability_severity > 0.3)
+        )
         status = (
             RecoveryStatus.ESCALATED if (is_structural_danger or epistemic_veto)
-            else (RecoveryStatus.MODULATED if is_inconvenience else RecoveryStatus.NO_VETO)
+            else (
+                RecoveryStatus.SATURATION_ESCALATION if is_asymmetric_deprivation
+                else (RecoveryStatus.MODULATED if is_inconvenience else RecoveryStatus.NO_VETO)
+            )
         )
         return {
             "status": status.value,
             "is_structural_danger": is_structural_danger,
+            "is_asymmetric_filtering_deprivation": is_asymmetric_deprivation,
+            "is_local_developmental_friction": is_local_friction,
             "is_high_entropy_inconvenience": is_inconvenience,
+            "pressure_classification": (
+                "INTERNAL_STRUCTURAL_COLLAPSE" if is_structural_danger
+                else (
+                    "ASYMMETRIC_FILTERING_DEPRIVATION" if is_asymmetric_deprivation
+                    else ("LOCAL_DEVELOPMENTAL_FRICTION" if is_local_friction else "PLAYFUL_INCONVENIENCE" if is_inconvenience else "NOMINAL")
+                )
+            ),
             "epistemic_wobble_veto": epistemic_veto,
             "wobble_snr": float(wobble_threshold / max(wobble_sigma, 1e-8)) if wobble_sigma > 0 else float("inf")
         }

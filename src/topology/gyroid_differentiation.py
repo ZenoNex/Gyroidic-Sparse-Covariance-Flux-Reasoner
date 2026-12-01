@@ -71,14 +71,10 @@ class GyroidFlowConstraint(nn.Module):
             emb_plus = embedding_fn(r_plus)
             emb_minus = embedding_fn(r_minus)
 
+            from src.core.invariants import lhopital_log_ratio
             diff = emb_plus - emb_minus
             diff_ratio = diff.abs() / (2.0 * delta)
-            # L'Hôpital regularizer for boundary discontinuities: lim_{c -> 0} log(c + 1) / c = 1.0
-            h_scale = torch.where(
-                diff_ratio > 1e-6,
-                torch.log(diff_ratio + 1.0) / (diff_ratio + 1e-8),
-                torch.ones_like(diff_ratio)
-            )
+            h_scale = lhopital_log_ratio(diff_ratio, eps=1e-6)
             return (diff / (2.0 * delta)) * h_scale
 
         # Case 2: Embedding is a trajectory along time/path dimension [batch, seq_len, 3]
@@ -122,13 +118,9 @@ class GyroidFlowConstraint(nn.Module):
 
         raw_flow = torch.stack([v_x, v_y, v_z], dim=-1)
 
-        # Apply L'Hôpital regularization across discontinuous fractures
-        flow_mag = raw_flow.abs()
-        h_scale = torch.where(
-            flow_mag > 1e-6,
-            torch.log(flow_mag + 1.0) / (flow_mag + 1e-8),
-            torch.ones_like(flow_mag)
-        )
+        # Apply L'Hopital regularization across discontinuous fractures
+        from src.core.invariants import lhopital_log_ratio
+        h_scale = lhopital_log_ratio(raw_flow, eps=1e-6)
         grad_flow = raw_flow * h_scale
         return grad_flow.view(orig_shape)
     

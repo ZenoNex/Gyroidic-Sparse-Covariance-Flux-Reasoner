@@ -8,6 +8,7 @@ Source Tree Architecture Map: src/
 |   +--- __main__.py
 |   +--- ai_reasoner_evaluator.py
 |   +--- chordlock_evaluator.py
+|   +--- ihc_and_compute_affordance_evaluator.py
 |   +--- memory_palace_evaluator.py
 |   +--- narrative_yield_evaluator.py
 |   +--- reactbench_evaluator.py
@@ -18,6 +19,7 @@ Source Tree Architecture Map: src/
 |   +--- __init__.py
 |   +--- conformal_log_polar.py
 |   +--- gyroidic_codec.py
+|   +--- image_extension.py
 |   +--- vision_surgery.py
 |   \--- vision_utilities.py
 +--- core/
@@ -33,6 +35,7 @@ Source Tree Architecture Map: src/
 |   +--- carnot_mobius_ledger.py
 |   +--- cayley_cubic_probe.py
 |   +--- chern_simons_gasket.py
+|   +--- chiral_graph_compiler.py
 |   +--- codes_constraint_framework.py
 |   +--- collapse_poisoner.py
 |   +--- conjugate_moment_transport.py
@@ -48,6 +51,7 @@ Source Tree Architecture Map: src/
 |   +--- energy_monitor.py
 |   +--- enhanced_bezout_crt.py
 |   +--- erosion_filter.py
+|   +--- euler_tour_lca.py
 |   +--- evidence_modules.py
 |   +--- failure_token.py
 |   +--- false_negative_subsystem.py
@@ -59,10 +63,12 @@ Source Tree Architecture Map: src/
 |   +--- fractal_meta_functional.py
 |   +--- garden_statistical_attractors.py
 |   +--- gdpo_normalization.py
+|   +--- global_pas_api.py
 |   +--- gluing_operator.py
 |   +--- hardware_monitor.py
 |   +--- hessian_8x8_curvature_ledger.py
 |   +--- honest_jitter.py
+|   +--- huffman_entropy.py
 |   +--- invariant_optimization.py
 |   +--- invariants.py
 |   +--- investor_news_ingestor.py
@@ -73,6 +79,7 @@ Source Tree Architecture Map: src/
 |   +--- ley_line_tracker.py
 |   +--- love_invariant_protector.py
 |   +--- love_vector.py
+|   +--- lychrel_soliton.py
 |   +--- manifold_time.py
 |   +--- martinova_correlation.py
 |   +--- meta_invariant.py
@@ -137,6 +144,7 @@ Source Tree Architecture Map: src/
 |   +--- minecraft_ingestor.py
 |   +--- open_science_ingestor.py
 |   +--- pressure_ingestor.py
+|   +--- silicon_die_ingestor.py
 |   +--- sovereign_ingestor.py
 |   +--- sterile_data_reruns.py
 |   +--- textbook_filter.py
@@ -144,8 +152,11 @@ Source Tree Architecture Map: src/
 |   \--- webp_prompt_extractor.py
 +--- environment/
 |   +--- caine_precision.py
+|   +--- cleanroom_advanced_extensions.py
 |   \--- cleanroom_mechanics.py
 +--- governance/
+|   +--- causative/
+|   |   \--- vanellope_first_causative.py
 |   +--- fast/
 |   |   +--- jax_shell.py
 |   |   \--- ragatha_bonding.py
@@ -175,6 +186,8 @@ Source Tree Architecture Map: src/
 |   +--- codes_driver.py
 |   +--- constraint_probe.py
 |   +--- fractional_operators.py
+|   +--- local_qp_operator.py
+|   +--- muon_hybrid.py
 |   +--- operational_admm.py
 |   +--- ricci_flow_optimizer.py
 |   \--- sic_fa_admm.py
@@ -206,9 +219,11 @@ Source Tree Architecture Map: src/
 |   \--- validate_cmmf.py
 +--- topology/
 |   +--- __init__.py
+|   +--- alexander_wild_embedding.py
 |   +--- approximate_ph.py
 |   +--- betti_router.py
 |   +--- bonfire_network.py
+|   +--- einstein_monotile.py
 |   +--- embedding_graph.py
 |   +--- gyroid_covariance.py
 |   +--- gyroid_differentiation.py
@@ -236,6 +251,7 @@ Source Tree Architecture Map: src/
 |   +--- conversational_gui.py
 |   +--- conversational_web_gui.html
 |   +--- diegetic_backend.py
+|   +--- diegetic_http_handler.py
 |   +--- diegetic_terminal.html
 |   +--- diegetic_terminal.py
 |   +--- diegetic_visualizer.py
@@ -244,6 +260,9 @@ Source Tree Architecture Map: src/
 |   +--- voxelboxter_client.py
 |   +--- voxelboxter_simulation.py
 |   +--- wikipedia_integration.py
-|   \--- wikipedia_trainer.html
+|   +--- wikipedia_trainer.html
+|   \--- ts/
+|       +--- gyroidic_contracts.ts
+|       \--- package.json
 +--- __init__.py
 \--- map.txt

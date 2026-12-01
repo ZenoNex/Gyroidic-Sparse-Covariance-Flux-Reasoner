@@ -45,26 +45,45 @@ class LeyLineTracker(nn.Module):
         self, 
         adjacency: torch.Tensor, 
         love_magnitudes: torch.Tensor, 
-        defects: torch.Tensor
+        defects: torch.Tensor,
+        indices: Optional[torch.Tensor] = None
     ):
         """
-        V(x_i) =   * R_ij * ||_j - _i||^2 +  ||L_i||^2 +  D_i
+        V(x_i) = alpha * sum_j R_ij * ||Phi_j - Phi_i||^2 + beta * ||L_i||^2 + gamma * D_i
+        
+        Supports both full-field updates (N == num_samples) and local batch-subset
+        updates when `indices` are provided (e.g., from SituationalBatchSampler).
         
         Args:
-            adjacency: Sparse or dense adjacency R_ij
-            love_magnitudes: Magnitude of love tensors ||L_i||^2
-            defects: Sparse defect signals D_i
+            adjacency: Sparse or dense adjacency R_ij [B, B] or [N, N]
+            love_magnitudes: Magnitude of love tensors ||L_i||^2 [B] or [N]
+            defects: Sparse defect signals D_i [B] or [N]
+            indices: Optional global sample indices [B] to update in-place
         """
         # Adjacency term (Influence flow)
-        # Assuming adjacency contains pre-calculated squared differences
-        influence = self.alpha * torch.sum(adjacency, dim=1) 
+        influence = self.alpha * torch.sum(adjacency, dim=1) if adjacency.dim() >= 2 else self.alpha * adjacency
+        love_vec = love_magnitudes.view(-1).to(self.V.device, dtype=self.V.dtype)
+        def_vec = defects.view(-1).to(self.V.device, dtype=self.V.dtype)
+        inf_vec = influence.view(-1).to(self.V.device, dtype=self.V.dtype)
         
-        # Love & Defect terms
-        v_new = influence + self.beta * love_magnitudes + self.gamma * defects
-        self.V.copy_(v_new.detach())
+        n_eff = min(inf_vec.shape[0], love_vec.shape[0], def_vec.shape[0])
+        v_new = inf_vec[:n_eff] + self.beta * love_vec[:n_eff] + self.gamma * def_vec[:n_eff]
         
-        # Accumulate ley energy for streamline tracking
-        self.ley_energies.add_(v_new.detach())
+        if indices is not None:
+            idx = indices.long().to(self.V.device).view(-1)[:n_eff]
+            valid_mask = (idx >= 0) & (idx < self.V.shape[0])
+            if valid_mask.any():
+                valid_idx = idx[valid_mask]
+                valid_v = v_new[valid_mask].detach()
+                self.V[valid_idx] = valid_v
+                self.ley_energies[valid_idx] = self.ley_energies[valid_idx] + valid_v
+        elif v_new.shape[0] == self.V.shape[0]:
+            self.V.copy_(v_new.detach())
+            self.ley_energies.add_(v_new.detach())
+        else:
+            k = min(v_new.shape[0], self.V.shape[0])
+            self.V[:k] = v_new[:k].detach()
+            self.ley_energies[:k] = self.ley_energies[:k] + v_new[:k].detach()
 
     def detect_shear_planes(self, pressure: torch.Tensor, threshold: float = 0.5) -> torch.Tensor:
         """
@@ -84,7 +103,60 @@ class LeyLineTracker(nn.Module):
         In a discrete graph, this is approximated by the softmax over 
         neighbor potentials.
         """
-        return torch.softmax(self.V[indices] * 5.0, dim=0)
+        idx = indices.long().to(self.V.device)
+        idx = torch.clamp(idx, 0, max(0, self.V.shape[0] - 1))
+        return torch.softmax(self.V[idx] * 5.0, dim=0)
+
+    def compute_local_neighborhood_signal(
+        self,
+        state: torch.Tensor,
+        reference_state: Optional[torch.Tensor] = None,
+        pressure: Optional[torch.Tensor] = None,
+    ) -> Dict[str, Any]:
+        """
+        Canonical bridge allowing local parameter neighborhoods (KAGH, CALM,
+        _train_mimicry, ResonanceCavity) to exchange resonance potentials and
+        Mohr-Coulomb shear-plane signals with LeyLineTracker without ad-hoc duplication.
+        """
+        with torch.no_grad():
+            s = state.detach().float().reshape(-1)
+            n = min(s.shape[0], self.V.shape[0])
+            if n == 0:
+                return {"ley_gain": 1.0, "shear_active": False, "max_resonance": 0.0, "preferred_flow": None}
+            s_slice = s[:n].to(self.V.device)
+            if reference_state is not None:
+                ref = reference_state.detach().float().reshape(-1)[:n].to(self.V.device)
+                if ref.shape[0] < n:
+                    ref = torch.nn.functional.pad(ref, (0, n - ref.shape[0]))
+                love_mag = (s_slice - ref).pow(2)
+            else:
+                love_mag = s_slice.pow(2)
+            # Lightweight local 1D neighbor coupling (O(n) tridiagonal resonance)
+            s_norm = s_slice / (s_slice.norm() + 1e-8)
+            left = torch.roll(s_norm, shifts=1, dims=0)
+            right = torch.roll(s_norm, shifts=-1, dims=0)
+            local_adj_sum = torch.abs(s_norm * left) + torch.abs(s_norm * right)
+            defects = torch.abs(s_slice - s_slice.mean())
+            self.update_potential(
+                adjacency=local_adj_sum,
+                love_magnitudes=love_mag,
+                defects=defects,
+                indices=torch.arange(n, device=self.V.device),
+            )
+            p_vec = pressure.detach().float().reshape(-1)[:n].to(self.V.device) if pressure is not None and pressure.numel() >= 2 else self.V[:n]
+            shear_mask = self.detect_shear_planes(p_vec, threshold=0.5)
+            shear_active = bool(shear_mask.sum().item() > 0)
+            flow = self.get_preferred_flow(torch.arange(n, device=self.V.device))
+            # Bounded non-teleological modulation gain in [0.5, 1.5]
+            max_res = float(self.V[:n].max().item())
+            ley_gain = float(max(0.5, min(1.5, 1.0 + 0.25 * torch.tanh(torch.tensor(max_res)).item() * (-1.0 if shear_active else 1.0))))
+            return {
+                "ley_gain": ley_gain,
+                "shear_active": shear_active,
+                "shear_fraction": float(shear_mask.mean().item()) if shear_mask.numel() > 0 else 0.0,
+                "max_resonance": max_res,
+                "preferred_flow": flow,
+            }
 
     def get_metrics(self) -> Dict[str, float]:
         return {

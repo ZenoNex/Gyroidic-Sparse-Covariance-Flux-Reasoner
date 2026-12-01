@@ -167,7 +167,17 @@ class CALM(nn.Module):
                 if name in orig_params:
                     param.data.copy_(orig_params[name])
 
-    def adapt(self, support_history: torch.Tensor, support_targets: Union[torch.Tensor, Dict[str, torch.Tensor]], steps: int = 1, lr: float = 0.01, entropy: Optional[torch.Tensor] = None, psh_delta: Optional[Union[float, torch.Tensor]] = None) -> 'CALM':
+    def adapt(
+        self,
+        support_history: torch.Tensor,
+        support_targets: Union[torch.Tensor, Dict[str, torch.Tensor]],
+        steps: int = 1,
+        lr: float = 0.01,
+        entropy: Optional[torch.Tensor] = None,
+        psh_delta: Optional[Union[float, torch.Tensor]] = None,
+        ley_line_tracker: Optional[object] = None,
+        modular_rns: Optional[object] = None,
+    ) -> 'CALM':
         """
         Perform online inner-loop adaptation (MAML step) on support data.
         Returns an adapted instance of CALM.
@@ -175,6 +185,8 @@ class CALM(nn.Module):
         Dynamic LR: scaled by (1.0 + entropy.mean()) if entropy is provided.
         PSH Proximity Modulation: If psh_delta is provided, scaled by exp(-abs(psh_delta)),
         strictly bounded between [0.1, 1.0] to avoid freezing gradient adaptation.
+        LeyLine / RNS Modulation: Optionally couples local trajectory adaptation to
+        canonical LeyLineTracker streamlines and ModularVirtualizationLayer Repunit-CRT parity.
         """
         def clone_module(module):
             import copy
@@ -209,6 +221,31 @@ class CALM(nn.Module):
             # Modulate by PSH proximity scalar exp(-|alpha^2 - beta^2|), bounded in [0.1, 1.0]
             psh_scale = max(0.1, min(1.0, math.exp(-abs(delta_val))))
             effective_lr = effective_lr * psh_scale
+
+        # Local Parameter Neighborhood <-> LeyLineTracker & ModularVirtualizationLayer coupling
+        if ley_line_tracker is not None and hasattr(ley_line_tracker, 'compute_local_neighborhood_signal'):
+            try:
+                latest_state = support_history[:, -1, :] if support_history.dim() == 3 else support_history
+                ref_t = support_targets if isinstance(support_targets, torch.Tensor) else None
+                ley_sig = ley_line_tracker.compute_local_neighborhood_signal(
+                    latest_state, reference_state=ref_t
+                )
+                effective_lr = effective_lr * float(ley_sig.get('ley_gain', 1.0))
+            except Exception:
+                pass
+        if modular_rns is not None and hasattr(modular_rns, 'repunit_crt_sparse_probe') and isinstance(support_targets, torch.Tensor):
+            try:
+                scale = float(getattr(modular_rns, 'scale_factor', 1e4))
+                latest_state = support_history[:, -1, :] if support_history.dim() == 3 else support_history
+                c_int = (latest_state.detach().float().reshape(-1) * scale).long()
+                t_int = (support_targets.detach().float().reshape(-1) * scale).long()
+                n_p = min(c_int.numel(), t_int.numel())
+                if n_p > 0:
+                    parity_ok = modular_rns.repunit_crt_sparse_probe(c_int[:n_p], t_int[:n_p]).float().mean().item()
+                    if parity_ok < 0.25:
+                        effective_lr = effective_lr * 0.5
+            except Exception:
+                pass
 
         # --- Compute Affordance & Thermodynamic Governance ---
         # When thermal budget is exhausted (P_waste > P_cool_max), throttle MAML gradient steps

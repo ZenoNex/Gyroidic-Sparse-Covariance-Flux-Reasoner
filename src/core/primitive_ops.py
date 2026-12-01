@@ -31,7 +31,7 @@ def stochastic_round(x: torch.Tensor, scale: float = 1.0) -> torch.Tensor:
     """
     # Scale and add honest jitter [0, 1)
     # harvest_honest_jitter with scaled=False returns [0, 1]
-    jitter = harvest_honest_jitter(x.shape, device=x.device, scaled=False)
+    jitter = harvest_honest_jitter(x.shape, device=x.device, scaled=False).to(device=x.device, dtype=x.dtype)
     return torch.floor(x * scale + jitter) / scale
 
 class FixedPointField(nn.Module):

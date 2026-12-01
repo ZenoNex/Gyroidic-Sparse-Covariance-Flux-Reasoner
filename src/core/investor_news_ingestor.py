@@ -303,50 +303,20 @@ class InvestorNewsIngestor(nn.Module):
                 curr_state = state.clone().detach().to(device) if state is not None else torch.zeros((1, self.state_dim), device=device)
                 if curr_state.dim() == 1:
                     curr_state = curr_state.unsqueeze(0)
-                    
-                vowels = set('aeiouAEIOU')
-                generated_chars = []
-                with torch.no_grad():
-                    from src.core.gluing_operator import LazarusSoftmax
-                    lazarus = LazarusSoftmax(dim=-1).to(device)
-                    for step_idx in range(30):
-                        logits, _ = larynx(curr_state, temperature=1.1)
-                        if logits.dim() == 1:
-                            logits = logits.unsqueeze(0)
 
-                        # Clean vocabulary filtering across full logit width
-                        prev_char = generated_chars[-1] if generated_chars else ' '
-                        for idx in range(logits.shape[-1]):
-                            if not (idx == 32 or (48 <= idx <= 57) or (65 <= idx <= 90) or (97 <= idx <= 122)):
-                                logits[0, idx] = -1e9
-                            elif idx == 32 and prev_char == ' ':
-                                logits[0, idx] = -1e9
-
-                        # Syllable-coherent vowel modulation (Chern-Simons gasket acoustic rule)
-                        if prev_char not in vowels and prev_char.isalpha():
-                            for v in vowels:
-                                if ord(v) < logits.shape[-1]:
-                                    logits[0, ord(v)] += 1.8
-                        elif prev_char in vowels:
-                            for v in vowels:
-                                if ord(v) < logits.shape[-1]:
-                                    logits[0, ord(v)] -= 1.4
-
-                        probs, _ = lazarus(logits, 0.0, 0.0)
-                        char_idx = torch.multinomial(probs[0], 1).item()
-                        char = chr(max(32, min(126, char_idx)))
-
-                        if char in ('.', '!', '?', ';', '\n'):
-                            break
-                        generated_chars.append(char)
-
-                        # Autoregressive tanh feedback from projection weights
-                        if hasattr(larynx, 'proj') and hasattr(larynx.proj, 'weight') and char_idx < larynx.proj.weight.shape[0]:
-                            feedback = torch.tanh(larynx.proj.weight[char_idx].unsqueeze(0))
-                            if feedback.shape == curr_state.shape:
-                                curr_state = 0.9 * curr_state + 0.1 * feedback
-
-                query = "".join(generated_chars).strip()
+                decode_res = larynx.decode_sequence(
+                    seed_state=curr_state,
+                    max_steps=30,
+                    temperature=1.1,
+                    top_p=0.92,
+                    decoding_mode="auto",
+                    pas_h=getattr(self, "_last_pas_h", None),
+                    alphanumeric_only=True,
+                    stop_predicate=lambda _s, _c, ch: ch in ('.', '!', '?', ';', '\n'),
+                    jitter_scale=0.0,
+                )
+                self._last_pas_h = decode_res.get("last_pas_h", getattr(self, "_last_pas_h", None))
+                query = decode_res["text"]
                 cleaned_query = re.sub(r'[^a-zA-Z0-9_\-\s]', ' ', query).strip()
                 if len(cleaned_query) >= 3:
                     return cleaned_query

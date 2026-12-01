@@ -16,7 +16,7 @@ Refactored: January 2026 (Anti-Lobotomy)
 """
 import torch
 import torch.nn as nn
-from typing import Tuple, Dict, Optional, List
+from typing import Tuple, Dict, Optional, List, Any
 import warnings
 
 from src.topology.persistence_obstruction import ResidueObstructionGraph
@@ -146,6 +146,40 @@ class LinguisticEntropyMonitor(nn.Module):
             results['smoothness_score'] = torch.tensor(smoothness_score, device=current_state.device)
             
         return results
+
+    def detect_premature_closure_on_asymmetry(
+        self,
+        current_state: torch.Tensor,
+        recent_states: Optional[torch.Tensor] = None,
+        active_deprivation_asymmetry: float = 0.0,
+        seam_tension: float = 0.0
+    ) -> Dict[str, Any]:
+        """
+        Detects 'Smooth Resolution Bias' / Premature Closure when articulating
+        unresolved structural deprivation or causal asymmetry:
+        Flags whenever linguistic trajectory smoothness is high or entropy collapses
+        while an external structural filter (active_deprivation_asymmetry > 0.30)
+        or surgical seam cut-off (seam_tension > 0.30) remains unresolved.
+        """
+        base = self.forward(current_state, recent_states=recent_states)
+        entropy_val = float(base['entropy'].item())
+        smooth_val = float(base.get('smoothness_score', torch.tensor(0.0)).item())
+        unresolved_load = max(float(active_deprivation_asymmetry), float(seam_tension))
+        is_unresolved = unresolved_load > 0.30
+        is_overly_smooth = (smooth_val > 0.70) or bool(base['smoothing_warning'].item())
+        premature_closure = bool(is_unresolved and is_overly_smooth)
+        return {
+            "premature_closure_detected": premature_closure,
+            "hold_unresolved_asymmetry_required": is_unresolved,
+            "unresolved_asymmetry_load": round(unresolved_load, 6),
+            "trajectory_smoothness": round(smooth_val, 6),
+            "linguistic_entropy": round(entropy_val, 6),
+            "verdict": (
+                "PREMATURE_CLOSURE_ON_UNRESOLVED_ASYMMETRY"
+                if premature_closure
+                else ("HOLDING_UNRESOLVED_ASYMMETRY" if is_unresolved else "NOMINAL_TRAJECTORY")
+            )
+        }
 
 
 # Backward compatibility alias

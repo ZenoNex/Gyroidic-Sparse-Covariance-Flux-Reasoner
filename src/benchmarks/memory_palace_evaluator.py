@@ -16,6 +16,16 @@ from src.core.garden_statistical_attractors import (
     _slerp
 )
 from src.core.honest_jitter import harvest_honest_jitter
+from src.core.invariants import (
+    compute_meliponini_effective_packing_fraction,
+    evaluate_percolation_regime,
+    PERCOLATION_2D_SQUARE,
+)
+from src.p2p.bonfire_consensus import (
+    ShamirThresholdSharing,
+    NonEulerShamirTopologySharing,
+    BonfireNomadicRing,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("MemoryPalaceEvaluator")
@@ -133,12 +143,64 @@ class MemoryPalaceEvaluator:
         )
         return is_pass, {"residues": residues, "cerumen_barrier": room.sealed}
 
+    def evaluate_meliponini_packing_percolation_decoupling(self) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Test 6: Verifies continuous Meliponini packing fraction phi_effective in [0.64000, 0.74048]
+        is strictly decoupled from discrete 2D square site percolation p_c = 0.592746.
+        """
+        low_atrophy = compute_meliponini_effective_packing_fraction(0.1)
+        high_atrophy = compute_meliponini_effective_packing_fraction(0.9)
+        perc_sub = evaluate_percolation_regime(occupancy_prob=0.45)
+        perc_sup = evaluate_percolation_regime(occupancy_prob=0.75)
+
+        phi_low = float(low_atrophy["phi_effective"])
+        phi_high = float(high_atrophy["phi_effective"])
+        bounds_ok = (0.64 <= phi_high < phi_low <= 0.7405)
+        decoupled_ok = bool(low_atrophy.get("decoupled_from_percolation", False))
+        perc_ok = (not perc_sub["is_spanning_cluster"]) and bool(perc_sup["is_spanning_cluster"])
+        pc_ok = abs(float(perc_sub["percolation_threshold_pc"]) - PERCOLATION_2D_SQUARE) < 1e-6
+        return bool(bounds_ok and decoupled_ok and perc_ok and pc_ok), {
+            "phi_low_atrophy": phi_low,
+            "phi_high_atrophy": phi_high,
+            "percolation_threshold_pc": PERCOLATION_2D_SQUARE,
+        }
+
+    def evaluate_bonfire_shamir_f_m521_and_selective_puncture(self) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Test 7: Evaluates exact Mersenne-prime F_{M_521} Shamir threshold sharing,
+        NonEulerShamirTopologySharing with ~1/3 Meliponini selective puncture masking,
+        and BonfireNomadicRing egalitarian Kelly consensus.
+        """
+        shamir = ShamirThresholdSharing()
+        secret = b"Gyroidic_Sovereign_Cerumen_Soliton_Key_M521"
+        shares = shamir.split_bytes(secret, threshold=2, num_shares=4)
+        recovered = shamir.reconstruct_bytes([shares[1], shares[3]])
+        shamir_ok = (recovered == secret)
+
+        non_euler = NonEulerShamirTopologySharing()
+        cycle = [[1.0, 0.2, 0.2], [0.2, 1.0, 0.3], [-1.0, -0.2, 0.1], [-0.2, -1.0, 0.4]]
+        topo_shares = non_euler.split_closed_topology_sequence(cycle, threshold=2, num_shares=3, enforce_selective_puncture=True)
+        topo_rec = non_euler.reconstruct_closed_topology_sequence([topo_shares[0], topo_shares[2]])
+        puncture_ratio = float(topo_rec.get("non_invertible_puncture_ratio", 0.0))
+        topo_ok = bool(topo_rec.get("selective_puncture_applied", False)) and (0.25 <= puncture_ratio <= 0.45)
+
+        ring = BonfireNomadicRing()
+        ring.peer_allocations["peer_a"] = 0.42
+        ring.peer_allocations["peer_b"] = 0.58
+        k_bar = float(ring.compute_egalitarian_consensus())
+        ring_ok = 0.0 < k_bar <= 1.0
+        return bool(shamir_ok and topo_ok and ring_ok), {
+            "shamir_f_m521_exact": shamir_ok,
+            "non_invertible_puncture_ratio": puncture_ratio,
+            "bonfire_k_bar": k_bar,
+        }
+
     def run_suite(self) -> Dict[str, Any]:
         results = {
             'suite_name': 'MemoryPalaceEvaluator',
             'timestamp': time.time(),
             'passed_count': 0,
-            'total_count': 5,
+            'total_count': 7,
             'tests': {}
         }
 
@@ -166,6 +228,16 @@ class MemoryPalaceEvaluator:
         p5_pass, p5_details = self.evaluate_necrotic_well_crt_compression()
         results['tests']['necrotic_well_crt'] = {'pass': p5_pass, 'flow_divergence': 0.0, 'details': p5_details}
         if p5_pass: results['passed_count'] += 1
+
+        # 6. Meliponini Packing vs Percolation Decoupling
+        p6_pass, p6_details = self.evaluate_meliponini_packing_percolation_decoupling()
+        results['tests']['meliponini_packing_percolation_decoupling'] = {'pass': p6_pass, 'details': p6_details}
+        if p6_pass: results['passed_count'] += 1
+
+        # 7. Bonfire Shamir F_{M_521} & Selective Puncture
+        p7_pass, p7_details = self.evaluate_bonfire_shamir_f_m521_and_selective_puncture()
+        results['tests']['bonfire_shamir_f_m521_and_selective_puncture'] = {'pass': p7_pass, 'details': p7_details}
+        if p7_pass: results['passed_count'] += 1
 
         results['success'] = (results['passed_count'] == results['total_count'])
         return results

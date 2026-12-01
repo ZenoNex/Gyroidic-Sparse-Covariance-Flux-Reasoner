@@ -185,12 +185,19 @@ class HardwareMonitor:
         self.p_waste = 0.0
         self.thermal_margin = 1.0
 
-    def get_cpu_gpu_layout(self) -> Dict[str, Any]:
+    def get_cpu_gpu_layout(self, max_age_sec: float = 30.0) -> Dict[str, Any]:
         """
         Inspects physical and logical CPU cores, per-core utilization, frequency layouts,
         and PyOpenCL GPU/accelerator compute core layouts to recognize different hardware
         topologies (e.g. heterogeneous P/E core clusters, GPU compute unit scales).
+        Cached to avoid repeated Windows Registry/WMI/OpenCL ICD driver lock contention during UI polling.
         """
+        now = time.perf_counter()
+        cached_layout = getattr(self, "_cached_core_layout", None)
+        cached_ts = getattr(self, "_cached_core_layout_ts", 0.0)
+        if cached_layout is not None and (now - cached_ts) < max_age_sec:
+            return cached_layout
+
         layout = {
             "cpu": {
                 "physical_cores": 1,
@@ -284,6 +291,8 @@ class HardwareMonitor:
         except Exception:
             layout["gpu"]["available"] = False
 
+        self._cached_core_layout = layout
+        self._cached_core_layout_ts = now
         return layout
 
     get_hardware_core_layout = get_cpu_gpu_layout
@@ -586,23 +595,29 @@ class HardwareMonitor:
         Evaluates the specific typed compute affordance and gauge for the requested domain.
         """
         atype = ComputeAffordanceType.from_str(affordance_type)
-        core_layout = self.get_cpu_gpu_layout()
+        core_layout = self.get_cpu_gpu_layout() if atype in (ComputeAffordanceType.SILICON, ComputeAffordanceType.GPU_SOVEREIGN) else None
         
-        # 1. Silicon gauge: host CPU and RAM
-        try:
-            cpu_load = psutil.cpu_percent(interval=None)
-            mem_info = psutil.virtual_memory()
-            free_ram_gb = mem_info.available / (1024 ** 3)
-            cpu_headroom = max(0.0, (100.0 - cpu_load) / 100.0)
-            ram_headroom = min(1.0, free_ram_gb / 4.0)
-            silicon_gauge = max(0.1, min(1.0, 0.6 * cpu_headroom + 0.4 * ram_headroom))
-            max_cpu = 65.0 if (self.p_waste > 0.0 and self.thermal_margin < 0.25) else 95.0
-            silicon_admissible = (cpu_load < max_cpu or free_ram_gb > 1.5) and (free_ram_gb > 0.5) and not self.thermal_runaway
-        except Exception:
-            cpu_load = 50.0
-            free_ram_gb = 4.0
-            silicon_gauge = 0.5
-            silicon_admissible = True
+        # 1. Silicon gauge: host CPU and RAM (cached for 1.0s to prevent UI polling storms)
+        now_perf = time.perf_counter()
+        cached_sil = getattr(self, "_cached_silicon_sample", None)
+        if cached_sil is not None and (now_perf - cached_sil[0]) < 1.0:
+            _, cpu_load, free_ram_gb, silicon_gauge, silicon_admissible = cached_sil
+        else:
+            try:
+                cpu_load = psutil.cpu_percent(interval=None)
+                mem_info = psutil.virtual_memory()
+                free_ram_gb = mem_info.available / (1024 ** 3)
+                cpu_headroom = max(0.0, (100.0 - cpu_load) / 100.0)
+                ram_headroom = min(1.0, free_ram_gb / 4.0)
+                silicon_gauge = max(0.1, min(1.0, 0.6 * cpu_headroom + 0.4 * ram_headroom))
+                max_cpu = 65.0 if (self.p_waste > 0.0 and self.thermal_margin < 0.25) else 95.0
+                silicon_admissible = (cpu_load < max_cpu or free_ram_gb > 1.5) and (free_ram_gb > 0.5) and not self.thermal_runaway
+            except Exception:
+                cpu_load = 50.0
+                free_ram_gb = 4.0
+                silicon_gauge = 0.5
+                silicon_admissible = True
+            self._cached_silicon_sample = (now_perf, cpu_load, free_ram_gb, silicon_gauge, silicon_admissible)
 
         # 2. Thermal gauge: Carnot cooling capacity and waste heat
         if self.thermal_runaway:
@@ -1380,6 +1395,56 @@ def should_offload_gpu_sovereign(dim: int = 8, min_dim: int = 8) -> tuple:
         return False, gpu_aff
     thermal_aff = hm.get_typed_affordance(ComputeAffordanceType.THERMAL)
     return bool(gpu_aff.is_admissible and thermal_aff.is_admissible), gpu_aff
+
+
+def compute_dispatch_stack_recommendation(
+    num_params: int = 0,
+    num_vectors: int = 1,
+    vector_dim: int = 384,
+    num_rans_lanes: int = 1,
+    staging_latency_ms: float = 1.5,
+) -> Dict[str, Any]:
+    """
+    Empirical Small-Model-Trap Dispatch Arbitrator:
+      - Below <100M params and <128 vectors (without >=64 interleaved rANS lanes),
+        vectorized CPU SIMD avoids GPU buffer staging overhead (0.8-2.5 ms).
+      - At >=64 interleaved rANS lanes, >500M params, or >10^4 vectors with admissible
+        GPU_SOVEREIGN & THERMAL headroom, kernel-fused GPU dispatch wins.
+    """
+    hm = HardwareMonitor.get_instance()
+    gpu_aff = hm.get_typed_affordance(ComputeAffordanceType.GPU_SOVEREIGN)
+    thermal_aff = hm.get_typed_affordance(ComputeAffordanceType.THERMAL)
+    gpu_ready = bool(gpu_aff.is_admissible and thermal_aff.is_admissible and not hm.thermal_runaway)
+
+    est_cpu_ms = max(0.05, (float(max(1, num_vectors)) * float(max(1, vector_dim)) / 550000.0))
+    est_gpu_ms = float(staging_latency_ms) + (float(max(1, num_vectors)) * float(max(1, vector_dim)) / 4000000.0)
+
+    if num_rans_lanes >= 64 and gpu_ready:
+        backend = "GPU_KERNEL_FUSED_RANS"
+        reason = "interleaved_rans_multi_lane_crossover"
+    elif (num_params >= 500_000_000 or num_vectors >= 10_000) and gpu_ready:
+        backend = "GPU_KERNEL_FUSED"
+        reason = "large_model_or_vault_crossover"
+    elif num_params < 100_000_000 and num_vectors < 128 and est_cpu_ms <= est_gpu_ms:
+        backend = "CPU_SIMD"
+        reason = "small_model_trap_avoids_staging_overhead"
+    elif gpu_ready and est_gpu_ms < est_cpu_ms:
+        backend = "HYBRID_GPU_STAGED"
+        reason = "compute_bound_gpu_advantage"
+    else:
+        backend = "CPU_SIMD"
+        reason = "cpu_affordance_fallback"
+
+    return {
+        "recommended_backend": backend,
+        "reason": reason,
+        "gpu_ready": gpu_ready,
+        "est_cpu_ms": float(est_cpu_ms),
+        "est_gpu_ms": float(est_gpu_ms),
+        "num_params": int(num_params),
+        "num_vectors": int(num_vectors),
+        "num_rans_lanes": int(num_rans_lanes),
+    }
 
 
 def get_tri_accelerator_dense_limit(cpu_limit: int = 64, gpu_limit: int = 256) -> int:

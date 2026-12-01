@@ -176,9 +176,11 @@ class OperationalAdmmPrimitive(autograd.Function):
                             k_val_tensor = gyroid.gaussian_curvature(phi_i).abs().mean()
                             curvature_weights[i] = 1.0 + 10.0 * k_val_tensor
                 
-                # Sample k based on curvature weights (Sovereign Importance Sampling)
-                k_tensor = torch.multinomial(curvature_weights, 1)
-                k = k_tensor[0].item() # Single sync per outer loop step is better than many
+                # Sample k based on curvature weights (Hardware-anchored Weyl Importance Sampling)
+                from src.core.honest_jitter import honest_multinomial
+                cw_safe = torch.nan_to_num(curvature_weights, nan=1.0, posinf=10.0, neginf=1.0).clamp(min=1e-6)
+                cw_probs = cw_safe / cw_safe.sum()
+                k = int(honest_multinomial(cw_probs, 1)[0].item())
                 probe_k = constraint_probes[k]
                 
                 # Probe for local feasibility: c_k = P_k(r, lambda_k)

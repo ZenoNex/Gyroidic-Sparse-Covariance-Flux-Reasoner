@@ -234,9 +234,10 @@ class QuantumInspiredReasoningState(nn.Module):
         prob = torch.abs(state) ** 2
         prob = prob / prob.sum()
         
-        # Collapse to a specific eigenstate based on probability
-        indices = torch.arange(len(prob))
-        collapsed_idx = indices[torch.multinomial(prob, 1)].item()
+        # Collapse to a specific eigenstate using hardware-anchored Weyl probability collapse
+        from src.core.honest_jitter import honest_multinomial
+        indices = torch.arange(len(prob), device=prob.device)
+        collapsed_idx = int(indices[honest_multinomial(prob.to(torch.float32), 1)[0]].item())
         
         collapsed_state = torch.zeros_like(state)
         collapsed_state[collapsed_idx] = 1.0 + 0j
@@ -371,12 +372,26 @@ class QuantumInspiredReasoningState(nn.Module):
             harvest_honest_jitter((dim, dim), device=device, scaled=True) * 0.1
         )
 
+        from src.core.hardware_monitor import (
+            has_compute_affordance,
+            ComputeAffordanceType,
+            enforce_500ms_restless_thermal_guard,
+        )
+        import time as _time
+        _t0 = _time.perf_counter()
+        use_full_eig = (dim <= 64) and has_compute_affordance(ComputeAffordanceType.ALGORITHMIC)
+
         flow_eigenvalues = []
         for mu in parameter_trajectory:
             H_mu = H_base + mu * perturbation
-            eigs = torch.linalg.eigvals(H_mu)
+            if use_full_eig:
+                eigs = torch.linalg.eigvals(H_mu)
+            else:
+                # O(D) Gershgorin/diagonal spectral proxy under high dim or constrained affordance
+                eigs = torch.diagonal(H_mu, dim1=-2, dim2=-1)
             flow_eigenvalues.append(eigs)
 
+        enforce_500ms_restless_thermal_guard((_time.perf_counter() - _t0) * 1000.0)
         return flow_eigenvalues
 
     def detect_exceptional_points(
@@ -392,11 +407,30 @@ class QuantumInspiredReasoningState(nn.Module):
         Returns:
             (is_near_ep, min_eigenvalue_distance, eigenvector_condition_number)
         """
+        import time as _time
         import torch
+        from src.core.hardware_monitor import (
+            has_compute_affordance,
+            ComputeAffordanceType,
+            enforce_500ms_restless_thermal_guard,
+        )
+        _t0 = _time.perf_counter()
         if operator is None:
             H = self.reasoning_hamiltonian
         else:
             H = operator
+
+        if H.shape[-1] > 128 or not has_compute_affordance(ComputeAffordanceType.ALGORITHMIC):
+            diag_vals = torch.diagonal(H, dim1=-2, dim2=-1)
+            if diag_vals.numel() < 2:
+                return False, 1.0, 1.0
+            diffs = torch.abs(diag_vals.unsqueeze(0) - diag_vals.unsqueeze(1))
+            diffs.masked_fill_(torch.eye(diag_vals.numel(), dtype=torch.bool, device=diag_vals.device), float('inf'))
+            min_distance = float(torch.min(diffs).item())
+            off_diag = H - torch.diag_embed(diag_vals)
+            shear_cond = float((off_diag.abs().sum() / (diag_vals.abs().min() + 1e-8)).item())
+            enforce_500ms_restless_thermal_guard((_time.perf_counter() - _t0) * 1000.0)
+            return (min_distance < coalescence_threshold and shear_cond > 50.0), min_distance, shear_cond
 
         try:
             evals, evecs = torch.linalg.eig(H)
@@ -418,5 +452,6 @@ class QuantumInspiredReasoningState(nn.Module):
         except Exception:
             cond = float('inf')
 
+        enforce_500ms_restless_thermal_guard((_time.perf_counter() - _t0) * 1000.0)
         is_near_ep = (min_distance < coalescence_threshold) and (cond > 50.0)
         return is_near_ep, min_distance, cond

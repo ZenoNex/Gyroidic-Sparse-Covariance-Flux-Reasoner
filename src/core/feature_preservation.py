@@ -71,12 +71,13 @@ class FeaturePreservationProjection(nn.Module):
         # Per-facet trust scores: high trust  small delta  preserved features
         self.register_buffer('facet_trust', torch.ones(num_facets) * 0.5)
         
-        # Derivative kernels per order (finite difference stencils)
-        # Order 1: [-1, 1],  Order 2: [1, -2, 1],  Order 3: [-1, 3, -3, 1]
+        # Derivative kernels per order (Pascal binomial finite difference stencils)
+        # Order 1: [-1, 1], Order 2: [1, -2, 1], Order 3: [-1, 3, -3, 1], Order 4: [1, -4, 6, -4, 1]
         self._stencils = {
             1: torch.tensor([-1.0, 1.0]),
             2: torch.tensor([1.0, -2.0, 1.0]),
-            3: torch.tensor([-1.0, 3.0, -3.0, 1.0])
+            3: torch.tensor([-1.0, 3.0, -3.0, 1.0]),
+            4: torch.tensor([1.0, -4.0, 6.0, -4.0, 1.0]),
         }
     
     def _get_delta(self, facet_idx: int) -> float:
@@ -131,23 +132,26 @@ class FeaturePreservationProjection(nn.Module):
         Returns:
             derivative: [batch, 1] directional derivative values
         """
-        normal = F.normalize(self.facet_normals[facet_idx], dim=0)
-        stencil = self._stencils[min(order, 3)].to(x.device)
+        normal = F.normalize(self.facet_normals[facet_idx], dim=0).to(dtype=torch.float64, device=x.device)
+        eff_order = min(max(1, int(order)), max(self._stencils.keys()))
+        stencil = self._stencils[eff_order].to(dtype=torch.float64, device=x.device)
+        x_64 = x.to(dtype=torch.float64)
         
-        # Evaluate at stencil points
+        # Evaluate at symmetric central stencil points in float64 to prevent 1/h^d cancellation
         values = []
+        half_span = 0.5 * (len(stencil) - 1)
         for k in range(len(stencil)):
-            offset = (k - len(stencil) // 2) * h
-            x_shifted = x + offset * normal.unsqueeze(0)
+            offset = (k - half_span) * float(h)
+            x_shifted = x_64 + offset * normal.unsqueeze(0)
             proj = torch.matmul(x_shifted, normal)
             values.append(proj)
         
         values = torch.stack(values, dim=-1)  # [batch, stencil_len]
         
-        # Apply stencil and normalize by h^order
-        derivative = torch.sum(values * stencil.unsqueeze(0), dim=-1) / (h ** order)
+        # Apply stencil and normalize consistently by h^eff_order
+        derivative = torch.sum(values * stencil.unsqueeze(0), dim=-1) / (float(h) ** eff_order)
         
-        return derivative.unsqueeze(-1)
+        return derivative.to(dtype=x.dtype).unsqueeze(-1)
     
     def quantize(self, value: torch.Tensor, delta: float) -> torch.Tensor:
         """

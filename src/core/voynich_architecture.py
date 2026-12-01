@@ -23,7 +23,7 @@ from src.topology.triadic_reciprocity import TriadicReciprocityChecker
 from src.core.love_invariant_protector import LoveInvariantProtector
 from src.core.non_ergodic_entropy import NonErgodicEntropyEstimator
 from src.core.chern_simons_gasket import ChernSimonsGasket
-from src.core.invariants import PhaseAlignmentInvariant, catalan_number, segner_catalan_weights, get_prime_ladder
+from src.core.invariants import PhaseAlignmentInvariant, catalan_number, log_catalan_number, segner_catalan_weights, get_prime_ladder
 import math
 
 
@@ -299,12 +299,23 @@ class VoynichLinguist(nn.Module):
                 "catalan_weight": 1.0
             }]
 
-        total_trees = catalan_number(n - 1)
+        use_log_weights = (n - 1) >= 500
+        if use_log_weights:
+            weights = segner_catalan_weights(n - 1, dtype=torch.float64).tolist()
+            total_trees = 0  # Exact integer omitted at asymptotic lengths >= 500
+        else:
+            total_trees = catalan_number(n - 1)
+            weights = []
         weighted_cuts: List[Dict[str, object]] = []
         for k in range(1, n):
-            left_c = catalan_number(k - 1)
-            right_c = catalan_number(n - k - 1)
-            weight = float(left_c * right_c) / float(total_trees)
+            if use_log_weights:
+                left_c = int(round(math.exp(min(log_catalan_number(k - 1), 40.0))))
+                right_c = int(round(math.exp(min(log_catalan_number(n - k - 1), 40.0))))
+                weight = float(weights[k - 1])
+            else:
+                left_c = catalan_number(k - 1)
+                right_c = catalan_number(n - k - 1)
+                weight = float(left_c * right_c) / float(total_trees)
             weighted_cuts.append({
                 "prefix": s[:k],
                 "suffix": s[k:],
@@ -413,7 +424,13 @@ class VoynichLinguist(nn.Module):
             }]
 
         vowels = set("aeiouyAEIOUY")
-        total_catalan = catalan_number(n - 1)
+        use_log_catalan = (n - 1) >= 500
+        if use_log_catalan:
+            segner_w = segner_catalan_weights(n - 1, dtype=torch.float64).tolist()
+            total_catalan = 0
+        else:
+            total_catalan = catalan_number(n - 1)
+            segner_w = []
 
         # 1. Multi-cut orthogonal openers (Wordle opener analogy: SALET/TRACE)
         k_phi = max(1, min(n - 1, int(round(n / 1.618033988749895))))
@@ -461,10 +478,13 @@ class VoynichLinguist(nn.Module):
             bucket = (bin_L, bin_C, bin_T)
             bucket_counts[bucket] = bucket_counts.get(bucket, 0) + 1
 
-            # Catalan weight
-            left_c = catalan_number(k - 1)
-            right_c = catalan_number(n - k - 1)
-            cat_weight = float(left_c * right_c) / float(total_catalan)
+            # Catalan weight (log-gamma safe for n >= 500)
+            if use_log_catalan:
+                cat_weight = float(segner_w[k - 1])
+            else:
+                left_c = catalan_number(k - 1)
+                right_c = catalan_number(n - k - 1)
+                cat_weight = float(left_c * right_c) / float(total_catalan)
 
             raw_cuts.append({
                 "split_index": k,

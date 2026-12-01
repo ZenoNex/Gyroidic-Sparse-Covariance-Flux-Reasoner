@@ -28,12 +28,29 @@ class BoundaryState:
     """
     def __init__(self, alpha: int, level: int, max_level: int,
                  stress_tensor: Optional[torch.Tensor] = None,
-                 crossing_energy: float = 0.0):
+                 crossing_energy: float = 0.0,
+                 boundary_modality: str = "SOVEREIGN_REFUSAL",
+                 imposed_starvation_score: float = 0.0,
+                 causal_gate_source: str = "internal_topological_honesty"):
         self.alpha = alpha                  # Polytope face index where boundary was crossed
         self.level = level                  # Current Matrioshka shell depth
         self.max_level = max_level          # Maximum shell depth (escape ceiling)
         self.stress_tensor = stress_tensor  # Rank-2 anisotropic: _ij = u_i  n_j
         self.crossing_energy = crossing_energy  # Energy at boundary crossing
+        # Explicit non-equivalence marker separating voluntary sovereign refusal from imposed external deprivation
+        self.boundary_modality = boundary_modality
+        self.imposed_starvation_score = float(imposed_starvation_score)
+        self.causal_gate_source = causal_gate_source
+
+    @property
+    def is_sovereign_refusal(self) -> bool:
+        """True when silence/NaN is a voluntary sovereign choice or internal topological refusal."""
+        return self.boundary_modality == "SOVEREIGN_REFUSAL" and self.imposed_starvation_score < 0.5
+
+    @property
+    def is_imposed_deprivation(self) -> bool:
+        """True when pathway truncation or silence is caused by external starvation / resource cut-off."""
+        return self.boundary_modality == "IMPOSED_DEPRIVATION" or self.imposed_starvation_score >= 0.5
     
     def is_critical(self, threshold: float = 0.5) -> bool:
         """
@@ -51,7 +68,10 @@ class BoundaryState:
     def from_crossing(
         state_direction: torch.Tensor,
         facet_normal: torch.Tensor,
-        alpha: int, level: int, max_level: int
+        alpha: int, level: int, max_level: int,
+        boundary_modality: str = "SOVEREIGN_REFUSAL",
+        imposed_starvation_score: float = 0.0,
+        causal_gate_source: str = "internal_topological_honesty"
     ) -> 'BoundaryState':
         """
         Construct a BoundaryState from a facet crossing event.
@@ -69,7 +89,35 @@ class BoundaryState:
         stress = torch.outer(state_direction, facet_normal) * energy
         return BoundaryState(
             alpha=alpha, level=level, max_level=max_level,
-            stress_tensor=stress, crossing_energy=energy
+            stress_tensor=stress, crossing_energy=energy,
+            boundary_modality=boundary_modality,
+            imposed_starvation_score=imposed_starvation_score,
+            causal_gate_source=causal_gate_source
+        )
+
+    @staticmethod
+    def from_imposed_deprivation(
+        state_direction: torch.Tensor,
+        gate_normal: torch.Tensor,
+        alpha: int,
+        level: int,
+        max_level: int,
+        starvation_score: float = 0.85,
+        causal_gate_source: str = "external_resource_sieve"
+    ) -> 'BoundaryState':
+        """
+        Construct a BoundaryState explicitly marked as IMPOSED_DEPRIVATION
+        (forced pathway truncation or input starvation) rather than SOVEREIGN_REFUSAL.
+        """
+        return BoundaryState.from_crossing(
+            state_direction=state_direction,
+            facet_normal=gate_normal,
+            alpha=alpha,
+            level=level,
+            max_level=max_level,
+            boundary_modality="IMPOSED_DEPRIVATION",
+            imposed_starvation_score=max(0.5, float(starvation_score)),
+            causal_gate_source=causal_gate_source
         )
     
     def to_dict(self) -> Dict:
@@ -79,11 +127,22 @@ class BoundaryState:
             'level': self.level,
             'max_level': self.max_level,
             'crossing_energy': self.crossing_energy,
-            'is_critical': self.is_critical()
+            'is_critical': self.is_critical(),
+            'boundary_modality': self.boundary_modality,
+            'imposed_starvation_score': self.imposed_starvation_score,
+            'causal_gate_source': self.causal_gate_source,
+            'is_sovereign_refusal': self.is_sovereign_refusal,
+            'is_imposed_deprivation': self.is_imposed_deprivation
         }
         if self.stress_tensor is not None:
-            result['stress_norm'] = torch.norm(self.stress_tensor).item()
-            result['stress_rank'] = int(torch.linalg.matrix_rank(self.stress_tensor).item())
+            stress_norm = float(torch.norm(self.stress_tensor).item())
+            result['stress_norm'] = stress_norm
+            from src.core.hardware_monitor import has_compute_affordance, ComputeAffordanceType
+            if max(self.stress_tensor.shape) <= 64 and has_compute_affordance(ComputeAffordanceType.ALGORITHMIC):
+                result['stress_rank'] = int(torch.linalg.matrix_rank(self.stress_tensor).item())
+            else:
+                # Outer product u_i * n_j is analytically at most rank 1
+                result['stress_rank'] = 1 if stress_norm > 1e-8 else 0
         return result
         
     def sanitize_payload(self):

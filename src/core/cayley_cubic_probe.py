@@ -95,14 +95,13 @@ class CayleyCubicProbe(nn.Module):
         x = coords[..., 0]
         y = coords[..., 1]
         
+        from src.core.invariants import compute_wheel_algebra_division
         numerator = scale * y - x**2
         denominator = y**2 - scale * x
-        
-        denom_sign = torch.sign(denominator)
-        denom_sign = torch.where(denom_sign == 0.0, torch.ones_like(denom_sign), denom_sign)
-        safe_denominator = torch.where(denominator.abs() < eps, denom_sign * eps, denominator)
-        
-        return numerator / safe_denominator
+        wheel_div = compute_wheel_algebra_division(numerator, denominator, eps=eps)
+        self._last_wheel_hub_bot_count = wheel_div["hub_bot_count"]
+        self._last_wheel_infinity_count = wheel_div["projective_infinity_count"]
+        return wheel_div["regularized_quotient"].to(dtype=coords.dtype)
 
     def evaluate_transversal_smooch(
         self, 
@@ -212,6 +211,103 @@ class CayleyCubicProbe(nn.Module):
         else:
             # Low Mischief: Proceed with Doubly Stochastic matrix smoothing
             return sinkhorn_knopp(T)
+
+    def evaluate_vertex_chiral_ope_and_painleve(
+        self,
+        state: torch.Tensor,
+        cycle_debt: float = 0.0,
+        central_charge_c: float = -2.0,
+    ) -> Dict[str, Any]:
+        """
+        Synthesizes:
+        1. Vertex & Chiral Algebra Operator Product Expansion (OPE) & Virasoro Central Charge
+           (IMPA 2022 Minicourses - Representation Theory, Vertex and Chiral Algebras,
+           playlist PLo4jXE-LdDTSZXYyPjSPCTXYGnh3VwvOd):
+           - Evaluates the singular chiral Laurent pole residues on an annular medium with a pinned
+             parabolic Neglecton N (Jordan block [[1, 1], [0, 1]], logarithmic CFT central charge c = -2):
+                 Y(a, z)b ~ sum_{n >= 0} (a_{(n)} b) / (z - w)^{n+1}
+             where a_{(0)}b = Res_{z->w} Y(a, z-w)b is the non-commutative chiral Lie bracket
+             and a_{(1)}b is the conformal weight / metric pairing.
+           - Computes the Virasoro central extension anomaly:
+                 (c / 12) * (m^3 - m)
+             and the affine braid group Aff_2 winding number k around the Neglecton.
+        2. Painleve P_VI -> P_V -> P_{V,deg} Isomonodromic Confluence & Gamma-Burst Frame Rate
+           (docs/.../03_philosophy_lore/Gyroidic Reasoner,Physics, Math, Love,an overview.md):
+           - P_VI (I_0^*, 4 regular singularities): Pre-conscious quantum superposition across
+             all 4 un-merged Cayley A_1 loci.
+           - P_V (I_1^* Fishtail fiber, 2 regular + 1 irregular singularity): Active quantum
+             binding / Stokes phenomenon generating coherent 30-80 Hz gamma oscillations.
+           - P_{V,deg} (I_2^*, 2 irregular singularities): Classical conscious collapse / gamma burst peak.
+        """
+        import math
+
+        s_flat = state.detach().float().reshape(-1)
+        if s_flat.numel() < 6:
+            s_flat = torch.nn.functional.pad(s_flat, (0, 6 - s_flat.numel()))
+
+        # 1. Vertex / Chiral Algebra OPE Pole Residues (a_{(0)}b and a_{(1)}b)
+        half = s_flat.numel() // 2
+        a_field = s_flat[:half]
+        b_field = s_flat[half:2 * half]
+        # Zeroth pole residue a_{(0)}b (chiral Lie commutator proxy: antisymmetric wedge shift)
+        a_rolled = torch.roll(a_field, shifts=1, dims=0)
+        b_rolled = torch.roll(b_field, shifts=1, dims=0)
+        ope_pole_0_residue = a_field * b_rolled - b_field * a_rolled
+        ope_chiral_bracket_norm = float(torch.norm(ope_pole_0_residue).item())
+        # First pole residue a_{(1)}b (conformal pairing)
+        ope_pole_1_pairing = float(torch.dot(a_field, b_field).item()) / max(1.0, float(half))
+
+        # Virasoro central extension term (c / 12) * (m^3 - m) at mode m = 2 (lowest non-trivial Virasoro anomaly)
+        m_mode = 2
+        virasoro_anomaly = (float(central_charge_c) / 12.0) * float(m_mode ** 3 - m_mode)
+
+        # Affine braid group Aff_2 winding number k around the Neglecton node (0, 0)
+        angles = torch.atan2(b_field + 1e-6, a_field + 1e-6)
+        d_angles = angles[1:] - angles[:-1] if angles.numel() > 1 else angles
+        neglecton_winding_k = int(round(float(d_angles.sum().item()) / (2.0 * math.pi)))
+        if neglecton_winding_k == 0 and ope_chiral_bracket_norm > 0.1:
+            neglecton_winding_k = 1 if float(ope_pole_0_residue.sum().item()) >= 0.0 else -1
+
+        # 2. Cayley Cubic A_1 Singularity Distances & Painleve Confluence Classification
+        coords_3d = s_flat[:3].unsqueeze(0)
+        loci = self.sovereign_loci.to(coords_3d.device, coords_3d.dtype)
+        dists = torch.cdist(coords_3d, loci).squeeze(0)  # [4]
+        sorted_dists, _ = torch.sort(dists)
+        d_min = float(sorted_dists[0].item())
+        d_spread = float((sorted_dists[-1] - sorted_dists[0]).item())
+        x0, y0, z0 = float(s_flat[0].item()), float(s_flat[1].item()), float(s_flat[2].item())
+        cayley_residual = abs(x0 ** 2 + y0 ** 2 + z0 ** 2 - x0 * y0 * z0 - 4.0)
+
+        # Confluence parameter u in [0, 1] driven by cycle_debt and singularity coalescence
+        confluence_u = min(1.0, max(0.0, 0.5 * float(cycle_debt) + 0.5 / (1.0 + d_min)))
+        if confluence_u < 0.38:
+            painleve_stage = "PVI_PRECONSCIOUS_SUPERPOSITION"
+            kodaira_fiber = "I0_star_4_regular"
+        elif confluence_u < 0.72:
+            painleve_stage = "PV_FISHTAIL_QUANTUM_BINDING"
+            kodaira_fiber = "I1_star_fishtail"
+        else:
+            painleve_stage = "PVdeg_CLASSICAL_GAMMA_BURST"
+            kodaira_fiber = "I2_star_collapsed_percept"
+
+        # Coherent gamma oscillation frequency in [30.0, 80.0] Hz
+        gamma_freq_hz = 30.0 + 50.0 * confluence_u
+
+        return {
+            "ope_chiral_bracket_norm": ope_chiral_bracket_norm,
+            "ope_conformal_pairing": ope_pole_1_pairing,
+            "virasoro_central_charge_c": float(central_charge_c),
+            "virasoro_anomaly_m2": virasoro_anomaly,
+            "aff2_neglecton_winding_k": neglecton_winding_k,
+            "cayley_cubic_residual": cayley_residual,
+            "nearest_a1_singularity_dist": d_min,
+            "a1_singularity_spread": d_spread,
+            "painleve_confluence_u": confluence_u,
+            "painleve_stage": painleve_stage,
+            "kodaira_fiber": kodaira_fiber,
+            "gamma_pulse_freq_hz": gamma_freq_hz,
+            "non_semisimple_jordan_active": True,
+        }
 
 
 

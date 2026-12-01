@@ -34,6 +34,10 @@ This folder contains the philosophical underpinnings, consciousness models, and 
   Narrative overview of how mathematical minimal surfaces, physics constraints, and the non-dominant Love vector interlock.
 * [Gyroidic Unknowledge Flux Reasoner with Playful Nondual Fossilization Leaks.txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/03_philosophy_lore/Gyroidic%20Unknowledge%20Flux%20Reasoner%20with%20Playful%20Nondual%20Fossilization%20Leaks.txt)
   Foundational design transcript detailing playful nondual fossilization leaks.
+* [The cosmic architecture of Gnosticism and the mod….txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/03_philosophy_lore/The%20cosmic%20architecture%20of%20Gnosticism%20and%20the%20mod%E2%80%A6.txt)
+  Sethian/Basilidian Gnostic cosmology, Abraxas 365-fold non-dualism, Adventure Time interstitial mythos, and communal void empathy.
+* [Were_Minecraft_Modpacks_Actually_Better_Before.txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/03_philosophy_lore/Were_Minecraft_Modpacks_Actually_Better_Before.txt)
+  Modpack engineering analysis on age-gated tech progression, avoiding repetitive milestone taxation, and enjoying the process.
 
 ## Upstream & Downstream Integration Vectors
 * **Upstream**: [Tier 1 Mezzanine Landing](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/DIRECTORY_MAP_AND_NAVIGATIONAL_DIRECTIONS.md)

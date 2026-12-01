@@ -18,13 +18,17 @@ from src.core.hardware_monitor import (
     TypedComputeAffordance,
     get_typed_affordance,
     get_compute_affordance_telemetry,
-    has_compute_affordance
+    has_compute_affordance,
+    compute_energy_based_affordance_landscape,
+    enforce_500ms_restless_thermal_guard,
+    get_tri_accelerator_dense_limit,
 )
 from src.surrogates.calm_predictor import CALM
 from src.models.modular_attention import ModularAttention
 from src.core.polynomial_coprime import PolynomialCoprimeConfig
 from src.data.open_science_ingestor import OpenScienceIngestor
 from src.core.cayley_cubic_probe import CayleyCubicProbe
+from src.core.honest_jitter import harvest_honest_jitter
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("IHCAndComputeAffordanceEvaluator")
@@ -98,7 +102,7 @@ class IHCAndComputeAffordanceEvaluator:
         """
         poly_cfg = PolynomialCoprimeConfig(k=4, degree=3)
         attn = ModularAttention(hidden_dim=16, num_heads=2, poly_config=poly_cfg, num_functionals=4)
-        x = torch.randn(2, 4, 16)
+        x = harvest_honest_jitter((2, 4, 16), device=self.device, scaled=False)
 
         out_std = attn(x)
         out_void = attn(x, regime='VOID')
@@ -147,8 +151,8 @@ class IHCAndComputeAffordanceEvaluator:
         - CALM.forward elevates abort_score to assert thermal emergency veto.
         """
         calm = CALM(dim=16, history_len=4, hidden_dim=32, nhead=2)
-        support_hist = torch.randn(1, 4, 16)
-        support_target = torch.randn(1, 16)
+        support_hist = harvest_honest_jitter((1, 4, 16), device=self.device, scaled=False)
+        support_target = harvest_honest_jitter((1, 16), device=self.device, scaled=False)
 
         # 1. Normal state: adaptation executes normally
         self.hw.update_thermodynamics(p_waste=0.0, p_cool_max=1000.0, thermal_runaway=False)
@@ -195,13 +199,46 @@ class IHCAndComputeAffordanceEvaluator:
         is_pass = bool(residual_ok and slope_ok and is_smooch and score_ok)
         return is_pass, reciprocal_score
 
+    def evaluate_unified_ebm_affordance_landscape(self) -> Tuple[bool, float]:
+        """
+        Test 7: Evaluates the Unified Energy-Based Affordance Landscape (Gibsonian affordances,
+        Takahashi & El Hady Boltzmann dwell energy, Friston variational free energy 1st-law
+        identity F = U - T*S, and non-scalar breather_modes metadata resilience).
+        """
+        sample_grads = {
+            "executability_pressure": 0.12,
+            "formal_symbol_density": 0.18,
+            "breather_modes": [{"id": 0, "frequency": 2.0}],
+        }
+        landscape = compute_energy_based_affordance_landscape(affordance_gradients=sample_grads)
+        first_law_res = float(landscape.get("first_law_residual", 1.0))
+        z0 = float(landscape.get("partition_mean_cycle_time_Z0", 0.0))
+        dom = landscape.get("dominant_ground_state_affordance", "")
+        is_pass = (first_law_res < 1e-5) and (z0 > 0.0) and bool(dom)
+        return is_pass, first_law_res
+
+    def evaluate_restless_thermal_guard_and_tri_accelerator_limit(self) -> Tuple[bool, int]:
+        """
+        Test 8: Evaluates the 500ms Restless Thermal Latency Guard and dynamic
+        Tri-Accelerator O(N^3) dense linear algebra ceiling.
+        """
+        guard_nominal = enforce_500ms_restless_thermal_guard(execution_ms=42.0, pas_h=0.80, h_spec=0.20)
+        guard_restless = enforce_500ms_restless_thermal_guard(execution_ms=650.0, pas_h=0.70, h_spec=0.40)
+        dense_limit = get_tri_accelerator_dense_limit(cpu_limit=64, gpu_limit=256)
+        is_pass = (
+            isinstance(guard_nominal, dict)
+            and isinstance(guard_restless, dict)
+            and (64 <= int(dense_limit) <= 256)
+        )
+        return is_pass, int(dense_limit)
+
     def run_suite(self) -> Dict[str, Any]:
-        """Executes all 6 IHC & Compute Affordance benchmark evaluations."""
+        """Executes all 8 IHC & Compute Affordance benchmark evaluations."""
         start_time = time.time()
         results = {
             'suite': 'IHCAndComputeAffordanceEvaluator',
             'timestamp': time.time(),
-            'total_count': 6,
+            'total_count': 8,
             'passed_count': 0,
             'success': False,
             'tests': {}
@@ -241,6 +278,18 @@ class IHCAndComputeAffordanceEvaluator:
         smooch_pass, smooch_score = self.evaluate_folium_transversal_smooch_anchor()
         results['tests']['folium_transversal_smooch'] = {'pass': smooch_pass, 'reciprocal_score': smooch_score}
         if smooch_pass:
+            results['passed_count'] += 1
+
+        # 7. Unified EBM Affordance Landscape
+        ebm_aff_pass, ebm_aff_res = self.evaluate_unified_ebm_affordance_landscape()
+        results['tests']['unified_ebm_affordance_landscape'] = {'pass': ebm_aff_pass, 'first_law_residual': ebm_aff_res}
+        if ebm_aff_pass:
+            results['passed_count'] += 1
+
+        # 8. 500ms Restless Thermal Guard & Tri-Accelerator Dense Limit
+        guard_pass, dense_lim = self.evaluate_restless_thermal_guard_and_tri_accelerator_limit()
+        results['tests']['restless_thermal_guard_and_tri_accelerator_limit'] = {'pass': guard_pass, 'dense_limit': dense_lim}
+        if guard_pass:
             results['passed_count'] += 1
 
         results['duration_seconds'] = time.time() - start_time

@@ -491,7 +491,13 @@ class TailSlayerImageGenerator:
     - Feature Scars: Preserves high-variance artifacts as structural signatures.
     - Hardware Sovereignty: Offloads mixing to PyOpenCL kernels via Dual-Queue.
     """
-    def __init__(self, engine: Optional[SiliconSovereigntyEngine] = None):
+    def __init__(
+        self,
+        engine: Optional[SiliconSovereigntyEngine] = None,
+        tag_stacker: Optional[Any] = None,
+        fractional_stacker: Optional[Any] = None,
+        color_transport: Optional['ConjugateColorTransport'] = None,
+    ):
         try:
             self.engine = engine if engine else SiliconSovereigntyEngine()
             self.sovereign = True
@@ -499,28 +505,80 @@ class TailSlayerImageGenerator:
             print(f"[WARN] Silicon Sovereignty Engine failed: {e}. Falling back to Emulated Sovereignty.")
             self.engine = None
             self.sovereign = False
+        self.tag_stacker = tag_stacker
+        self.fractional_stacker = fractional_stacker
+        self.color_transport = color_transport
+
+    def bind_tag_stacker(self, tag_stacker: Any, fractional_stacker: Optional[Any] = None) -> None:
+        """Binds live SuperposedTagStacker and FractionalQuotientTagStacker for Ganbreeder latent mixing."""
+        self.tag_stacker = tag_stacker
+        if fractional_stacker is not None:
+            self.fractional_stacker = fractional_stacker
         
-    def generate_sovereign_image(self, tag_a: str, tag_b: str, alpha: float = 0.5) -> Image.Image:
+    def generate_sovereign_image(
+        self,
+        tag_a: str,
+        tag_b: str,
+        alpha: float = 0.5,
+        tag_weights: Optional[Dict[str, Any]] = None,
+        gamma: float = 1.0,
+    ) -> Image.Image:
         """
-        Generates an image by mixing two structural tag-matrices.
-        If hardware sovereignty is available, mixing happens directly on the GPU.
+        Generates an image by mixing two structural tag-matrices coupled to SuperposedTagStacker,
+        FractionalQuotientTagStacker, and ConjugateColorTransport (OKLab Brenier push-forward).
+        If hardware sovereignty is available, mixing happens directly on the GPU via Queue B.
         """
-        # 1. Convert tags to structural matrices (SOVEREIGN ENTROPY)
-        # In the full Reasoner, these are derived from the latent manifolds.
-        seed_a = int(hashlib.md5(tag_a.encode()).hexdigest(), 16) % (2**32)
-        seed_b = int(hashlib.md5(tag_b.encode()).hexdigest(), 16) % (2**32)
+        # 1. Convert tags to deterministic Blake2s seeds (enforcing Blake2s/xxHash/SHA-256 hierarchy; no MD5)
+        seed_a = int.from_bytes(hashlib.blake2s(tag_a.encode("utf-8"), digest_size=4).digest(), "little")
+        seed_b = int.from_bytes(hashlib.blake2s(tag_b.encode("utf-8"), digest_size=4).digest(), "little")
         
         # SILICON SOVEREIGNTY: Removed np.random. Replaced with harvest_honest_jitter.
         from src.core import DEVICE
         device = DEVICE
         
-        # Generate matrices via hardware-anchored entropy expansion
-        matrix_a = harvest_honest_jitter((64, 64), device=device, scaled=False).detach().cpu().numpy()
-        matrix_b = harvest_honest_jitter((64, 64), device=device, scaled=False).detach().cpu().numpy()
-        
-        # Ensure we are in [0, 1] for Image processing
-        matrix_a = (matrix_a + 1.0) / 2.0
-        matrix_b = (matrix_b + 1.0) / 2.0
+        # Generate base 64x64 matrices via hardware-anchored entropy expansion
+        t_a = harvest_honest_jitter((64, 64), device=device, scaled=False)
+        t_b = harvest_honest_jitter((64, 64), device=device, scaled=False)
+
+        # 1b. Wire SuperposedTagStacker / FractionalQuotientTagStacker latent modulation
+        active_weights = dict(tag_weights) if isinstance(tag_weights, dict) else {
+            tag_a: {"u": 1.0 - float(alpha), "gamma": float(gamma)},
+            tag_b: {"u": float(alpha), "gamma": float(gamma)},
+        }
+        if self.tag_stacker is not None and hasattr(self.tag_stacker, "breed_into_state"):
+            try:
+                flat_a = t_a.reshape(64, 64)
+                s_dim = int(getattr(self.tag_stacker, "state_dim", 64))
+                if s_dim > 0:
+                    probe_state = flat_a[:, :min(64, s_dim)]
+                    if probe_state.shape[-1] < s_dim:
+                        probe_state = torch.nn.functional.pad(probe_state, (0, s_dim - probe_state.shape[-1]))
+                    bred_state = self.tag_stacker.breed_into_state(
+                        probe_state,
+                        tag_weights=active_weights,
+                        alpha=alpha,
+                        engine=self.engine if self.sovereign else None,
+                    )
+                    if self.fractional_stacker is not None and hasattr(self.fractional_stacker, "forward"):
+                        cat_vecs = getattr(self.tag_stacker, "catalog_vectors", {})
+                        f_tags = []
+                        for k_tag, v_cfg in active_weights.items():
+                            safe_k = self.tag_stacker.sanitize_tag_name(k_tag) if hasattr(self.tag_stacker, "sanitize_tag_name") else k_tag
+                            if safe_k in cat_vecs:
+                                u_val = v_cfg.get("u", 0.5) if isinstance(v_cfg, dict) else float(v_cfg)
+                                g_val = v_cfg.get("gamma", gamma) if isinstance(v_cfg, dict) else float(gamma)
+                                f_tags.append({"vector": cat_vecs[safe_k].detach().to(bred_state.device), "u": u_val, "gamma": g_val})
+                        if f_tags:
+                            bred_state = self.fractional_stacker(bred_state, f_tags)
+                    mod_col = torch.tanh(bred_state[:, :min(64, bred_state.shape[-1])])
+                    if mod_col.shape[-1] < 64:
+                        mod_col = mod_col.repeat(1, (64 // mod_col.shape[-1]) + 1)[:, :64]
+                    t_a = 0.75 * t_a + 0.25 * mod_col.to(t_a.device, t_a.dtype)
+            except Exception:
+                pass
+
+        matrix_a = ((t_a.detach().cpu().numpy() + 1.0) / 2.0).astype(np.float32)
+        matrix_b = ((t_b.detach().cpu().numpy() + 1.0) / 2.0).astype(np.float32)
         
         # 2. Breeding Phase (Tag-Based Matrix Mixing)
         if self.sovereign and self.engine:
@@ -534,14 +592,23 @@ class TailSlayerImageGenerator:
             scars = np.where(mischief > 0.88, 0.18 * mischief, 0.0)
             mixed_matrix = (1.0 - alpha) * matrix_a + alpha * matrix_b + scars
         
-        # 3. Render "Harmonious Scars" via vectorized tensor/torchvision transform
+        # 3. Render "Harmonious Scars" + OKLab ConjugateColorTransport Brenier Push-Forward
         val_t = torch.from_numpy(np.asarray(mixed_matrix, dtype=np.float32)).clamp(0.0, 1.0)
-        # Note: PIL pixels[x, y] indexed [width, height], so transpose spatial axes to match (H, W)
         val_hw = val_t.T
         r_ch = torch.clamp(val_hw * 255.0, 0.0, 255.0) / 255.0
         g_ch = torch.clamp((1.0 - val_hw) * 180.0, 0.0, 255.0) / 255.0
         b_ch = torch.clamp(val_hw * 140.0 + 60.0, 0.0, 255.0) / 255.0
         rgb_tensor = torch.stack([r_ch, g_ch, b_ch], dim=0) # [3, 64, 64]
+
+        try:
+            if self.color_transport is None:
+                self.color_transport = ConjugateColorTransport(num_valleys=4, device="cpu")
+            rgb_hwc = rgb_tensor.permute(1, 2, 0).contiguous()
+            rgb_transported = self.color_transport.transport_colors(rgb_hwc, kappa=0.12)
+            rgb_tensor = rgb_transported.permute(2, 0, 1).clamp(0.0, 1.0)
+        except Exception:
+            pass
+
         if T is not None and hasattr(T, 'ToPILImage'):
             return T.ToPILImage()(rgb_tensor)
         rgb_uint8 = (rgb_tensor.permute(1, 2, 0).numpy() * 255.0).astype(np.uint8)
@@ -672,7 +739,8 @@ class ConjugateColorTransport(nn.Module):
         sq_dist = torch.sum(diff ** 2, dim=-1)  # [N, K]
         
         # Exponents with log-sum-exp stabilization
-        var = 2.0 * (self.valley_scales ** 2).unsqueeze(0)  # [1, K]
+        scale_sq = (self.valley_scales ** 2).clamp(min=1e-8)
+        var = 2.0 * scale_sq.unsqueeze(0)  # [1, K]
         exponents = -sq_dist / var  # [N, K]
         
         # Log-weights
@@ -685,7 +753,7 @@ class ConjugateColorTransport(nn.Module):
         
         # Softmax weights for gradient: grad(W)(x) = sum_j gamma_j * (-(x - c_j) / sigma_j^2)
         gamma = torch.softmax(logits, dim=-1).unsqueeze(-1)  # [N, K, 1]
-        grad_terms = -diff / (self.valley_scales.unsqueeze(0).unsqueeze(-1) ** 2)  # [N, K, 3]
+        grad_terms = -diff / scale_sq.unsqueeze(0).unsqueeze(-1)  # [N, K, 3]
         grad_w = torch.sum(gamma * grad_terms, dim=1)  # [N, 3]
         
         return w_potential, grad_w

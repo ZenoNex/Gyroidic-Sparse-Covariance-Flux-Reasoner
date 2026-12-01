@@ -485,20 +485,39 @@ class StructuralAdaptor:
             from src.core.hardware_monitor import has_compute_affordance, ComputeAffordanceType
             jumps = torch.tensor([0], device=self.device)
             if has_compute_affordance(ComputeAffordanceType.ALGORITHMIC):
-                # 1. Update Resonance Potential & Ley Lines
-                # Mocking neighbor states and adjacency for now
-                # In real scenario, neighbor states come from situational batch sampling
-                self.ley_tracker.update_potential(
-                    adjacency=torch.zeros(len(batch['indices']), len(batch['indices']), device=self.device),
-                    love_magnitudes=torch.norm(self.S_i[batch['indices']] if self.S_i is not None else torch.zeros(len(batch['indices']), device=self.device), dim=1)**2 if self.S_i is not None else torch.zeros(len(batch['indices']), device=self.device),
-                    defects=torch.zeros(len(batch['indices']), device=self.device)
-                )
-                
-                # 2. Defect Scouting & Omipedial Jumps
-                predicted_flux = v_m.repeat(len(batch['indices']))
-                actual_flux = p_tensor.repeat(len(batch['indices'])) # Difference between actual and unknowledge pressure
+                # 1. Defect Scouting first so real defects feed LeyLineTracker potential
+                b_indices = batch['indices'].long().to(self.device) if 'indices' in batch else torch.arange(1, device=self.device)
+                b_len = int(b_indices.shape[0])
+                predicted_flux = v_m.repeat(b_len)
+                actual_flux = p_tensor.repeat(b_len)  # Difference between actual and unknowledge pressure
                 defects = self.deflagrator.scout_defects(predicted_flux, actual_flux)
-                jumps = self.deflagrator.omipedial_jump(self.ley_tracker.V[batch['indices']])
+
+                # 2. Build live relational adjacency R_ij from SituationalBatchSampler (or normalized S_i)
+                if self.sampler is not None and hasattr(self.sampler, 'R_ij') and b_indices.max().item() < self.sampler.R_ij.shape[0]:
+                    adj_sub = self.sampler.R_ij[b_indices][:, b_indices].to(self.device)
+                elif self.S_i is not None and b_indices.max().item() < self.S_i.shape[0]:
+                    s_norm = torch.nn.functional.normalize(self.S_i[b_indices].float(), dim=-1)
+                    adj_sub = torch.clamp(s_norm @ s_norm.T, min=0.0)
+                else:
+                    adj_sub = torch.eye(b_len, device=self.device)
+
+                if self.S_i is not None and b_indices.max().item() < self.S_i.shape[0]:
+                    love_mags = torch.norm(self.S_i[b_indices], dim=1) ** 2
+                else:
+                    love_mags = torch.zeros(b_len, device=self.device)
+
+                # 3. Update Resonance Potential & Ley Lines on exact batch indices and
+                #    publish V back into SituationalBatchSampler.resonance_potential
+                self.ley_tracker.update_potential(
+                    adjacency=adj_sub,
+                    love_magnitudes=love_mags,
+                    defects=defects,
+                    indices=b_indices,
+                )
+                if self.sampler is not None:
+                    self.sampler.resonance_potential = self.ley_tracker.V.detach().clone()
+
+                jumps = self.deflagrator.omipedial_jump(self.ley_tracker.V[torch.clamp(b_indices, 0, self.ley_tracker.V.shape[0] - 1)])
                 
                 # 2.5 Update NTM Scaffold
                 # dt is the manifold clock tick

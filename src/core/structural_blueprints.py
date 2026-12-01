@@ -13,7 +13,17 @@ from dataclasses import dataclass
 
 # Lazy import helper to prevent circular UI imports
 def _get_voxelboxter_classes():
-    from src.ui.voxelboxter_simulation import StructuralGraph, Block, SliderSettings, InventoryComponent
+    global StructuralGraph, Block, SliderSettings, InventoryComponent
+    from src.ui.voxelboxter_simulation import (
+        StructuralGraph as _SG,
+        Block as _B,
+        SliderSettings as _SS,
+        InventoryComponent as _IC,
+    )
+    StructuralGraph = _SG
+    Block = _B
+    SliderSettings = _SS
+    InventoryComponent = _IC
     return StructuralGraph, Block, SliderSettings, InventoryComponent
 
 StructuralGraph = Any

@@ -186,16 +186,25 @@ class KANLayer(nn.Module):
              bases = torch.cat([bases, padding], dim=-1)
 
         try:
+            from src.core.hardware_monitor import should_offload_gpu_sovereign, has_compute_affordance, ComputeAffordanceType
             from src.core.pyopencl_sovereignty import SiliconSovereigntyEngine
-            if SiliconSovereigntyEngine._shared_ctx is not None:
+            gpu_ok, _ = should_offload_gpu_sovereign(dim=target_dim, min_dim=4)
+            if (
+                gpu_ok
+                and has_compute_affordance(ComputeAffordanceType.THERMAL)
+                and SiliconSovereigntyEngine._shared_ctx is not None
+            ):
                 engine = SiliconSovereigntyEngine()
                 if engine.is_initialized:
                     cl_bases = engine.evaluate_bspline_basis(
                         x=x.squeeze(-1).detach(),
                         grid_size=self.grid_size,
                         spline_order=self.spline_order,
-                        target_dim=target_dim
                     ).to(device=x.device, dtype=bases.dtype)
+                    if cl_bases.shape[-1] > target_dim:
+                        cl_bases = cl_bases[..., :target_dim]
+                    elif cl_bases.shape[-1] < target_dim:
+                        cl_bases = F.pad(cl_bases, (0, target_dim - cl_bases.shape[-1]))
                     if cl_bases.shape == bases.shape:
                         bases = bases + (cl_bases - bases).detach()
         except Exception:
@@ -650,7 +659,17 @@ class KAGHBlock(nn.Module):
                 if name in orig_params:
                     param.data.copy_(orig_params[name])
 
-    def adapt_online(self, support_states: torch.Tensor, support_targets: torch.Tensor, steps: int = 1, lr: float = 0.01, entropy: Optional[torch.Tensor] = None, psh_delta: Optional[Union[float, torch.Tensor]] = None) -> 'KAGHBlock':
+    def adapt_online(
+        self,
+        support_states: torch.Tensor,
+        support_targets: torch.Tensor,
+        steps: int = 1,
+        lr: float = 0.01,
+        entropy: Optional[torch.Tensor] = None,
+        psh_delta: Optional[Union[float, torch.Tensor]] = None,
+        ley_line_tracker: Optional[object] = None,
+        modular_rns: Optional[object] = None,
+    ) -> 'KAGHBlock':
         """
         Perform online inner-loop adaptation (MAML step) on support data.
         Returns an adapted instance of KAGHBlock.
@@ -658,6 +677,8 @@ class KAGHBlock(nn.Module):
         Dynamic LR: scaled by (1.0 + entropy.mean()) if entropy is provided.
         PSH Proximity Modulation: If psh_delta is provided, scaled by exp(-abs(psh_delta)),
         strictly bounded between [0.1, 1.0] to avoid freezing gradient adaptation.
+        LeyLine / RNS Modulation: Optionally couples local parameter neighborhoods to
+        canonical LeyLineTracker streamlines and ModularVirtualizationLayer Repunit-CRT parity.
         """
         def clone_module(module):
             import copy
@@ -692,6 +713,28 @@ class KAGHBlock(nn.Module):
             # Modulate by PSH proximity scalar exp(-|alpha^2 - beta^2|), bounded in [0.1, 1.0]
             psh_scale = max(0.1, min(1.0, math.exp(-abs(delta_val))))
             effective_lr = effective_lr * psh_scale
+
+        # Local Parameter Neighborhood <-> LeyLineTracker & ModularVirtualizationLayer coupling
+        if ley_line_tracker is not None and hasattr(ley_line_tracker, 'compute_local_neighborhood_signal'):
+            try:
+                ley_sig = ley_line_tracker.compute_local_neighborhood_signal(
+                    support_states, reference_state=support_targets
+                )
+                effective_lr = effective_lr * float(ley_sig.get('ley_gain', 1.0))
+            except Exception:
+                pass
+        if modular_rns is not None and hasattr(modular_rns, 'repunit_crt_sparse_probe'):
+            try:
+                scale = float(getattr(modular_rns, 'scale_factor', 1e4))
+                c_int = (support_states.detach().float().reshape(-1) * scale).long()
+                t_int = (support_targets.detach().float().reshape(-1) * scale).long()
+                n_p = min(c_int.numel(), t_int.numel())
+                if n_p > 0:
+                    parity_ok = modular_rns.repunit_crt_sparse_probe(c_int[:n_p], t_int[:n_p]).float().mean().item()
+                    if parity_ok < 0.25:
+                        effective_lr = effective_lr * 0.5
+            except Exception:
+                pass
 
         try:
             from src.core.hardware_monitor import HardwareMonitor, ComputeAffordanceType, has_compute_affordance

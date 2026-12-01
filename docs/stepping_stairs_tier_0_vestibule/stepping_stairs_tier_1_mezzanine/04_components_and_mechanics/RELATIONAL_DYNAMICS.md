@@ -65,8 +65,15 @@ $$V(x_i) = \sum_j \alpha \cdot R_{ij} \cdot \|\Phi_j - \Phi_i\|^2 + \beta \cdot 
 
 | Method | Purpose |
 |--------|---------|
-| `update_potential(adjacency, love, defects)` | Recompute V(x) and accumulate ley energies |
-| `detect_shear_planes(pressure, threshold)` | Non-smooth gradient regions  corridors of rupture |
-| `get_preferred_flow(indices)` | Softmax over V[indices]  resonance gradient direction |
+| `update_potential(adjacency, love, defects, indices=None)` | Recompute $V(x)$ and accumulate ley energies across full-field or local batch `indices` |
+| `detect_shear_planes(pressure, threshold)` | Non-smooth gradient regions -> corridors of rupture |
+| `get_preferred_flow(indices)` | Clamped softmax over `V[indices]` -> resonance gradient direction |
+| `compute_local_neighborhood_signal(state, reference_state, pressure)` | $O(n)$ local-neighborhood bridge returning `ley_gain` $\in [0.5, 1.5]$, `shear_active`, `shear_fraction`, `max_resonance`, and `preferred_flow` |
+| `compute_secant_shear_wheel_transversality(states, pressure)` | Wheel Algebra hub ($0/0 = \bot$) secant-shear transversality audit |
 
-**Connection**: Ley lines are the discrete approximation of the continuous streamline formalism from [MATHEMATICAL_DETAILS.md 27](../../02_math_physics_topology/MATHEMATICAL_DETAILS.md).
+### Closed-Loop Local & Global Communication Bridges
+- **Offline Training (`src/training/trainer.py`)**: `DeflagrationScaffold.scout_defects` runs before `LeyLineTracker.update_potential`, feeding live `SituationalBatchSampler.R_ij` submatrices, `S_i` love norms, and live defects on exact `batch['indices']`, then publishes `self.ley_tracker.V.detach().clone()` back into `SituationalBatchSampler.resonance_potential` so `CerumenPotIsolation` filters on live potentials.
+- **Hybrid Backend -> Diegetic Engine (`hybrid_backend.py`, `src/ui/diegetic_backend.py`)**: `HybridAI` derives real outer-product hidden-state adjacency and pull-force defects (no identity/zero mocks) and mirrors `self.ley_line_tracker.V` into `DiegeticPhysicsEngine.ley_line_tracker`.
+- **Mimicry & Local Parameter Neighborhoods**: `_train_mimicry`, `_train_mimicry_step`, `KAGHBlock.adapt_online`, and `CALM.adapt` query `LeyLineTracker.compute_local_neighborhood_signal` alongside `ModularVirtualizationLayer.repunit_crt_sparse_probe` (RNS modular arithmetic VM parity) so local parameter updates remain phase-locked to global resonance streamlines.
+
+**Connection**: Ley lines are the discrete approximation of the continuous streamline formalism from [MATHEMATICAL_DETAILS.md §27](../../02_math_physics_topology/MATHEMATICAL_DETAILS.md).

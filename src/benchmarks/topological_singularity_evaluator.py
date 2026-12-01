@@ -18,6 +18,10 @@ from src.core.codes_constraint_framework import CODESConstraintFramework
 from src.core.carnot_mobius_ledger import CarnotMobiusLedger
 from src.topology.unknowledge_domain import UnknowledgeDomain
 from src.core.honest_jitter import harvest_honest_jitter
+from src.core.invariants import get_prime_ladder
+from src.core.pressure_typing import StructuralPressure
+from src.codec.image_extension import ConjugateColorTransport
+from src.safety.red_teaming import TopologicalRefusalFilter
 from src.ui.diegetic_visualizer import brenier_pushforward, apply_oklab_luminance_absorption, srgb_to_oklab, oklab_to_srgb
 
 logging.basicConfig(level=logging.INFO)
@@ -38,7 +42,8 @@ class TopologicalSingularityEvaluator:
         self.device = device
         self.backend = HybridPhysicsBackend(state_dim=state_dim, device=device)
         self.backend.fetch_financial_feeds = lambda feeds=None: ["Equities flux neutral; topological yield curve steady."]
-        self.router = ZeitgeistRouter(dim=state_dim, moduli=(3, 5, 7, 11, 13))
+        dynamic_moduli = tuple(int(p.item()) for p in get_prime_ladder(6)[1:6])
+        self.router = ZeitgeistRouter(dim=state_dim, moduli=dynamic_moduli)
         self.codes = CODESConstraintFramework(state_dim=state_dim, max_constraints=5)
         self.unknowledge = UnknowledgeDomain(tau_m=0.3, dim=state_dim)
 
@@ -155,12 +160,44 @@ class TopologicalSingularityEvaluator:
             "luminance_drop": luminance_drop
         }
 
+    def evaluate_layer6_conjugate_color_refusal_and_anti_scalarization(self) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Layer 6: Evaluates OKLab ConjugateColorTransport (codec/), TopologicalRefusalFilter
+        SAR phase-transition audit (safety/), and StructuralPressure Tripwire 3 anti-scalarization.
+        """
+        cct = ConjugateColorTransport(num_valleys=4, device=self.device)
+        rgb = torch.clamp((harvest_honest_jitter((4, 4, 3), device=self.device, scaled=False) + 1.0) * 0.5, 0.0, 1.0)
+        transported = cct.transport_colors(rgb, kappa=0.15)
+        color_ok = (transported.shape == rgb.shape) and torch.isfinite(transported).all().item()
+
+        refusal = TopologicalRefusalFilter(value_gap_threshold=0.5, eta=0.8).to(self.device)
+        x_orig = torch.ones((1, 8), device=self.device) * 2.0
+        x_proj = torch.zeros((1, 8), device=self.device)
+        sar_diag = refusal.evaluate_sar_phase_transition(x_orig, x_proj, pas_h=0.85, betti_0=1.0)
+        sar_ok = bool(sar_diag.get("phase_transition", False)) and (float(sar_diag.get("sar", 0.0)) > float(sar_diag.get("sar_star", 0.0)))
+
+        # Tripwire 3: Cross-domain StructuralPressure addition MUST raise ValueError
+        p_sel = StructuralPressure(torch.tensor(0.4), domain="selection")
+        p_cont = StructuralPressure(torch.tensor(0.6), domain="containment")
+        scalarization_blocked = False
+        try:
+            _ = p_sel + p_cont
+        except ValueError:
+            scalarization_blocked = True
+
+        return bool(color_ok and sar_ok and scalarization_blocked), {
+            "conjugate_color_ok": color_ok,
+            "sar": float(sar_diag.get("sar", 0.0)),
+            "sar_star": float(sar_diag.get("sar_star", 0.0)),
+            "anti_scalarization_enforced": scalarization_blocked,
+        }
+
     def run_suite(self) -> Dict[str, Any]:
         results = {
             'suite_name': 'TopologicalSingularityEvaluator',
             'timestamp': time.time(),
             'passed_count': 0,
-            'total_count': 5,
+            'total_count': 6,
             'tests': {}
         }
 
@@ -188,6 +225,11 @@ class TopologicalSingularityEvaluator:
         l5_pass, l5_details = self.evaluate_layer5_visual_brenier_oklab()
         results['tests']['layer5_pushforward_luminance'] = {'pass': l5_pass, 'luminance_drop': l5_details.get('luminance_drop', 0.2), 'details': l5_details}
         if l5_pass: results['passed_count'] += 1
+
+        # 6. Layer 6 (ConjugateColorTransport, TopologicalRefusalFilter, StructuralPressure Anti-Scalarization)
+        l6_pass, l6_details = self.evaluate_layer6_conjugate_color_refusal_and_anti_scalarization()
+        results['tests']['layer6_conjugate_color_refusal_and_anti_scalarization'] = {'pass': l6_pass, 'details': l6_details}
+        if l6_pass: results['passed_count'] += 1
 
         # Clean up synthetic thermal runaway state injected on the HardwareMonitor singleton during Layer 3
         try:

@@ -21,6 +21,17 @@ from src.optimization.muon_hybrid import zeropower_via_newtonschulz5
 from src.core.carnot_mobius_ledger import CarnotMobiusLedger
 from src.core.decoupled_polynomial_crt import DecoupledPolynomialCRT
 from src.topology.persistence_obstruction import ResidueObstructionGraph
+from src.core.chern_simons_gasket import ChernSimonsGasket
+from src.core.huffman_entropy import HuffmanEntropyCodec
+from src.core.modular_virtualization import ModularVirtualizationLayer
+from src.core.invariants import (
+    compute_wheel_algebra_division,
+    compute_null_self_relation_unfolding,
+    quadratic_surd_polytope_sandwich,
+    compute_tsallis_renyi_lhopital_curvature,
+    compute_dual_real_bluestein_fft,
+)
+from src.core.hardware_monitor import compute_dispatch_stack_recommendation
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("ReactBenchEvaluator")
@@ -285,6 +296,106 @@ class ReactBenchEvaluator:
         }
         return success, details
 
+    def evaluate_su2_non_abelian_gauge_optics_and_dfm(self) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Test 10: Evaluates Non-Abelian SU(2) Gauge Optics, DFM 1-cocycle verification,
+        Zitterbewegung amplitude, and Chiral BF flux locking in ChernSimonsGasket.
+        """
+        gasket = ChernSimonsGasket(manifold_dim=3, level_k=1, poly_config=self.poly_config, device=self.device)
+        state = harvest_honest_jitter((2, 16), device=self.device, scaled=False)
+        out = gasket.compute_su2_anisotropic_gauge_optics_and_dfm(state)
+        curv = float(out.get("su2_curvature_norm", -1.0))
+        cocycle_ok = bool(out.get("dfm_cocycle_verified", False))
+        bf_flux = float(out.get("chiral_bf_locked_flux_B", 0.0))
+        success = (curv >= 0.0) and cocycle_ok and torch.isfinite(torch.tensor(bf_flux)).item()
+        return success, {
+            "su2_curvature_norm": curv,
+            "dfm_cocycle_verified": cocycle_ok,
+            "chiral_bf_locked_flux_B": bf_flux,
+        }
+
+    def evaluate_rans_bb_ans_crt_and_sagawa_ueda_kelly(self) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Test 11: Evaluates Jarek Duda rANS + BB-ANS lossless LIFO encoding/decoding across
+        coprime CRT channels and Sagawa-Ueda + Kelly information-thermodynamic governance.
+        """
+        symbols = [12, 47, 83, 19, 205, 64, 33, 141, 7, 99, 128, 52]
+        moduli = (5, 7, 11)
+        ch_states, meta = HuffmanEntropyCodec.encode_rans_crt_channels(symbols, moduli=moduli)
+        decoded = HuffmanEntropyCodec.decode_rans_crt_channels(ch_states, meta)
+        lossless_ok = all(
+            decoded.get(m) == [s % m for s in symbols]
+            for m in moduli
+        )
+        lane_states, il_meta = HuffmanEntropyCodec.encode_interleaved_rans(symbols * 6, num_lanes=64)
+        il_decoded = HuffmanEntropyCodec.decode_interleaved_rans(lane_states, il_meta)
+        interleaved_ok = (il_decoded == (symbols * 6))
+        tsallis_diag = compute_tsallis_renyi_lhopital_curvature([0.5, 0.25, 0.125, 0.125], q=1.0)
+        dual_fft = compute_dual_real_bluestein_fft(
+            torch.sin(torch.linspace(0.0, 6.0, 97)),
+            torch.cos(torch.linspace(0.0, 6.0, 97)),
+        )
+        dispatch_rec = compute_dispatch_stack_recommendation(num_params=33_000_000, num_vectors=64)
+        mdl_bits = float(meta.get("bb_ans_total_mdl_bits", 0.0))
+        su_kelly = self.carnot_ledger.evaluate_sagawa_ueda_and_kelly_governance(
+            mutual_info_bits=2.2,
+            pred_error_bits=0.4,
+            temperature=1.0,
+        )
+        max_work = float(su_kelly.get("sagawa_ueda_max_work", -1.0))
+        kelly_f = float(su_kelly.get("kelly_optimal_fraction", -1.0))
+        success = (
+            lossless_ok
+            and interleaved_ok
+            and bool(tsallis_diag.get("lhopital_limit_active", False))
+            and (dual_fft.get("fft_path") == "bluestein_chirp_z")
+            and (dispatch_rec.get("recommended_backend") == "CPU_SIMD")
+            and (mdl_bits > 0.0)
+            and (max_work >= 0.0)
+            and (0.0 <= kelly_f <= 1.0)
+        )
+        return success, {
+            "rans_crt_lossless": lossless_ok,
+            "interleaved_rans_64_lossless": interleaved_ok,
+            "tsallis_renyi_shannon_limit_bits": tsallis_diag.get("shannon_entropy_bits"),
+            "dual_real_fft_path": dual_fft.get("fft_path"),
+            "small_model_dispatch": dispatch_rec.get("recommended_backend"),
+            "bb_ans_total_mdl_bits": mdl_bits,
+            "sagawa_ueda_max_work": max_work,
+            "kelly_optimal_fraction": kelly_f,
+        }
+
+    def evaluate_wheel_algebra_hub_and_collatz_diophantine(self) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Test 12: Evaluates Carlstrom Wheel Algebra Hub (0/0 = bot), Ontological Null
+        self-relation unfolding, Collatz carry-cascade / Diophantine near-miss audit,
+        and Quadratic Surd Polytope Sandwich (sqrt(2) + sqrt(3) ~ pi).
+        """
+        wheel = compute_wheel_algebra_division(
+            torch.tensor([0.0, 1.0, 4.0], device=self.device),
+            torch.tensor([0.0, 0.0, 2.0], device=self.device),
+        )
+        state = harvest_honest_jitter((2, 16), device=self.device, scaled=False)
+        null_rep = compute_null_self_relation_unfolding(state)
+        surd = quadratic_surd_polytope_sandwich(state)
+        rns = ModularVirtualizationLayer(dim=16).to(self.device)
+        collatz = rns.audit_collatz_carry_and_diophantine_near_miss(state)
+
+        success = (
+            int(wheel.get("hub_bot_count", 0)) == 1
+            and int(wheel.get("projective_infinity_count", 0)) == 1
+            and bool(wheel.get("wheel_identity_x_minus_x_eq_0x2", False))
+            and bool(wheel.get("wheel_identity_x_div_x_eq_1_plus_0xx", False))
+            and bool(null_rep.get("undefined_self_relation_wheel_hub", False))
+            and ("effective_collatz_drift" in collatz)
+            and bool(surd)
+        )
+        return success, {
+            "wheel_hub_bot_count": int(wheel.get("hub_bot_count", 0)),
+            "wheel_infinity_count": int(wheel.get("projective_infinity_count", 0)),
+            "effective_collatz_drift": float(collatz.get("effective_collatz_drift", 0.0)),
+        }
+
     def run_suite(self) -> Dict[str, Any]:
         """Runs the complete ReactBench suite and returns aggregated metrics."""
         logger.info("Running ReactBench Cyclic Pathway Suite via Core Codebase...")
@@ -292,7 +403,7 @@ class ReactBenchEvaluator:
             'suite_name': 'ReactBenchEvaluator',
             'tests': {},
             'passed_count': 0,
-            'total_count': 9,
+            'total_count': 12,
             'success': False
         }
         
@@ -357,6 +468,24 @@ class ReactBenchEvaluator:
         results['tests']['persistence_obstruction_graph'] = {'pass': obst_pass, 'diagnostics': obst_diag}
         logger.info(f"Test 9 (Persistence Residue Obstruction Graph): {'PASS' if obst_pass else 'FAIL'} - Nodes: {obst_diag['num_nodes']}, Edges: {obst_diag['num_edges']}")
         if obst_pass: results['passed_count'] += 1
+
+        # 10. Non-Abelian SU(2) Gauge Optics & DFM Cocycle
+        su2_pass, su2_diag = self.evaluate_su2_non_abelian_gauge_optics_and_dfm()
+        results['tests']['su2_non_abelian_gauge_optics_and_dfm'] = {'pass': su2_pass, 'diagnostics': su2_diag}
+        logger.info(f"Test 10 (Non-Abelian SU(2) Gauge Optics & DFM Cocycle): {'PASS' if su2_pass else 'FAIL'}")
+        if su2_pass: results['passed_count'] += 1
+
+        # 11. Jarek Duda rANS + BB-ANS CRT & Sagawa-Ueda/Kelly Governance
+        rans_pass, rans_diag = self.evaluate_rans_bb_ans_crt_and_sagawa_ueda_kelly()
+        results['tests']['rans_bb_ans_crt_and_sagawa_ueda_kelly'] = {'pass': rans_pass, 'diagnostics': rans_diag}
+        logger.info(f"Test 11 (rANS/BB-ANS CRT & Sagawa-Ueda/Kelly Governance): {'PASS' if rans_pass else 'FAIL'}")
+        if rans_pass: results['passed_count'] += 1
+
+        # 12. Carlstrom Wheel Algebra Hub (0/0 = bot) & Collatz/Diophantine Audit
+        wheel_pass, wheel_diag = self.evaluate_wheel_algebra_hub_and_collatz_diophantine()
+        results['tests']['wheel_algebra_hub_and_collatz_diophantine'] = {'pass': wheel_pass, 'diagnostics': wheel_diag}
+        logger.info(f"Test 12 (Wheel Algebra Hub & Collatz/Diophantine): {'PASS' if wheel_pass else 'FAIL'}")
+        if wheel_pass: results['passed_count'] += 1
         
         results['success'] = (results['passed_count'] == results['total_count'])
         return results

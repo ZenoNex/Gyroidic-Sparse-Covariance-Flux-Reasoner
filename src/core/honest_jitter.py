@@ -70,7 +70,7 @@ class AgentSmithEngine(nn.Module):
         """
         with torch.no_grad():
             shape = tuple(shape)
-            device = next(self.parameters()).device if list(self.parameters()) else torch.device('cpu')
+            device = self.target_device
             num_elements = torch.Size(shape).numel()
             
             # True hardware-anchored seed via nanosecond counter

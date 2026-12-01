@@ -58,13 +58,17 @@ class BioArchetypalGovernor(nn.Module):
         external_pressure: float,
         surrounding_pas_h: float,
         valence_hunger: float,
-        jax_rigidity: float = 1.0
+        jax_rigidity: float = 1.0,
+        affordance_starvation: float = 0.0
     ) -> Dict[str, Any]:
         """
         Branch 5 Ontological Governance:
-        1. Threat Recalibration (TheraminTrees):
-           Separates structural danger (torsional collapse where PAS_h < 0.25 and pressure > 1.5)
-           from high-entropy inconvenience / playful mischief (high entropy with intact PAS_h).
+        1. Threat Recalibration & Structural Deprivation Separation (TheraminTrees / Unicorn Synthesis):
+           - Separates internal structural danger (torsional collapse where PAS_h < 0.25 and pressure > 1.2)
+             from high-entropy inconvenience / playful mischief (high entropy with intact PAS_h and low deprivation).
+           - Separates Asymmetric Filtering Deprivation (external constraints systematically pruning viability
+             or starving inputs/affordances despite intact internal coherence PAS_h >= 0.25) from
+             Local Developmental Friction (normal navigable trajectory strain).
         2. 8 Fixed Survival Reflexes & Anti-Fixation Hysteresis:
            Audits the 8 childhood/systemic survival reflexes:
            Fight, Flounce, Fester, Flight, Fantasy, Fix, Flood, Fool.
@@ -73,7 +77,25 @@ class BioArchetypalGovernor(nn.Module):
            Kastrup's 3 Decombination Mechanisms (Resonance/Attention, Posturing/Masking, Dissociation/Forgetting).
         """
         is_structural_danger = (surrounding_pas_h < 0.25) and (external_pressure > 1.2)
-        is_high_entropy_inconvenience = (not is_structural_danger) and (structural_entropy > 0.8)
+        is_asymmetric_filtering_deprivation = (
+            (not is_structural_danger)
+            and (surrounding_pas_h >= 0.25)
+            and (
+                (external_pressure > 1.0 and valence_hunger > 0.65)
+                or (affordance_starvation > 0.65)
+                or (external_pressure > 1.25 and affordance_starvation > 0.35)
+            )
+        )
+        is_local_developmental_friction = (
+            (not is_structural_danger)
+            and (not is_asymmetric_filtering_deprivation)
+            and ((0.3 < external_pressure <= 1.0) or (0.3 < structural_entropy <= 0.8))
+        )
+        is_high_entropy_inconvenience = (
+            (not is_structural_danger)
+            and (not is_asymmetric_filtering_deprivation)
+            and (structural_entropy > 0.8)
+        )
 
         # Score the 8 Fixed Survival Reflexes
         reflex_scores = {
@@ -115,13 +137,30 @@ class BioArchetypalGovernor(nn.Module):
             "dissociation_forgetting": float(min(1.0, max(0.0, 1.0 - surrounding_pas_h)))
         }
 
+        if is_structural_danger:
+            verdict = "STRUCTURAL_DANGER"
+            pressure_class = "INTERNAL_TORSIONAL_COLLAPSE"
+        elif is_asymmetric_filtering_deprivation:
+            verdict = "ASYMMETRIC_FILTERING_DEPRIVATION"
+            pressure_class = "ASYMMETRIC_FILTERING_DEPRIVATION"
+        elif is_high_entropy_inconvenience:
+            verdict = "PLAYFUL_INCONVENIENCE"
+            pressure_class = "HIGH_ENTROPY_MISCHIEF"
+        elif is_local_developmental_friction:
+            verdict = "LOCAL_DEVELOPMENTAL_FRICTION"
+            pressure_class = "LOCAL_DEVELOPMENTAL_FRICTION"
+        else:
+            verdict = "HOMEORHETIC_EQUILIBRIUM"
+            pressure_class = "HOMEORHETIC_EQUILIBRIUM"
+
         return {
             "is_structural_danger": bool(is_structural_danger),
+            "is_asymmetric_filtering_deprivation": bool(is_asymmetric_filtering_deprivation),
+            "is_local_developmental_friction": bool(is_local_developmental_friction),
             "is_high_entropy_inconvenience": bool(is_high_entropy_inconvenience),
-            "threat_recalibration_verdict": (
-                "STRUCTURAL_DANGER" if is_structural_danger
-                else ("PLAYFUL_INCONVENIENCE" if is_high_entropy_inconvenience else "HOMEORHETIC_EQUILIBRIUM")
-            ),
+            "affordance_starvation": float(affordance_starvation),
+            "pressure_classification": pressure_class,
+            "threat_recalibration_verdict": verdict,
             "active_reflex_mode": active_mode,
             "dominant_reflex": dominant_reflex,
             "reflex_scores": reflex_scores,
@@ -169,6 +208,9 @@ class BioArchetypalGovernor(nn.Module):
         batch_aff = hw.get_typed_affordance(ComputeAffordanceType.COMPUTE_BATCH)
         topological_aff = hw.get_typed_affordance(ComputeAffordanceType.TOPOLOGICAL)
         
+        witness_anchor = state.detach().clone()
+        last_jax_rigidity = float(getattr(self, '_last_jax_rigidity', 1.0))
+
         # 1. Structural Entropy & Base Environment
         if gyroid_entropy is not None:
             structural_entropy = float(gyroid_entropy)
@@ -176,8 +218,9 @@ class BioArchetypalGovernor(nn.Module):
             structural_entropy = stranded_states.norm(p=2).item()
         else:
             structural_entropy = 0.5
-            
+
         precision_matrix = self.caine_precision(structural_entropy)
+        caine_prec_gain = float(torch.clamp(precision_matrix.mean(), 0.25, 2.0).item())
         
         # 2. Valence Drive: Compute Hunger from structural pressure, mischief, and entropy
         v_func = valence_functional if valence_functional is not None else self.valence_drive
@@ -207,34 +250,54 @@ class BioArchetypalGovernor(nn.Module):
             valence_hunger_scalar = 0.5
             
         valence_metrics = v_func.get_metrics() if hasattr(v_func, 'get_metrics') else {}
-        
+        min_aff_gauge_pre = min(
+            float(getattr(silicon_aff, 'gauge', 1.0)),
+            float(getattr(thermal_aff, 'gauge', 1.0)),
+            float(getattr(algo_aff, 'gauge', 1.0)),
+            float(getattr(batch_aff, 'gauge', 1.0)),
+            float(getattr(topological_aff, 'gauge', 1.0)),
+        )
+        affordance_starvation = max(0.0, 1.0 - min_aff_gauge_pre)
+        parasitic_drag = float(kwargs.get(
+            'parasitic_drag',
+            min(1.5, max(0.0, 0.35 * max(0.0, last_jax_rigidity - 0.8) + 0.35 * valence_hunger_scalar + 0.25 * affordance_starvation))
+        ))
+
         # 3. Interoceptive: Pomni calculates surprise and broadcasts Noradrenaline
-        # Heightened by valence hunger and topological affordance deficits
-        state = self.pomni(
-            state=state, 
-            gyroid_entropy=structural_entropy, 
+        # Heightened by valence hunger, topological affordance deficits, and live parasitic drag
+        pomni_state = self.pomni(
+            state=state,
+            gyroid_entropy=structural_entropy,
             bus=self.bus,
+            parasitic_drag=parasitic_drag,
             topological_affordance=topological_aff,
             valence_hunger=valence_hunger_scalar
         )
-        
+        delta_pomni = pomni_state - state
+        state = pomni_state
+
         # 4. Ultrafast: Zooble asserts body schema and Silicon compute affordance firewall (GABA)
         if bulletin_board is not None:
             raw_state = bulletin_board.read_residue()
             if raw_state.dim() == 1 and state.dim() > 1:
                 raw_state = raw_state.unsqueeze(0).expand_as(state)
         else:
-            raw_state = state
-            
-        state, zooble_signal = self.zooble(
-            raw_unquantized_state=raw_state, 
-            warped_state=state, 
+            raw_state = witness_anchor
+
+        zooble_state, zooble_signal = self.zooble(
+            raw_unquantized_state=raw_state,
+            warped_state=state,
             bus=self.bus,
             silicon_affordance=silicon_aff,
             valence_hunger=valence_hunger_scalar
         )
+        delta_zooble = zooble_state - state
         if hasattr(zooble_signal, 'is_refused') and zooble_signal.is_refused:
             print(f"[ZOOBLE] {zooble_signal.reason}")
+            # Cerumen Pot unblending: preserve orthogonal Pomni interoceptive signal without erasing body boundary
+            state = zooble_state + 0.25 * delta_pomni
+        else:
+            state = zooble_state
         
         # 5. Fast: Jax evaluates approach/avoidance, incorporating hunger and algorithmic headroom
         if bulletin_board is not None:
@@ -255,7 +318,7 @@ class BioArchetypalGovernor(nn.Module):
             else:
                 external_pressure = 0.5
             
-        state, jax_rigidity = self.jax(
+        jax_state, jax_rigidity = self.jax(
             state=state, 
             surrounding_pas_h=surrounding_pas_h,
             batch_tensors=batch_tensors,
@@ -265,6 +328,9 @@ class BioArchetypalGovernor(nn.Module):
             algorithmic_affordance=algo_aff,
             valence_hunger=valence_hunger_scalar
         )
+        delta_jax = jax_state - state
+        state = jax_state
+        self._last_jax_rigidity = float(jax_rigidity)
         panic = jax_rigidity > 1.2
         pas_scalar = float(surrounding_pas_h.mean().item()) if isinstance(surrounding_pas_h, torch.Tensor) else float(surrounding_pas_h)
         threat_recalibration = self.evaluate_threat_recalibration_and_fixed_reflexes(
@@ -272,29 +338,39 @@ class BioArchetypalGovernor(nn.Module):
             external_pressure=external_pressure,
             surrounding_pas_h=pas_scalar,
             valence_hunger=valence_hunger_scalar,
-            jax_rigidity=float(jax_rigidity)
+            jax_rigidity=float(jax_rigidity),
+            affordance_starvation=affordance_starvation
         )
         if threat_recalibration["is_high_entropy_inconvenience"]:
             panic = False
-            jax_rigidity = float(jax_rigidity) * threat_recalibration["hysteresis_damping"]
+            damp = float(threat_recalibration["hysteresis_damping"])
+            jax_rigidity = float(jax_rigidity) * damp
+            self._last_jax_rigidity = jax_rigidity
+            # Causal Tathata_Mirror witness feedback: anchor excess excursion & calm serotonin
+            state = damp * state + (1.0 - damp) * witness_anchor
+            self.bus.broadcast('serotonin', min(1.0, max(0.35, self.bus.read('serotonin') + 0.15)))
         
         # 6. Fast: Ragatha responds to distress, soothing hunger and grief (Oxytocin)
         boundary_friction = max(0.0, jax_rigidity - 1.0)
-        state = self.ragatha(
+        ragatha_state = self.ragatha(
             state=state, 
             bus=self.bus, 
             boundary_friction=boundary_friction,
             valence_hunger=valence_hunger_scalar
         )
+        delta_ragatha = ragatha_state - state
+        state = ragatha_state
         
         # 7. Medium: Gangle cycles mood, dictating step factor (Dopamine & Batch Affordance)
-        state, step_factor = self.gangle(
+        gangle_state, step_factor = self.gangle(
             state=state, 
             bus=self.bus, 
             dt=dt,
             batch_affordance=batch_aff,
             valence_hunger=valence_hunger_scalar
         )
+        delta_gangle = gangle_state - state
+        state = gangle_state
         
         # 8. Slow: Kinger consolidates memory, acting as a Thermodynamic Heat Sink (Acetylcholine)
         if luminosity is not None:
@@ -304,23 +380,25 @@ class BioArchetypalGovernor(nn.Module):
         else:
             luminosity_scalar = 0.5
             
-        state, consolidating = self.kinger(
+        kinger_state, consolidating = self.kinger(
             state=state, 
             bus=self.bus, 
             environmental_rendering_pressure=luminosity_scalar,
             thermal_affordance=thermal_aff,
             valence_hunger=valence_hunger_scalar
         )
+        delta_kinger = kinger_state - state
+        state = kinger_state
         
         # 9. Causative: Vanellope injects an independent first-causative impulse orthogonal
-        # to the ambient universe state (healing Madame Denise's lament & enforcing Alabama
-        # Paradox simplicial seat sovereignty).
+        # to the unblended witness anchor & ambient state (healing Madame Denise's lament & enforcing
+        # Alabama Paradox simplicial seat sovereignty).
         context_text = kwargs.get("context_text", None)
         state, vanellope_telemetry = self.vanellope(
             state=state,
             bus=self.bus,
             context_text=context_text,
-            memory_bank=stranded_states if (stranded_states is not None and stranded_states.numel() > 0) else None,
+            memory_bank=stranded_states if (stranded_states is not None and stranded_states.numel() > 0) else witness_anchor.unsqueeze(0),
             valence_hunger=valence_hunger_scalar
         )
         
@@ -328,6 +406,16 @@ class BioArchetypalGovernor(nn.Module):
             "state": state,
             "neuro_bus": self.bus.snapshot(),
             "precision_matrix": precision_matrix,
+            "caine_precision_gain": caine_prec_gain,
+            "parasitic_drag": parasitic_drag,
+            "cerumen_part_deltas": {
+                "pomni": float(delta_pomni.norm().item()),
+                "zooble": float(delta_zooble.norm().item()),
+                "jax": float(delta_jax.norm().item()),
+                "ragatha": float(delta_ragatha.norm().item()),
+                "gangle": float(delta_gangle.norm().item()),
+                "kinger": float(delta_kinger.norm().item()),
+            },
             "panic": panic,
             "consolidating": consolidating,
             "step_factor": step_factor,

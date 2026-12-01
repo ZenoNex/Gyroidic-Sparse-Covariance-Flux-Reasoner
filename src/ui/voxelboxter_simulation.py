@@ -1361,24 +1361,20 @@ class PointerlessOctree:
 
     def compute_local_scale(self, complexity: float) -> float:
         """
-        L'Hôpital's rule extension for recursive fractal scaling:
-        lim_{c -> 0} log(c + 1) / c = 1.0.
-        Adapts resolution as complexity approaches discontinuous boundaries.
+        Canonical L'Hopital extension for recursive fractal scaling:
+        lim_{c -> 0} log(|c| + 1) / |c| = 1.0.
         """
-        c = float(complexity)
-        if c > 1e-6:
-            return float(np.log(c + 1.0) / c)
-        return 1.0
+        from src.core.invariants import lhopital_log_ratio
+        return float(lhopital_log_ratio(complexity, eps=1e-6))
 
     def compute_fractional_scale(self, complexity: float, alpha: float = 0.5) -> float:
         """
-        Modified L'Hôpital's rule for fractional derivatives along fractal boundaries:
+        Modified L'Hopital rule for fractional derivatives along fractal boundaries:
         lim_{x -> x_0} D_alpha f(x) / D_alpha g(x).
-        Evaluates fractional scaling order alpha in [0, 1].
         """
-        c = float(complexity)
-        if c > 1e-6:
-            base_scale = np.log(c + 1.0) / c
+        from src.core.invariants import lhopital_log_ratio
+        base_scale = float(lhopital_log_ratio(complexity, eps=1e-6))
+        if abs(float(complexity)) > 1e-6:
             return float(base_scale ** max(0.01, 1.0 - alpha))
         return 1.0
 
@@ -3164,17 +3160,10 @@ class VoxelboxterEngine:
         vowels = set("aeiouyAEIOUY")
 
         if self.larynx is not None:
-            curr = state_32.clone()
-            prev_pas = pas_h
-            temp = 1.15 if mode == "sing" else 0.95
             with torch.no_grad():
-                for step_i in range(effective_steps):
-                    logits, conf = self.larynx(curr, temperature=temp)
-                    confidence_vals.append(float(conf.mean().item()))
-
-                    # Enforce vowel-consonant topological transition continuity
-                    prev_ch = vocal_chars[-1] if vocal_chars else " "
-                    mod_logits = logits.clone()
+                def _voxel_logit_modifier(step_i, cur_state, step_logits, chars_so_far, conf_val):
+                    prev_ch = chars_so_far[-1] if chars_so_far else " "
+                    mod_logits = step_logits.clone()
                     if prev_ch.isalpha() and prev_ch not in vowels:
                         for idx_v in range(mod_logits.shape[-1]):
                             ch_v = allowed_ascii[idx_v % len(allowed_ascii)]
@@ -3185,28 +3174,28 @@ class VoxelboxterEngine:
                             ch_v = allowed_ascii[idx_v % len(allowed_ascii)]
                             if ch_v in vowels:
                                 mod_logits[0, idx_v] -= 0.45
+                    return mod_logits
 
-                    cur_pas = min(1.0, max(0.0, pas_h + 0.05 * math.sin(step_i * 0.7)))
-                    if self.lazarus_softmax is not None:
-                        probs, laz_fired = self.lazarus_softmax(mod_logits, cur_pas, prev_pas)
-                        if laz_fired:
-                            lazarus_launches += 1
-                    else:
-                        probs = torch.softmax(mod_logits, dim=-1)
-                    prev_pas = cur_pas
-
-                    idx_pick = int(torch.argmax(probs[0]).item())
-                    ch_out = allowed_ascii[(idx_pick + step_i * 3) % len(allowed_ascii)]
-                    vocal_chars.append(ch_out)
-
-                    # Tanh state feedback loop (Non-Markovian conversational memory)
-                    w_row = self.larynx.proj.weight[idx_pick % self.larynx.proj.weight.shape[0]].unsqueeze(0)
-                    feedback = torch.tanh(w_row)
-                    curr = (
-                        0.88 * curr
-                        + 0.10 * feedback
-                        + 0.02 * harvest_honest_jitter(curr.shape, device=curr.device, scaled=True)
-                    )
+                vox_curv = float(reflex_telemetry.get("structural_entropy", 0.0)) if isinstance(reflex_telemetry, dict) else 0.0
+                vox_mode = "beam" if (mode == "talk" and pas_h >= 0.75 and can_afford_full) else ("auto" if pas_h >= 0.85 else "nucleus")
+                vox_beams = 2 if vox_mode == "beam" else 1
+                decode_res = self.larynx.decode_sequence(
+                    seed_state=state_32.clone(),
+                    max_steps=effective_steps,
+                    temperature=1.15 if mode == "sing" else 0.95,
+                    top_p=0.92,
+                    top_k=0,
+                    num_beams=vox_beams,
+                    decoding_mode=vox_mode,
+                    pas_h=lambda step_i, _c: min(1.0, max(0.0, pas_h + 0.05 * math.sin(step_i * 0.7))),
+                    kappa_curv=vox_curv,
+                    vocab_chars=list(allowed_ascii),
+                    logit_modifier_fn=_voxel_logit_modifier,
+                    jitter_scale=0.02,
+                )
+                vocal_chars = decode_res["chars"]
+                lazarus_launches = int(decode_res["lazarus_launches"])
+                confidence_vals = decode_res["confidences"]
 
         raw_utterance = "".join(vocal_chars).strip()
         if not raw_utterance:

@@ -17,10 +17,15 @@ from src.core.love_invariant_protector import LoveInvariantProtector
 from src.topology.speculative_homology import SpeculativeHomologyEngine
 from src.topology.gyroid_differentiation import GyroidFlowConstraint
 from src.core.cayley_cubic_probe import CayleyCubicProbe
-from src.core.birkhoff_projection import DirectBirkhoffProjection
+from src.core.birkhoff_projection import DirectBirkhoffProjection, BouligandBirkhoffManifold
 from src.topology.hyper_ring_closure import HyperRingOperator, HyperRingClosureChecker
 from src.core.structural_irreducibility import EvidenceModuleProjection, StructuralIrreducibilityChecker
 from src.core.meta_invariant import MetaInvariant
+from src.core.honest_jitter import harvest_honest_jitter
+from src.core.polychoron_quantization import Polychoron600Quantizer
+from src.topology.einstein_monotile import get_einstein_tessellation
+from src.topology.alexander_wild_embedding import AlexanderWildEmbeddingOperator
+from src.core.fractal_meta_functional import FractalMetaFunctional
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("TopoBenchEvaluator")
@@ -287,8 +292,8 @@ class TopoBenchEvaluator:
         and rank condition: rank(\sum_alpha pi_alpha Phi(r)) > 1.
         """
         dim = 4
-        e1 = torch.randn(8, dim, device=self.device)
-        e2 = torch.randn(8, dim, device=self.device)
+        e1 = harvest_honest_jitter((8, dim), device=self.device, scaled=False)
+        e2 = harvest_honest_jitter((8, dim), device=self.device, scaled=False)
         
         proj1 = EvidenceModuleProjection(e1, projection_dim=2, constraint_dim=dim)
         proj2 = EvidenceModuleProjection(e2, projection_dim=2, constraint_dim=dim)
@@ -321,10 +326,12 @@ class TopoBenchEvaluator:
         stasis (rate ~ 0) or expansion (rate > 0) are valid,
         while un-exempted contraction is detected as violation.
         """
+        # Use a fresh MetaInvariant per invocation so repeated / async runs remain idempotent
+        meta_inv = MetaInvariant(expansion_threshold=0.0)
         # Step 0: initialization with H_1 = 2.0
-        sat0, rate0, viol0 = self.meta_invariant.check_invariant(torch.tensor(2.0, device=self.device))
+        sat0, rate0, viol0 = meta_inv.check_invariant(torch.tensor(2.0, device=self.device))
         # Step 1: expansion with H_1 = 3.0 (rate = +1.0)
-        sat1, rate1, viol1 = self.meta_invariant.check_invariant(torch.tensor(3.0, device=self.device))
+        sat1, rate1, viol1 = meta_inv.check_invariant(torch.tensor(3.0, device=self.device))
         
         rate_val = float(rate1.item())
         success = sat0 and sat1 and (rate_val >= 0.0)
@@ -335,6 +342,88 @@ class TopoBenchEvaluator:
         }
         return success, details
 
+    def evaluate_quasicrystal_e8_h4_and_14mode_bridge(self) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Test 11: Evaluates Elser-Sloane E8 -> H4 600-cell Quasicrystal cut-and-project,
+        internal-space acceptance windowing & phason flips, and the 14-mode Hat monotile
+        elastic U(1) lattice bridge (Tripwire 12).
+        """
+        state_8d = harvest_honest_jitter((2, 8), device=self.device, scaled=False)
+        q600 = Polychoron600Quantizer().to(self.device)
+        proj = q600.cut_and_project_e8_to_h4_quasicrystal(state_8d)
+        tess = get_einstein_tessellation()
+        bridge = tess.bridge_quasicrystal_600_cell_and_14mode_lattice(state_8d)
+
+        accept_ratio = float(bridge.get("e8_h4_acceptance_ratio", 0.0))
+        modes = int(bridge.get("monotile_14_modes", 0))
+        u1_twist = float(bridge.get("emergent_u1_elastic_twist_A_mu", 0.0))
+        is_finite = all(torch.isfinite(torch.tensor(v)).item() for v in (accept_ratio, u1_twist))
+        success = is_finite and (modes == 14) and ("quasicrystal_vertices" in proj)
+        return success, {
+            "monotile_14_modes": modes,
+            "e8_h4_acceptance_ratio": accept_ratio,
+            "e8_h4_phason_flip_count": int(bridge.get("e8_h4_phason_flip_count", 0)),
+            "emergent_u1_elastic_twist_A_mu": u1_twist,
+        }
+
+    def evaluate_dual_lineage_bouligand_unification(self) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Test 12: Evaluates Dual-Lineage Bouligand Unification in BouligandBirkhoffManifold:
+        - Yves Bouligand: 2x2 Bloch-Haydock chiral EM homogenization & Bragg-Pippard pitch 2G_0
+        - Georges Bouligand: Point-Cross tangent-cone & infinite-dimensional B-subdifferential.
+        """
+        manifold = BouligandBirkhoffManifold(n=4)
+        state = harvest_honest_jitter((2, 16), device=self.device, scaled=False)
+        yves = manifold.compute_yves_bouligand_chiral_homogenization(state)
+        georges = manifold.compute_georges_bouligand_point_cross_and_exponent(state)
+
+        eps_eff = float(yves.get("bragg_pippard_effective_eps", 0.0))
+        b_norm = float(georges.get("b_subdifferential_operator_norm", -1.0))
+        p_boul = float(georges.get("bouligand_fractal_exponent", 0.0))
+        success = (
+            torch.isfinite(torch.tensor(eps_eff)).item()
+            and (eps_eff > 0.0)
+            and (b_norm >= 0.0)
+            and (p_boul > 0.0)
+            and int(georges.get("point_cross_count", 0)) >= 1
+        )
+        return success, {
+            "bloch_projector_homogenized_t_inv": float(yves.get("bloch_projector_homogenized_t_inv", 0.0)),
+            "bragg_pippard_effective_eps": eps_eff,
+            "b_subdifferential_operator_norm": b_norm,
+            "bouligand_fractal_exponent": p_boul,
+        }
+
+    def evaluate_alexander_rp4_and_coxeter_337_isolation(self) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Test 13: Evaluates Alexander 1924 RP^4 negentropy shear transversality and
+        LightHorus Coxeter {3,3,7} fractal fundamental-domain isolation (deficit pi/21).
+        """
+        state = harvest_honest_jitter((2, 32), device=self.device, scaled=False)
+        alex_op = AlexanderWildEmbeddingOperator(dim=32).to(self.device)
+        alex_rep = alex_op(state)
+        fmf = FractalMetaFunctional(dim=32, k=5, degree=4).to(self.device)
+        cox_rep = fmf.isolate_fractal_fundamental_domain(state)
+
+        cox_ok = bool(cox_rep.get("is_valid_coxeter", False))
+        hyp_margin = float(cox_rep.get("hyperbolic_margin", 0.0))
+        barrier_ok = bool(cox_rep.get("cerumen_barrier_verified", False))
+        risk = float(alex_rep.wild_singularity_risk)
+        success = (
+            (0.0 <= risk <= 1.0)
+            and cox_ok
+            and (hyp_margin > 0.0)
+            and barrier_ok
+            and torch.isfinite(alex_rep.reconstructed_state).all().item()
+        )
+        return success, {
+            "is_transversal": bool(alex_rep.is_transversal),
+            "wild_singularity_risk": risk,
+            "is_valid_coxeter": cox_ok,
+            "hyperbolic_margin": hyp_margin,
+            "cerumen_barrier_verified": barrier_ok,
+        }
+
     def run_suite(self) -> Dict[str, Any]:
         """Runs the complete TopoBench suite and returns aggregated metrics."""
         logger.info("Running TopoBench Topological Constraint Suite via Core Codebase...")
@@ -342,7 +431,7 @@ class TopoBenchEvaluator:
             'suite_name': 'TopoBenchEvaluator',
             'tests': {},
             'passed_count': 0,
-            'total_count': 10,
+            'total_count': 13,
             'success': False
         }
         
@@ -416,6 +505,24 @@ class TopoBenchEvaluator:
         results['tests']['meta_invariant_expansion'] = {'pass': meta_pass, 'details': meta_details}
         logger.info(f"Test 10 (Non-Teleological Meta-Invariant Topology Expansion): {'PASS' if meta_pass else 'FAIL'} - Rate: {meta_details['rate']:.4f}")
         if meta_pass: results['passed_count'] += 1
+
+        # 11. Quasicrystal E8 -> H4 600-Cell & 14-Mode Hat Monotile Bridge
+        qc_pass, qc_details = self.evaluate_quasicrystal_e8_h4_and_14mode_bridge()
+        results['tests']['quasicrystal_e8_h4_and_14mode_bridge'] = {'pass': qc_pass, 'details': qc_details}
+        logger.info(f"Test 11 (Quasicrystal E8->H4 600-Cell & 14-Mode Monotile): {'PASS' if qc_pass else 'FAIL'}")
+        if qc_pass: results['passed_count'] += 1
+
+        # 12. Dual-Lineage Bouligand Unification (Yves + Georges)
+        boul_pass, boul_details = self.evaluate_dual_lineage_bouligand_unification()
+        results['tests']['dual_lineage_bouligand_unification'] = {'pass': boul_pass, 'details': boul_details}
+        logger.info(f"Test 12 (Dual-Lineage Bouligand Yves/Georges Unification): {'PASS' if boul_pass else 'FAIL'}")
+        if boul_pass: results['passed_count'] += 1
+
+        # 13. Alexander 1924 RP^4 Transversality & LightHorus Coxeter {3,3,7} Isolation
+        alex_pass, alex_details = self.evaluate_alexander_rp4_and_coxeter_337_isolation()
+        results['tests']['alexander_rp4_and_coxeter_337_isolation'] = {'pass': alex_pass, 'details': alex_details}
+        logger.info(f"Test 13 (Alexander RP^4 & Coxeter {{3,3,7}} Fractal Isolation): {'PASS' if alex_pass else 'FAIL'}")
+        if alex_pass: results['passed_count'] += 1
         
         results['success'] = (results['passed_count'] == results['total_count'])
         return results

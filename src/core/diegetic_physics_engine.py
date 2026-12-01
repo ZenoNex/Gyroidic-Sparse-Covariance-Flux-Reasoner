@@ -61,8 +61,19 @@ class DiegeticPhysicsEngine(nn.Module):
         # Quadratic & Convex Local Feasibility Subsystems
         from src.core.codes_constraint_framework import CODESConstraintFramework
         from src.optimization.local_qp_operator import LocalActuationQPOperator
+        from src.core.superposed_tag_stacker import SuperposedTagStacker, FractionalQuotientTagStacker
+        from src.core.cayley_cubic_probe import CayleyCubicProbe
+        from src.codec.image_extension import TailSlayerImageGenerator
         self.codes_constraint = CODESConstraintFramework(state_dim=state_dim).to(device)
         self.qp_probe = LocalActuationQPOperator(constraint_index=0, actuation_dim=state_dim, device=device)
+        self.tag_stacker = SuperposedTagStacker(state_dim=state_dim, device=device)
+        self.fractional_tag_stacker = FractionalQuotientTagStacker(dim=state_dim)
+        self.cayley_probe = CayleyCubicProbe().to(device)
+        self.tail_slayer_image_gen = TailSlayerImageGenerator(
+            tag_stacker=self.tag_stacker,
+            fractional_stacker=self.fractional_tag_stacker,
+        )
+        self.parent_backend: Optional[Any] = None
 
         self.initialize_spatial_metric()
         
@@ -71,6 +82,28 @@ class DiegeticPhysicsEngine(nn.Module):
         # without low-pass filtering, preventing phase velocity jitter from destabilizing frame rate or triggering false CALM aborts
         self.register_buffer("damped_spin_precession", torch.tensor(0.0, device=device))
         self.spin_damp_alpha = 0.05
+
+    def bind_parent_backend(self, backend: Any) -> None:
+        """
+        Reconciles the Voxelboxter 9-stage tick engine with the conversational DiegeticPhysicsEngine
+        in src/ui/diegetic_backend.py so both share octree, tag_stacker, fractional_tag_stacker,
+        and TailSlayerImageGenerator state without split-brain divergence.
+        """
+        self.parent_backend = backend
+        if backend is None:
+            return
+        if getattr(backend, "terrain_octree", None) is not None:
+            self.terrain_octree = backend.terrain_octree
+        gov = getattr(backend, "archetypal_governor", None)
+        shared_stacker = getattr(backend, "tag_stacker", None) or getattr(gov, "tag_stacker", None)
+        if shared_stacker is not None:
+            self.tag_stacker = shared_stacker
+        if getattr(backend, "fractional_tag_stacker", None) is not None:
+            self.fractional_tag_stacker = backend.fractional_tag_stacker
+        if getattr(backend, "tail_slayer_image_gen", None) is not None:
+            self.tail_slayer_image_gen = backend.tail_slayer_image_gen
+            if hasattr(self.tail_slayer_image_gen, "bind_tag_stacker"):
+                self.tail_slayer_image_gen.bind_tag_stacker(self.tag_stacker, self.fractional_tag_stacker)
 
     def initialize_spatial_metric(self, spatial_metric_data: Optional[Dict[str, Any]] = None):
         """
@@ -285,6 +318,26 @@ class DiegeticPhysicsEngine(nn.Module):
         # Reconstruct continuous coordinates from the modular residues.
         x_hat = recovered_state * router_metric['pas_h'].mean()
 
+        # Ganbreeder Tag-Stacker Breeding & Macro-Coordinate Persistence (if tag_weights active)
+        tag_weights = controller_input.get("tag_weights") or track_state.get("tag_weights")
+        if self.tag_stacker is not None and hasattr(self.tag_stacker, "breed_into_state"):
+            if isinstance(tag_weights, dict) and len(tag_weights) > 0:
+                x_hat = self.tag_stacker.breed_into_state(x_hat, tag_weights=tag_weights, alpha=0.25)
+                if len(tag_weights) >= 2 and hasattr(self.tag_stacker, "save_macro_coordinate"):
+                    macro_key = "macro_" + "_".join(sorted(str(k) for k in list(tag_weights.keys())[:3]))
+                    self.tag_stacker.save_macro_coordinate(
+                        macro_name=macro_key,
+                        tag_weights=tag_weights,
+                        context_text="Voxelboxter 9-stage physics loop composite macro coordinate trajectory.",
+                    )
+
+        # Vertex/Chiral Algebra OPE & Painleve VI->V->Vdeg Confluence Audit on Cayley Cubic
+        cayley_chiral_diag = {}
+        if hasattr(self, "cayley_probe") and self.cayley_probe is not None:
+            cayley_chiral_diag = self.cayley_probe.evaluate_vertex_chiral_ope_and_painleve(
+                x_hat, cycle_debt=float(violation_v.item())
+            )
+
         # --- Stage 8: Hyper-Ring Cycle Closure ---
         # Relational momentum integrals to classify soliton vs collapse.
         closure_gap = self.hyper_ring.compute_holonomy(x_hat, admr_output.mean(dim=0, keepdim=True) if admr_output.dim() > 1 else admr_output)
@@ -336,7 +389,8 @@ class DiegeticPhysicsEngine(nn.Module):
             "calm_constraints": calm_constraints.squeeze(0) if self.training else calm_constraints.squeeze(0).detach(),
             "diegetic_affordance_ok": diegetic_affordance_ok,
             "valence_hunger": float(valence_hunger.mean().item()),
-            "valence_metrics": self.valence_drive.get_metrics()
+            "valence_metrics": self.valence_drive.get_metrics(),
+            "cayley_chiral_painleve": cayley_chiral_diag,
         }
 
     def step(self, track_state: Dict[str, Any], controller_input: Optional[Dict[str, Any]] = None, vehicle_state: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:

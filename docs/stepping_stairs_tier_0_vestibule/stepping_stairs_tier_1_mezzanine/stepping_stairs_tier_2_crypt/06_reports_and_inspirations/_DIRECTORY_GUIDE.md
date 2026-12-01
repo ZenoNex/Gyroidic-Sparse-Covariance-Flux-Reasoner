@@ -52,6 +52,13 @@ This folder houses the empirical reports, research breakthroughs, historical tra
   - `PLACEHOLDER_REMOVAL_SUMMARY.md`
   - `SYSTEM_FIXES_SUMMARY.md`
   - `WIKIPEDIA_TRAINING_SYSTEM_SUMMARY.md`
+  - `5.14.2026 error report.txt`
+  - `6.16.2026 report.txt`
+  - `architectural_audit_report_7.7.2026.md`
+  - `Gemini-Modeling Tetrahedral Gyroid Structures.txt`
+  - `implementation_plan_non-standard_eigenvalue_theorems_&_projective_space_integrity.md`
+  - `one_shot_learning_analysis.md`
+  - `Structural Integrity & Performance Walkthrough.md`
 
 ## Upstream & Downstream Integration Vectors
 * **Upstream**: [Step 05: Implementation and Guides](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/05_implementation_and_guides/_DIRECTORY_GUIDE.md)

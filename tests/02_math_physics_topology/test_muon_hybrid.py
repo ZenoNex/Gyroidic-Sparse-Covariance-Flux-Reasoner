@@ -128,6 +128,34 @@ def test_ricci_flow_optimizer_with_orthogonalization():
     assert not torch.allclose(w_before, w_after)
 
 
+def test_muon_wheel_nan_sentinel_and_affordance_gating():
+    """Verify Wheel Algebra zero-norm guard, Section 48 NaN sentinel, ns_steps=None, and large-D O(D) proxy."""
+    # Zero input returns exact zero without drift
+    z_out = zeropower_via_newtonschulz5(torch.zeros(8, 8))
+    assert torch.allclose(z_out, torch.zeros(8, 8))
+
+    # NaN / Inf inputs trigger Hyperspherical Inversion sentinel instead of NaN propagation
+    bad = torch.randn(8, 8)
+    bad[0, 0] = float("nan")
+    bad[1, 1] = float("inf")
+    s_out = zeropower_via_newtonschulz5(bad)
+    assert torch.isfinite(s_out).all()
+
+    # Default ns_steps is None so COMPUTE_BATCH affordance dynamically selects 5 vs 3 steps
+    big_layer = nn.Linear(300, 300, bias=True)
+    hybrid = MuonRicciHybridOptimizer(big_layer.parameters(), lr=1e-3, lr_1d=1e-3, fuse_chern_simons=True)
+    assert hybrid.param_groups[0]["ns_steps"] is None
+
+    # Inject a NaN gradient into a large >256 matrix to exercise both Section 48 sentinel and O(D) Chern-Simons proxy
+    x = torch.randn(2, 300)
+    (big_layer(x) ** 2).sum().backward()
+    big_layer.weight.grad[0, 0] = float("nan")
+    big_layer.bias.grad[0] = float("inf")
+    hybrid.step()
+    assert torch.isfinite(big_layer.weight).all()
+    assert torch.isfinite(big_layer.bias).all()
+
+
 if __name__ == '__main__':
     test_zeropower_newtonschulz5_square()
     print("test_zeropower_newtonschulz5_square passed")
@@ -139,4 +167,5 @@ if __name__ == '__main__':
     print("test_muon_ricci_hybrid_partitioning_and_step passed")
     test_ricci_flow_optimizer_with_orthogonalization()
     print("test_ricci_flow_optimizer_with_orthogonalization passed")
-    print("ALL 5 MUON TESTS PASSED SUCCESSFULLY!")
+    test_muon_wheel_nan_sentinel_and_affordance_gating()
+    print("ALL 6 MUON TESTS PASSED SUCCESSFULLY!")

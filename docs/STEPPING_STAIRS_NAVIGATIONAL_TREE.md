@@ -42,6 +42,12 @@ graph TD
   Silicon Die Image Ingestor (`siliconprawn.org/map/`, ZeptoBars, Wikimedia Commons, TinyTapeout) with automated USPTO/EPO/SCPA expired-patent & free-content filtering feeding `src/core/structural_blueprints.py` and 18 connected pathways.
 * [docs/TAILSLAYER_PYOPENCL_ARCHITECTURE.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/TAILSLAYER_PYOPENCL_ARCHITECTURE.md)
   Tri-Accelerator Hardware Sovereignty blueprint unifying PyOpenCL TailSlayer Queue A/B, TorchVision CUDA pipelines, and PyBevy Rust/wgpu `PointerlessOctree` zero-copy rendering.
+* [docs/this_alg_changed_compression_3blue1brown.txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/this_alg_changed_compression_3blue1brown.txt)
+  Shannon source coding limits, Arithmetic Coding, Asymmetric Numeral Systems (ANS), Hutter Prize decoder-size accounting, and online deterministic weight adaptation during compression (`HuffmanEntropyCodec.encode_predictive_arithmetic`).
+* [docs/non_zero_sum_economic models.txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/non_zero_sum_economic%20models.txt)
+  Non-zero-sum macroeconomic models, Leontief input-output equilibrium, and Cerumen Pot Non-Dual Coin (NDC) volume preservation.
+* [docs/recent log.txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/recent%20log.txt)
+  Live runtime and diagnostic console trace archive.
 
 ### Step 01: Core Architecture
 * Path: [docs/stepping_stairs_tier_0_vestibule/01_architecture_core/](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/01_architecture_core/)
@@ -90,8 +96,8 @@ graph TD
   * [NOMENCLATURE.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/03_philosophy_lore/NOMENCLATURE.md)
   * [AI's Biggest Problem Disappeared Overnight.txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/AI's%20Biggest%20Problem%20Disappeared%20Overnight.txt)
     The Interpreter vs The Architect dialogue on monosemanticity, recursive generalization, anti-sycophancy, non-ergodic DAQF scars, and manifold time dilation.
-  * [The cosmic architecture of Gnosticism and the modern simulacrum.txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/03_philosophy_lore/The%20cosmic%20architecture%20of%20Gnosticism%20and%20the%20mod%E2%80%A6.txt)
-    Sethian/Basilidian Archontic simulacrum, Abraxas non-dualism, and communal void physics.
+  * [The cosmic architecture of Gnosticism and the mod….txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/03_philosophy_lore/The%20cosmic%20architecture%20of%20Gnosticism%20and%20the%20mod%E2%80%A6.txt)
+    Sethian/Basilidian Archontic simulacrum, Abraxas non-dualism, and communal void physics (`The cosmic architecture of Gnosticism and the mod….txt`).
   * [Were_Minecraft_Modpacks_Actually_Better_Before.txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/03_philosophy_lore/Were_Minecraft_Modpacks_Actually_Better_Before.txt)
     Modpack emergent progression, tech tree non-linear entanglement, and aesthetic soul.
 
@@ -112,6 +118,8 @@ graph TD
   * [BONFIRE_P2P_FEDERATED_COOPERATION.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/04_components_and_mechanics/BONFIRE_P2P_FEDERATED_COOPERATION.md)
   * [ZEITGEIST_ROUTER.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/04_components_and_mechanics/ZEITGEIST_ROUTER.md)
   * [The DMET-QSCI-RBM Integration Blueprint...](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/04_components_and_mechanics/The%20DMET-QSCI-RBM%20Integration%20Blueprint%20for%20the%20Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner.md)
+  * [diegetic_terminal_backup.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/04_components_and_mechanics/diegetic_terminal_backup.md)
+    Historical Diegetic Terminal architecture backup and reference snapshot.
 
 ### Tier 2: The Crypt Landing
 * [docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/DIRECTORY_MAP_AND_NAVIGATIONAL_DIRECTIONS.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/DIRECTORY_MAP_AND_NAVIGATIONAL_DIRECTIONS.md)
@@ -132,6 +140,8 @@ graph TD
   * [TESTING_GUIDE_APPEND_2026-02-08.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/05_implementation_and_guides/TESTING_GUIDE_APPEND_2026-02-08.md)
   * [IMPLEMENTATION_PLAN_FORMALISM.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/05_implementation_and_guides/IMPLEMENTATION_PLAN_FORMALISM.md)
   * [OPEN_QUESTIONS.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/05_implementation_and_guides/OPEN_QUESTIONS.md)
+  * [PARALLEL_RESEARCH_QUERIES.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/05_implementation_and_guides/PARALLEL_RESEARCH_QUERIES.md)
+    Parallelized topological research queries and multi-branch exploration prompts.
 
 ### Step 06: Reports, Breakthroughs and Inspirations
 * Path: [docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/06_reports_and_inspirations/](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/06_reports_and_inspirations/)
@@ -151,11 +161,22 @@ graph TD
 * [docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/extended coherence research/](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/extended%20coherence%20research/)
   Empirical cosmological validations, BAO zero-parameter fitting, and Psi-field RP4 cohesion dynamics.
 * [docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/summaries/](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/summaries/)
-  Audit summaries including Bostick Garden Attractor integrations, Conversational API bridge, Diegetic Terminal restoration, and Wikipedia ingestion logs.
+  Audit summaries including Bostick Garden Attractor integrations, Conversational API bridge, Diegetic Terminal restoration, Wikipedia ingestion logs, and historical walkthroughs:
+  * [5.14.2026 error report.txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/summaries/5.14.2026%20error%20report.txt)
+  * [6.16.2026 report.txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/summaries/6.16.2026%20report.txt)
+  * [architectural_audit_report_7.7.2026.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/summaries/architectural_audit_report_7.7.2026.md)
+  * [Gemini-Modeling Tetrahedral Gyroid Structures.txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/summaries/Gemini-Modeling%20Tetrahedral%20Gyroid%20Structures.txt)
+  * [implementation_plan_non-standard_eigenvalue_theorems_&_projective_space_integrity.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/summaries/implementation_plan_non-standard_eigenvalue_theorems_&_projective_space_integrity.md)
+  * [one_shot_learning_analysis.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/summaries/one_shot_learning_analysis.md)
+  * [Structural Integrity & Performance Walkthrough.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/summaries/Structural%20Integrity%20&%20Performance%20Walkthrough.md)
 
 ### Active Rehybridization Nexus
 * [docs/UNIVERSAL_ORCHESTRATOR_REHYBRIDIZATION.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/UNIVERSAL_ORCHESTRATOR_REHYBRIDIZATION.md)
   Master blueprint tracking isolated systems and their binding into [hybrid_backend.py](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/hybrid_backend.py) and [orchestrator.py](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/orchestrator.py).
+* [formal/lean/GyroidicInvariants.lean](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/formal/lean/GyroidicInvariants.lean)
+  Formal Lean 4 invariant core verifying Pezlar constructive trust, anti-scalarized `StructuralPressure`, non-kill-switch `VetoSubspace`, Carlstrom Wheel involution, Pascal/Sierpinski mod-p combinatorics, and Lubin-Tate $\ell$-adic jet rates (built with [formal/lean/lakefile.lean](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/formal/lean/lakefile.lean)).
+* [src/ui/ts/gyroidic_contracts.ts](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/ts/gyroidic_contracts.ts)
+  Typed TypeScript API contracts, Hasse Pascal-binomial System $\zeta(k)$ diagnostics, and linear-time Chebyshev fingerprint kernels (served at `/ts/gyroidic_contracts.ts` and validated under Node 24).
 * [.agents/rules/pythonpath-and-map.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/.agents/rules/pythonpath-and-map.md)
   Living Interaction Mermaid maps tracing verified imports and cross-package topologies in `src/`.
 

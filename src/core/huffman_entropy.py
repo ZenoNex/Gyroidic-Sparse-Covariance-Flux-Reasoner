@@ -18,6 +18,57 @@ from typing import Dict, List, Tuple, Any, Optional, Union
 import torch
 
 
+class _FenwickFrequencyTree:
+    """
+    53-Bit-Safe Binary Indexed Tree (Fenwick Tree) with O(log M) binary-lifting inverse prefix search.
+    When total_count <= 65537 and span <= 2^32, span * cum_high < 2^49 < 2^53 - 1,
+    guaranteeing exact IEEE-754 integer arithmetic matching arbitrary-precision BigInt bit-for-bit.
+    """
+
+    def __init__(self, size: int, initial_val: int = 1):
+        self.size = int(size)
+        self.tree = [0] * (self.size + 1)
+        self.total = int(initial_val) * self.size
+        # O(M) exact Fenwick construction
+        for i in range(1, self.size + 1):
+            self.tree[i] += int(initial_val)
+            j = i + (i & -i)
+            if j <= self.size:
+                self.tree[j] += self.tree[i]
+
+    def update(self, idx0: int, delta: int) -> None:
+        i = int(idx0) + 1
+        while i <= self.size:
+            self.tree[i] += int(delta)
+            i += i & -i
+        self.total += int(delta)
+
+    def prefix_sum(self, idx0: int) -> int:
+        """Return sum(counts[:idx0]) in O(log M)."""
+        s = 0
+        i = int(idx0)
+        while i > 0:
+            s += self.tree[i]
+            i -= i & -i
+        return s
+
+    def find_by_cumulative(self, target_cum: int) -> int:
+        """
+        Binary lifting on Fenwick tree in O(log M): returns smallest 0-based index idx
+        such that prefix_sum(idx + 1) > target_cum.
+        """
+        idx = 0
+        cum = 0
+        bit_mask = 1 << max(0, self.size.bit_length() - 1)
+        while bit_mask > 0:
+            nxt = idx + bit_mask
+            if nxt <= self.size and cum + self.tree[nxt] <= target_cum:
+                idx = nxt
+                cum += self.tree[nxt]
+            bit_mask >>= 1
+        return min(idx, max(0, self.size - 1))
+
+
 class HuffmanNode:
     """Binary tree node for Huffman prefix tree construction."""
 
@@ -303,8 +354,8 @@ class HuffmanEntropyCodec:
         THREE_QUARTERS = HALF + QUARTER
         MASK = FULL - 1
 
+        fenwick = _FenwickFrequencyTree(m, initial_val=p_init)
         counts = [p_init] * m
-        total_count = p_init * m
         static_cross_entropy_bits = 0.0
         adaptive_cross_entropy_bits = 0.0
         uniform_prob = 1.0 / float(max(1, m))
@@ -324,9 +375,10 @@ class HuffmanEntropyCodec:
         for raw_s in symbols:
             s = int(raw_s)
             idx = sym_to_idx[s]
-            cum_low = sum(counts[:idx])
+            cum_low = fenwick.prefix_sum(idx)
             sym_cnt = counts[idx]
             cum_high = cum_low + sym_cnt
+            total_count = fenwick.total
 
             p_model = sym_cnt / float(total_count)
             adaptive_cross_entropy_bits -= math.log2(max(p_model, 1e-12))
@@ -354,7 +406,7 @@ class HuffmanEntropyCodec:
 
             if online_adapt:
                 counts[idx] += 1
-                total_count += 1
+                fenwick.update(idx, 1)
 
         # Flush final interval disambiguator
         pending_bits += 1
@@ -385,6 +437,7 @@ class HuffmanEntropyCodec:
             "shannon_cross_entropy": adaptive_cross_entropy_bits / float(n_sym),
             "bits_per_symbol": total_bits / float(n_sym),
             "online_adaptation_gain_bits": max(0.0, static_cross_entropy_bits - adaptive_cross_entropy_bits),
+            "fenwick_53bit_safe": bool(fenwick.total <= 65537),
         }
         return bytes(packed), metadata
 
@@ -434,23 +487,19 @@ class HuffmanEntropyCodec:
             code = (code << 1) | _read_bit()
 
         m = len(uniq_alpha)
+        fenwick = _FenwickFrequencyTree(m, initial_val=p_init)
         counts = [p_init] * m
-        total_count = p_init * m
         low = 0
         high = MASK
         decoded: List[int] = []
 
         for _ in range(total_symbols):
+            total_count = fenwick.total
             span = high - low + 1
             scaled = ((code - low + 1) * total_count - 1) // span
 
-            cum = 0
-            idx = 0
-            for i, c in enumerate(counts):
-                if cum + c > scaled:
-                    idx = i
-                    break
-                cum += c
+            idx = fenwick.find_by_cumulative(scaled)
+            cum = fenwick.prefix_sum(idx)
 
             cum_low = cum
             cum_high = cum + counts[idx]
@@ -478,7 +527,7 @@ class HuffmanEntropyCodec:
 
             if online_adapt:
                 counts[idx] += 1
-                total_count += 1
+                fenwick.update(idx, 1)
 
         return decoded
 
@@ -591,16 +640,18 @@ class HuffmanEntropyCodec:
             starts = tbl["starts"]
             n_sym = int(tbl["num_symbols"])
             state = int(state_val)
+            # O(1) LUT cumulative-slot to symbol mapping
+            slot2sym = [0] * M
+            for idx in range(len(starts)):
+                st = starts[idx]
+                en = st + freqs[idx]
+                for slot_i in range(st, min(M, en)):
+                    slot2sym[slot_i] = idx
             out_rev: List[int] = []
 
             for _ in range(n_sym):
                 slot = state & mask
-                # Locate symbol x such that starts[x] <= slot < starts[x] + freqs[x]
-                sym_x = 0
-                for idx in range(len(starts)):
-                    if starts[idx] <= slot < starts[idx] + freqs[idx]:
-                        sym_x = idx
-                        break
+                sym_x = slot2sym[slot]
                 out_rev.append(sym_x)
                 f_x = freqs[sym_x]
                 s_x = starts[sym_x]
@@ -610,5 +661,174 @@ class HuffmanEntropyCodec:
             decoded_channels[m_k] = out_rev
 
         return decoded_channels
+
+    @classmethod
+    def encode_interleaved_rans(
+        cls,
+        symbols: List[int],
+        num_lanes: int = 64,
+        scale_bits: int = 12,
+    ) -> Tuple[List[int], Dict[str, Any]]:
+        """
+        Interleaved Multi-Lane rANS (Fabian Giesen arXiv:1402.3392; Weissenberger & Schmidt):
+          - Stripes input symbols across K = num_lanes (default 64..256) independent rANS
+            state lanes x'_k = (x_k // f_s) * M + (x_k % f_s) + c_s, breaking serial
+            carry-chain dependencies for workgroup/SIMD parallel decoding.
+          - Queries HardwareMonitor.compute_dispatch_stack_recommendation to expose optimal
+            CPU_SIMD vs GPU_KERNEL_FUSED_RANS crossover telemetry.
+        """
+        K = max(1, int(num_lanes))
+        if not symbols:
+            return [1 << int(scale_bits)] * K, {
+                "type": "interleaved_rans",
+                "num_lanes": K,
+                "total_symbols": 0,
+                "scale_bits": int(scale_bits),
+            }
+
+        M = 1 << int(scale_bits)
+        uniq_alpha = sorted(set(int(s) for s in symbols))
+        sym_to_idx = {s: i for i, s in enumerate(uniq_alpha)}
+        raw_counts = [1] * len(uniq_alpha)
+        for s in symbols:
+            raw_counts[sym_to_idx[int(s)]] += 1
+        tot_raw = sum(raw_counts)
+        freqs = [max(1, int(round(c * M / float(tot_raw)))) for c in raw_counts]
+        diff = M - sum(freqs)
+        max_idx = max(range(len(freqs)), key=lambda i: freqs[i])
+        freqs[max_idx] = max(1, freqs[max_idx] + diff)
+
+        starts = [0] * len(freqs)
+        acc = 0
+        for i, f in enumerate(freqs):
+            starts[i] = acc
+            acc += f
+
+        lane_states = [M] * K
+        lane_counts = [0] * K
+        for pos, s in enumerate(symbols):
+            lane = pos % K
+            sym_idx = sym_to_idx[int(s)]
+            f_s = freqs[sym_idx]
+            c_s = starts[sym_idx]
+            x = lane_states[lane]
+            lane_states[lane] = (x // f_s) * M + (x % f_s) + c_s
+            lane_counts[lane] += 1
+
+        dispatch_rec = {}
+        try:
+            from src.core.hardware_monitor import compute_dispatch_stack_recommendation
+            dispatch_rec = compute_dispatch_stack_recommendation(
+                num_params=0, num_vectors=len(symbols), num_rans_lanes=K
+            )
+        except Exception:
+            pass
+
+        return lane_states, {
+            "type": "interleaved_rans",
+            "num_lanes": K,
+            "total_symbols": len(symbols),
+            "scale_bits": int(scale_bits),
+            "alphabet": uniq_alpha,
+            "freqs": freqs,
+            "starts": starts,
+            "lane_counts": lane_counts,
+            "dispatch_recommendation": dispatch_rec,
+        }
+
+    @classmethod
+    def decode_interleaved_rans(
+        cls,
+        lane_states: List[int],
+        metadata: Dict[str, Any],
+    ) -> List[int]:
+        """O(1) LUT decoder for K-lane interleaved rANS streams."""
+        K = int(metadata.get("num_lanes", len(lane_states)))
+        total_symbols = int(metadata.get("total_symbols", 0))
+        if total_symbols <= 0 or K <= 0:
+            return []
+
+        scale_bits = int(metadata.get("scale_bits", 12))
+        M = 1 << scale_bits
+        mask = M - 1
+        uniq_alpha = [int(s) for s in metadata["alphabet"]]
+        freqs = metadata["freqs"]
+        starts = metadata["starts"]
+        lane_counts = metadata["lane_counts"]
+
+        slot2sym = [0] * M
+        for idx, st in enumerate(starts):
+            for slot_i in range(st, min(M, st + freqs[idx])):
+                slot2sym[slot_i] = idx
+
+        lane_streams: List[List[int]] = []
+        for lane in range(K):
+            state = int(lane_states[lane])
+            n_l = int(lane_counts[lane])
+            rev_vals: List[int] = []
+            for _ in range(n_l):
+                slot = state & mask
+                sym_idx = slot2sym[slot]
+                rev_vals.append(uniq_alpha[sym_idx])
+                f_s = freqs[sym_idx]
+                c_s = starts[sym_idx]
+                state = f_s * (state >> scale_bits) + slot - c_s
+            rev_vals.reverse()
+            lane_streams.append(rev_vals)
+
+        decoded = [0] * total_symbols
+        for pos in range(total_symbols):
+            lane = pos % K
+            decoded[pos] = lane_streams[lane][pos // K]
+        return decoded
+
+    @staticmethod
+    def compute_tsallis_renyi_lhopital_entropy(
+        frequencies_or_probs: Union[Dict[int, int], List[float], torch.Tensor],
+        q: float = 1.0,
+        eps: float = 1e-6,
+    ) -> Dict[str, Any]:
+        """Delegates to canonical L'Hopital Tsallis-Renyi-Shannon curvature audit in invariants.py."""
+        from src.core.invariants import compute_tsallis_renyi_lhopital_curvature
+        if isinstance(frequencies_or_probs, dict):
+            vals = [float(v) for v in frequencies_or_probs.values()]
+        else:
+            vals = frequencies_or_probs
+        return compute_tsallis_renyi_lhopital_curvature(vals, q=q, eps=eps)
+
+    @classmethod
+    def audit_zipf_zeta_mdl_efficiency(
+        cls,
+        symbols: List[int],
+        zeta_k: float = 2.0,
+        primes: Optional[List[int]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Benchmarks online predictive arithmetic coding & rANS+CRT channels
+        (docs/this_alg_changed_compression_3blue1brown.txt) against the Riemann zeta(k)
+        Zipf Shannon bound H_k = log2(zeta(k)) - k * zeta'(k) / (zeta(k) * ln 2).
+        """
+        from src.core.invariants import compute_system_zeta_k_diagnostics
+        zeta_diag = compute_system_zeta_k_diagnostics(k=zeta_k, primes=primes)
+        if not symbols:
+            return {
+                "zeta_diagnostics": zeta_diag,
+                "arithmetic_bits_per_symbol": 0.0,
+                "zipf_shannon_bound_bits": zeta_diag["zipf_shannon_entropy_bits"],
+                "mdl_excess_bits_per_symbol": 0.0,
+            }
+        _, arith_meta = cls.encode_predictive_arithmetic(symbols, online_adapt=True)
+        _, rans_meta = cls.encode_rans_crt_channels(symbols)
+        bps = float(arith_meta.get("bits_per_symbol", 0.0))
+        bound = float(zeta_diag["zipf_shannon_entropy_bits"])
+        rans_bps = float(rans_meta.get("bb_ans_total_mdl_bits", 0.0)) / float(max(1, len(symbols)))
+        return {
+            "zeta_diagnostics": zeta_diag,
+            "arithmetic_bits_per_symbol": bps,
+            "rans_crt_mdl_bits_per_symbol": rans_bps,
+            "zipf_shannon_bound_bits": bound,
+            "mdl_excess_bits_per_symbol": max(0.0, bps - bound),
+            "arithmetic_metadata": arith_meta,
+        }
 
 

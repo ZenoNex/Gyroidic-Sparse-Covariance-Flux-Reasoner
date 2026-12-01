@@ -203,7 +203,7 @@ class PolynomialCRT(nn.Module):
             
         if veto_mask is not None:
             # Apply Meliponini isolation (Cerumen mask)
-            vm = (~veto_mask).float()
+            vm = (~veto_mask.bool()).float()
             if vm.shape[-1] != k_in:
                 if vm.shape[-1] > k_in:
                     vm = vm[..., :k_in]
@@ -212,7 +212,10 @@ class PolynomialCRT(nn.Module):
                     vm = torch.cat([vm, pad_v], dim=-1)
             weights = weights * vm
             
-        weights = weights / (weights.sum(dim=1, keepdim=True) + 1e-8)
+        raw_weight_sum = weights.sum(dim=1, keepdim=True)
+        all_vetoed_mask = (raw_weight_sum <= 1e-8)
+        safe_denom = torch.where(all_vetoed_mask, torch.ones_like(raw_weight_sum), raw_weight_sum)
+        weights = torch.where(all_vetoed_mask, torch.zeros_like(weights), weights / safe_denom)
         reconstruction = torch.sum(
             weights.unsqueeze(-1) * expected_residues,
             dim=1
@@ -222,7 +225,9 @@ class PolynomialCRT(nn.Module):
             diagnostics = {
                 'expected_residues': expected_residues,
                 'reconstruction_weights': self.recon_weights,
-                'mode_used': mode
+                'mode_used': mode,
+                'all_channels_vetoed': bool(all_vetoed_mask.any().item()),
+                'wheel_hub_bot_triggered': bool(all_vetoed_mask.any().item()),
             }
             return reconstruction, diagnostics
         

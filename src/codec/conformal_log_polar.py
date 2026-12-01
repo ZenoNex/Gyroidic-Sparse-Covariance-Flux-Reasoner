@@ -54,8 +54,8 @@ class ConformalLogPolarProjector(nn.Module):
         cy = center[0] if center is not None else (H - 1) / 2.0
         cx = center[1] if center is not None else (W - 1) / 2.0
 
-        # Max radius to cover the image
-        max_r = math.sqrt(cy**2 + cx**2)
+        # Max radius to cover the image (guard 1x1 images against log(0)/ValueError)
+        max_r = max(1.0 + 1e-6, math.sqrt(cy**2 + cx**2))
 
         # Create Log-polar grid
         # log_r ranges from a small value (to avoid log(0)) up to log(max_r)
@@ -74,9 +74,9 @@ class ConformalLogPolarProjector(nn.Module):
         x_grid = cx + r_grid * torch.cos(theta_grid)
         y_grid = cy + r_grid * torch.sin(theta_grid)
 
-        # Normalize grid for F.grid_sample [-1, 1]
-        x_norm = (x_grid / (W - 1)) * 2 - 1
-        y_norm = (y_grid / (H - 1)) * 2 - 1
+        # Normalize grid for F.grid_sample [-1, 1] safely when W == 1 or H == 1
+        x_norm = (x_grid / max(1, W - 1)) * 2 - 1 if W > 1 else torch.zeros_like(x_grid)
+        y_norm = (y_grid / max(1, H - 1)) * 2 - 1 if H > 1 else torch.zeros_like(y_grid)
         
         # [batch=1, H_out, W_out, 2]
         sample_grid = torch.stack((x_norm, y_norm), dim=-1).unsqueeze(0)

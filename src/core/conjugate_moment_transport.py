@@ -82,11 +82,15 @@ class ConjugateMomentTransport(nn.Module):
                 
         return z_k.detach()
 
-    def rgb_to_oklab(self, rgb: torch.Tensor) -> torch.Tensor:
+    def rgb_to_oklab(self, rgb: torch.Tensor, is_srgb: bool = False) -> torch.Tensor:
         """
-        Transforms linear RGB into the OKLab perceptual moment field space.
-        Uses the standard M1 and M2 matrices for LMS cone response.
+        Transforms RGB into the OKLab perceptual moment field space.
+        Consolidates with canonical src.codec.image_extension.rgb_to_oklab when is_srgb=True,
+        while supporting raw linear RGB moment-field inputs when is_srgb=False.
         """
+        if is_srgb:
+            from src.codec.image_extension import rgb_to_oklab as _srgb_to_oklab
+            return _srgb_to_oklab(rgb)
         # Linear RGB to LMS
         M1 = torch.tensor([
             [0.4122214708, 0.5363325363, 0.0514459929],

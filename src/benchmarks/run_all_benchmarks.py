@@ -27,15 +27,15 @@ logger = logging.getLogger("BenchmarkSuiteRunner")
 class BenchmarkSuiteRunner:
     """
     Unified Orchestrator for all Gyroidic Flux Reasoner benchmarks:
-    - TopoBench: Holonomy, Contiguity, Geometric Shield, Homology, Gyroid Flow, Folium Transversality, Birkhoff Polytope, Hyper-Ring Closure, Structural Irreducibility, Meta-Invariant Expansion (10 tests)
-    - ReactBench: Convergence, Cyclic Catalysis, Tri-State, Coprimality, Bezout Refresh, Muon Polar Decomposition, Carnot-Mobius Ledger, Decoupled Polynomial CRT, Persistence Obstruction Graph (9 tests)
-    - NarrativeYield: Collapse Detection, Legibility Audit, DAQUF Amortization, Relational Friction, Homological Protection (5 tests)
-    - AIReasoner: Forward Inference Coherence, 8x8 Hessian Ledger, Bouligand Kinks, Cyclotomics, Trajectory Decombining (5 tests)
+    - TopoBench: Holonomy, Contiguity, Geometric Shield, Homology, Gyroid Flow, Folium Transversality, Birkhoff Polytope, Hyper-Ring Closure, Structural Irreducibility, Meta-Invariant Expansion, Quasicrystal E8->H4 & 14-Mode Monotile, Dual-Lineage Bouligand, Alexander RP^4 & Coxeter {3,3,7} Isolation (13 tests)
+    - ReactBench: Convergence, Cyclic Catalysis, Tri-State, Coprimality, Bezout Refresh, Muon Polar Decomposition, Carnot-Mobius Ledger, Decoupled Polynomial CRT, Persistence Obstruction Graph, SU(2) Gauge Optics & DFM, rANS/BB-ANS CRT & Sagawa-Ueda/Kelly, Wheel Algebra Hub & Collatz/Diophantine (12 tests)
+    - NarrativeYield: Collapse Detection, Legibility Audit, DAQUF Amortization, Relational Friction, Homological Protection, Voynich 2-Cycle Seam & Shadow Exemption (6 tests)
+    - AIReasoner: Forward Inference Coherence, 8x8 Hessian Ledger, Bouligand Kinks, Cyclotomics, Trajectory Decombining, Unified EBM Learning Stack, VetoSubspace & BioArchetypal Governance + Vanellope Seat Sovereignty (7 tests)
     - Chordlock: Harmonic Closure, Coherent Prime Resonance, Lattice Scaling, Hedged Read Path, Chiral Unfolding (5 tests)
-    - MemoryPalace: High-D Spatial Isolation, SLERP Soliton Breeding, Outlier Resilience, Puncture Invariance, CRT Compression (5 tests)
-    - TopologicalSingularity: Octree Multiplexing, Coprime Bypass, Mechanical Shear, Necrotic Stagnation, Push-Forward Luminance (5 tests)
-    - IHCAndComputeAffordance: 33-Shell Golden Ratio Ladder, BAO Cosmology, RP4 Projective Attention, Typed Affordances, CALM Thermal Governance, Folium Transversal Smooch (6 tests)
-    Total tests across all 8 suites: 50 tests.
+    - MemoryPalace: High-D Spatial Isolation, SLERP Soliton Breeding, Outlier Resilience, Puncture Invariance, CRT Compression, Meliponini Packing/Percolation Decoupling, Bonfire Shamir F_{M_521} & Selective Puncture (7 tests)
+    - TopologicalSingularity: Octree Multiplexing, Coprime Bypass, Mechanical Shear, Necrotic Stagnation, Push-Forward Luminance, Conjugate Color + Topological Refusal + Anti-Scalarization (6 tests)
+    - IHCAndComputeAffordance: 33-Shell Golden Ratio Ladder, BAO Cosmology, RP4 Projective Attention, Typed Affordances, CALM Thermal Governance, Folium Transversal Smooch, Unified EBM Affordance Landscape, 500ms Restless Thermal Guard & Tri-Accelerator Limit (8 tests)
+    Total tests across all 8 suites: 64 tests.
     """
     def __init__(self, device: str = 'cpu'):
         self.device = device
@@ -59,32 +59,32 @@ class BenchmarkSuiteRunner:
         suite_reports = {}
         
         # 1. Execute TopoBench
-        logger.info(">>> Executing Suite 1/7: TopoBenchEvaluator")
+        logger.info(">>> Executing Suite 1/8: TopoBenchEvaluator")
         topo_res = self.topobench.run_suite()
         suite_reports['TopoBenchEvaluator'] = topo_res
         
         # 2. Execute ReactBench
-        logger.info(">>> Executing Suite 2/7: ReactBenchEvaluator")
+        logger.info(">>> Executing Suite 2/8: ReactBenchEvaluator")
         react_res = self.reactbench.run_suite()
         suite_reports['ReactBenchEvaluator'] = react_res
         
         # 3. Execute NarrativeYield
-        logger.info(">>> Executing Suite 3/7: NarrativeYieldEvaluator")
+        logger.info(">>> Executing Suite 3/8: NarrativeYieldEvaluator")
         narr_res = self.narrative.run_suite()
         suite_reports['NarrativeYieldEvaluator'] = narr_res
         
         # 4. Execute AIReasoner
-        logger.info(">>> Executing Suite 4/7: AIReasonerEvaluator")
+        logger.info(">>> Executing Suite 4/8: AIReasonerEvaluator")
         ai_res = self.aireasoner.run_suite()
         suite_reports['AIReasonerEvaluator'] = ai_res
 
         # 5. Execute Chordlock
-        logger.info(">>> Executing Suite 5/7: ChordlockEvaluator")
+        logger.info(">>> Executing Suite 5/8: ChordlockEvaluator")
         chord_res = self.chordlock.run_suite()
         suite_reports['ChordlockEvaluator'] = chord_res
 
         # 6. Execute MemoryPalace
-        logger.info(">>> Executing Suite 6/7: MemoryPalaceEvaluator")
+        logger.info(">>> Executing Suite 6/8: MemoryPalaceEvaluator")
         mem_res = self.memory_palace.run_suite()
         suite_reports['MemoryPalaceEvaluator'] = mem_res
 
@@ -108,23 +108,23 @@ class BenchmarkSuiteRunner:
         # Render ASCII Summary Table
         summary_lines = [
             "",
-            "=" * 80,
+            "=" * 84,
             "GYROIDIC SPARSE COVARIANCE FLUX REASONER - BENCHMARK EXECUTION SUMMARY",
-            "=" * 80,
-            f"{'Suite Name':<28} {'Passed':<10} {'Total':<10} {'Status':<10}",
-            "-" * 80
+            "=" * 84,
+            f"{'Suite Name':<36} {'Passed':<10} {'Total':<10} {'Status':<10}",
+            "-" * 84
         ]
         
         for name, rep in suite_reports.items():
             status_str = "PASS" if rep['success'] else "FAIL"
-            summary_lines.append(f"{name:<28} {rep['passed_count']:<10} {rep['total_count']:<10} {status_str:<10}")
+            summary_lines.append(f"{name:<36} {rep['passed_count']:<10} {rep['total_count']:<10} {status_str:<10}")
             
-        summary_lines.append("-" * 80)
+        summary_lines.append("-" * 84)
         pass_pct = (total_passed / total_tests * 100.0) if total_tests > 0 else 0.0
         overall_status = "PASS" if all_passed else "FAIL"
-        summary_lines.append(f"{'TOTAL':<28} {total_passed:<10} {total_tests:<10} {overall_status:<10} ({pass_pct:.1f}%)")
+        summary_lines.append(f"{'TOTAL':<36} {total_passed:<10} {total_tests:<10} {overall_status:<10} ({pass_pct:.1f}%)")
         summary_lines.append(f"Execution Duration: {elapsed:.2f} seconds")
-        summary_lines.append("=" * 80)
+        summary_lines.append("=" * 84)
         summary_lines.append("")
         
         for line in summary_lines:
@@ -141,7 +141,7 @@ class BenchmarkSuiteRunner:
         return final_summary
 
     async def async_run_all(self) -> Dict[str, Any]:
-        """Asynchronously executes all 7 benchmark suites in a background thread."""
+        """Asynchronously executes all 8 benchmark suites in a background thread."""
         import asyncio
         return await asyncio.to_thread(self.run_all)
 

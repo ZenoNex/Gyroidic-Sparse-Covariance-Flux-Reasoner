@@ -196,10 +196,10 @@ class JSpacePCAMapper:
         device = state.device
         dtype = state.dtype
         
-        # 1. Base primes for 3-5 orthogonal coprime channels
-        primes = [3.0, 5.0, 7.0, 11.0, 13.0][:num_polytopes]
-        while len(primes) < num_polytopes:
-            primes.append(primes[-1] + 2.0)
+        # 1. Procedural prime lattice for orthogonal coprime channels (no hardcoded prime list)
+        from src.core.invariants import get_prime_ladder
+        ladder = get_prime_ladder(max(num_polytopes + 1, 6))
+        primes = [float(p) for p in ladder if int(p) >= 3][:num_polytopes]
             
         # 2. Build orthogonal projection bases via Gram-Schmidt
         bases = []
