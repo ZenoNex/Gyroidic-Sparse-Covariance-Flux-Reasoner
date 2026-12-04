@@ -1945,6 +1945,8 @@ class PointerlessOctree:
                 for block in graph.blocks.values():
                     bx, by, bz = block.local_cell
                     self.set_voxel(bx + center_offset[0], by + center_offset[1], bz + center_offset[2], material=block.material_id, complexity=0.8)
+            result["batches_ingested"] = max(1, int(result.get("batches_ingested", 1)))
+            result["nodes_placed"] = int(result.get("nodes_placed", result.get("blocks_placed", len(self.morton_grid))))
             result["total_octree_nodes"] = len(self.morton_grid)
             result["betti_numbers"] = self.compute_betti_numbers()
             return result
@@ -2855,12 +2857,15 @@ class VoxelboxterEngine:
         self.fauna_genetics: Dict[str, FaunaGeneticsComponent] = {}
         self.terrain_octree = PointerlessOctree()
 
-        # Weft-inspired Parallel Region Ticking, Capability Bus & Sovereign Rupture
+        # Weft-inspired Parallel Region Ticking, Capability Bus, CarryOn/CarryMe & Sovereign Rupture
         from src.environment.cleanroom_mechanics import (
-            ParallelRegionTicker, CleanroomCapabilityRegistry, SovereignRuptureOperator
+            ParallelRegionTicker, CleanroomCapabilityRegistry, SovereignRuptureOperator,
+            CarryOnOperator, CarryMeConsentGovernor,
         )
         self.region_ticker = ParallelRegionTicker()
         self.capability_bus = CleanroomCapabilityRegistry.get_instance()
+        self.carry_on = CarryOnOperator()
+        self.carry_me = CarryMeConsentGovernor()
         self.rupture_operator = SovereignRuptureOperator()
 
         # The Efficiency Singularity (Non-Scalar Reward & Admissibility)

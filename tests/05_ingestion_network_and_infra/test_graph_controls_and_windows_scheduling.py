@@ -74,11 +74,11 @@ def test_diegetic_terminal_3d_graph_controls_markup():
 
 
 def test_diegetic_backend_graph_caching_and_scheduler_endpoint():
-    """Verify diegetic_backend.py implements cached /graph and /api/scheduler endpoints."""
-    backend_path = os.path.join("src", "ui", "diegetic_backend.py")
-    assert os.path.exists(backend_path)
+    """Verify diegetic_http_handler.py implements cached /graph and /api/scheduler endpoints."""
+    handler_path = os.path.join("src", "ui", "diegetic_http_handler.py")
+    assert os.path.exists(handler_path)
 
-    with open(backend_path, "r", encoding="utf-8") as f:
+    with open(handler_path, "r", encoding="utf-8") as f:
         code = f.read()
 
     assert "base_path.startswith('/graph')" in code

@@ -444,5 +444,19 @@ running for tens of millions of steps before halting. Standard deep learning arc
 - **DMCA/IP Safe 3D Splat Ingestion:** [`GltfSplatIngestionPipeline.extract_topological_betti_invariants`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/data/gltf_splat_ingestor.py#L138) extracts topological Betti invariants ($\beta_0, \beta_1$) and radial field density while discarding raw Euclidean polygon meshes.
 - **Typed Compute Affordance Governance:** [`CarnotMobiusLedger`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/carnot_mobius_ledger.py) and [`HardwareMonitor`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/hardware_monitor.py) enforce strongly-typed affordance tokens (SILICON, THERMAL, GPU_SOVEREIGN, TOPOLOGICAL, P2P_MESH, DIEGETIC, ALGORITHMIC, COMPUTE_BATCH) with hard thermal vetoes when $P_{\text{waste}} > P_{\text{cool, max}}$.
 
+---
+
+## Part XIII: Noperthedron Tunnel Blocking, Rupert Friendship Graphs, & Monostatic Gömböc Gravitation
+
+1. **Noperthedron Non-Rupert Tunnel Blocking (Steininger & Yurkevich 2025, `arXiv:2508.18475`)**:
+   - A convex solid $P$ has the Rupert property iff $\exists (R_1, R_2, t) \in SO(3) \times SO(3) \times \mathbb{R}^2$ such that $\pi(R_1 P) + t \subset \operatorname{int}(\pi(R_2 P))$. The 90-vertex $C_{15} \times C_2$-symmetric Noperthedron proves convex bodies can reject *all* straight-line self-tunnels ($\max \mu(R_1, R_2) \le 0$).
+   - **Codebase Binding**: [`compute_noperthedron_tunnel_certificate`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/invariants.py) evaluates $SO(3)$-projected support-width clearance across 3D coordinate triads and off-centroid chords, closing 2D-slice diffusion leakage in `EinsteinMonotileTessellation.verify_no_straight_line_diffusion` (`src/topology/einstein_monotile.py`), `CerumenPotIsolation.verify_diffusion_barrier` (`src/core/garden_statistical_attractors.py`), and `RP4ProjectiveRouter.attempt_puncture` (`src/core/archetype_engines.py`).
+2. **Rupert Mutual-Passage Friendship Graph & Lonely Constant-Width Solids**:
+   - Two convex bodies $A, B$ are **Rupert friends** ($A \sim_R B$) iff each can pass through a straight tunnel cut through the other (with rescaling). Every non-constant-width convex solid has an arbitrarily long thin rectangular cuboid ("thin box") friend and belongs to one connected friendship component of diameter $\le 3$ handshakes, whereas **constant-width bodies** (spheres / Reuleaux solids) are *lonely* (degree $0$).
+   - **Codebase Binding**: [`compute_rupert_passage_matrix`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/invariants.py) computes anisotropic principal-width mutual clearance $\mu_{i \to j} > 0$ so `GyroidicGraphManager` and `MemoryPalace.reconnect_isolated_substrate_rooms` distinguish true Rupert-passable friends from lonely spheres and Noperthedron-quarantined wells.
+3. **Monostatic Gömböc ($S=1, U=1$) & Pseudo-Stable Downhill Gravitation**:
+   - Unlike symmetric shapes trapped in multi-stable plateaus ($S > 1$), Conway–Guy (1969) and Domokos–Várkonyi Gömböc (2006) bodies exhibit a unique downhill resting equilibrium ($S=1, U=1, H=0$). When augmented with a strictly negative-slope inflection shelf ($dV_G/dz = -\delta_{\text{floor}} - \kappa_{\text{roll}}(z - c_*)^2 < 0$), states experience slow-roll pseudo-stable dwell near $z \approx c_*$ without getting stuck in flat local minima ("always roll downhill").
+   - **Codebase Binding**: [`evaluate_gomboc_monostatic_potential`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/invariants.py) injects downhill tangential torque $\mathbf{F}_G$ into `ValenceFunctional`, `StructuralEnergyMonitor`, and `TopologicalGyrocompass`.
+
 
 

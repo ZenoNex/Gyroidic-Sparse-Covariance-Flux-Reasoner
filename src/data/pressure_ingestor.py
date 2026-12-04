@@ -375,9 +375,9 @@ def index():
             item_count = len([line for line in lines if line.strip()])
             total_size = len(content)
             
-            # Simple checksum
+            # Grover-safe SHA3-256 content checksum
             import hashlib
-            checksum = hashlib.md5(content.encode()).hexdigest()
+            checksum = hashlib.sha3_256(content.encode()).hexdigest()
             
             return {{
                 "item_count": item_count,

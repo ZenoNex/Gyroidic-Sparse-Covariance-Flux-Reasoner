@@ -396,8 +396,30 @@ class EinsteinMonotileTessellation(nn.Module):
                 else:
                     min_penetration = min(min_penetration, float(np.min(np.abs(projections[hits]))))
 
-        # Secure if >= 90% of rays are intercepted (impenetrable aperiodic barrier)
-        is_secure = (intercepted_count / float(num_probe_rays)) >= 0.90
+        # Verify both centroid rays and shifted off-centroid chords so non-radial corridors cannot leak,
+        # and record full 3D Noperthedron non-Rupert support-width certificate.
+        is_2d_secure = (intercepted_count / float(num_probe_rays)) >= 0.90
+        chord_intercepted = 0
+        chord_offset = tolerance_radius * 0.65
+        for r in range(min(16, num_probe_rays)):
+            ang = 2.0 * math.pi * (r / float(min(16, num_probe_rays)))
+            n_perp = np.array([-math.sin(ang), math.cos(ang)])
+            r_dir = np.array([math.cos(ang), math.sin(ang)])
+            shifted = c2d_centered - n_perp * chord_offset
+            cross_s = np.abs(shifted[:, 0] * r_dir[1] - shifted[:, 1] * r_dir[0])
+            if np.any(cross_s < tolerance_radius):
+                chord_intercepted += 1
+        is_chord_secure = (chord_intercepted / float(max(1, min(16, num_probe_rays)))) >= 0.75
+
+        try:
+            from src.core.invariants import compute_noperthedron_tunnel_certificate
+            self.last_noperthedron_certificate = compute_noperthedron_tunnel_certificate(
+                pot_centers, num_orientations=12, num_dirs=16
+            )
+        except Exception:
+            self.last_noperthedron_certificate = None
+
+        is_secure = bool(is_2d_secure and is_chord_secure)
         return is_secure, float(min_penetration)
 
     # =========================================================================

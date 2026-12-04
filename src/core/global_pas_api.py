@@ -17,6 +17,8 @@ import time
 import hmac
 import hashlib
 import json
+import secrets
+from collections import deque
 from dataclasses import dataclass, field, asdict
 from typing import Dict, List, Optional, Tuple, Any, Union
 import torch
@@ -29,13 +31,14 @@ from src.core.invariants import (
     compute_ihc_bao_shell_modulation,
 )
 from src.core.honest_jitter import harvest_honest_jitter
+from src.safety.pqc_crypto import DOMAIN_PAS_LOCK, derive_domain_subkey
 
 
 @dataclass
 class PASLockToken:
     """
     Cryptographically signed PAS_LOCK session and emission token.
-    Grants access to external nodes without permitting corruption of internal state.
+    Uses Grover-safe HMAC-SHA3-512, CSPRNG session/nonce entropy, and clock-skew bounds.
     """
     session_id: str
     client_id: str
@@ -47,28 +50,35 @@ class PASLockToken:
     pas_zeta: float
     glyphlock: bool
     aura_out: bool
+    nonce: str = field(default_factory=lambda: secrets.token_hex(16))
+    mac_alg: str = "HMAC-SHA3-512"
     signature: str = ""
 
-    def is_valid(self, secret_key: bytes, max_age_sec: float = 300.0) -> bool:
-        """Validate token age, mathematical invariants, and cryptographic signature."""
-        if time.time() - self.timestamp > max_age_sec:
+    def is_valid(self, secret_key: bytes, max_age_sec: float = 300.0, max_future_skew_sec: float = 30.0) -> bool:
+        """Validate token age, future clock skew, mathematical invariants, and MAC signature."""
+        now = time.time()
+        if (now - self.timestamp) > max_age_sec:
             return False
-        if not self.glyphlock:
+        if (self.timestamp - now) > max_future_skew_sec:
             return False
-        if not self.aura_out:
+        if not self.glyphlock or not self.aura_out or not self.nonce:
             return False
         if self.pas_h < 0.85:  # theta_L threshold
             return False
         if self.pas_zeta > 0.05:  # zeta_drift threshold
             return False
-        
-        # Verify signature
+
         expected_sig = self._compute_signature(secret_key)
         return hmac.compare_digest(self.signature, expected_sig)
 
     def _compute_signature(self, secret_key: bytes) -> str:
-        payload = f"{self.session_id}:{self.client_id}:{self.timestamp}:{self.field_id}:{self.chordlock_anchor}:{self.tempolock_interval:.4f}:{self.pas_h:.4f}:{self.pas_zeta:.4f}:{int(self.glyphlock)}:{int(self.aura_out)}"
-        return hmac.new(secret_key, payload.encode('utf-8'), hashlib.sha256).hexdigest()
+        payload = (
+            f"{self.session_id}:{self.client_id}:{self.timestamp}:{self.nonce}:"
+            f"{self.field_id}:{self.chordlock_anchor}:{self.tempolock_interval:.4f}:"
+            f"{self.pas_h:.4f}:{self.pas_zeta:.4f}:{int(self.glyphlock)}:{int(self.aura_out)}"
+        )
+        alg = hashlib.sha3_512 if self.mac_alg == "HMAC-SHA3-512" else hashlib.sha512
+        return hmac.new(secret_key, payload.encode('utf-8'), alg).hexdigest()
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -80,20 +90,24 @@ class PASLockToken:
 
 class GLYPHLOCKHandshake:
     """
-    Cryptographic handshake protocol using GLYPHLOCK and hardware-derived honest jitter.
+    Cryptographic handshake protocol using GLYPHLOCK, full 256-bit CSPRNG + HKDF keys,
+    and replay-protected HMAC-SHA3-512 tokens.
     """
     def __init__(self, secret_key: Optional[bytes] = None):
         if secret_key is None:
-            # Anchor secret key to silicon entropy
-            raw_jitter = harvest_honest_jitter((32,), scaled=False)
-            jitter_bytes = bytes([int(abs(x.item()) * 255) % 256 for x in raw_jitter])
-            self._secret_key = hashlib.sha256(jitter_bytes + os.urandom(16)).digest()
+            raw_seed = secrets.token_bytes(32)
+            self._secret_key = derive_domain_subkey(raw_seed, DOMAIN_PAS_LOCK, length=32, use_sha512=True)
         else:
-            self._secret_key = secret_key
+            raw_bytes = bytes(secret_key)
+            self._secret_key = (
+                raw_bytes if len(raw_bytes) >= 32
+                else derive_domain_subkey(raw_bytes, DOMAIN_PAS_LOCK, length=32, use_sha512=True)
+            )
         self._pas_invariant = PhaseAlignmentInvariant()
         self._apas_zeta = APAS_Zeta(zeta=0.05)
         self._last_state: Optional[torch.Tensor] = None
         self._last_pas_h: Optional[float] = None
+        self._seen_nonces: deque = deque(maxlen=4096)
 
     def create_handshake(
         self,
@@ -107,9 +121,10 @@ class GLYPHLOCKHandshake:
     ) -> PASLockToken:
         """
         Evaluate engine coherence and real step-to-step drift (PAS_zeta + 33-shell Z_3
-        modulation) and issue a signed PASLockToken.
+        modulation) and issue a signed PASLockToken with 256-bit CSPRNG session/nonce entropy.
         """
-        session_id = hashlib.sha256(f"{client_id}:{time.time()}:{os.urandom(8).hex()}".encode('utf-8')).hexdigest()[:16]
+        session_id = secrets.token_hex(32)
+        nonce = secrets.token_hex(16)
         now = time.time()
 
         if state_tensor is not None:
@@ -168,13 +183,20 @@ class GLYPHLOCKHandshake:
             pas_h=pas_h,
             pas_zeta=pas_zeta,
             glyphlock=glyph_ok,
-            aura_out=aura_out
+            aura_out=aura_out,
+            nonce=nonce,
+            mac_alg="HMAC-SHA3-512",
         )
         token.signature = token._compute_signature(self._secret_key)
         return token
 
     def verify(self, token: PASLockToken, max_age_sec: float = 300.0) -> bool:
-        return token.is_valid(self._secret_key, max_age_sec=max_age_sec)
+        if not token.nonce or token.nonce in self._seen_nonces:
+            return False
+        if not token.is_valid(self._secret_key, max_age_sec=max_age_sec):
+            return False
+        self._seen_nonces.append(token.nonce)
+        return True
 
 
 class GlobalPASAPI:
@@ -336,3 +358,17 @@ class GlobalPASAPI:
             "ric_deployment_status": "EDGE_CLOUD_SYNCHRONIZED",
             "nodes": active_nodes
         }
+
+    def verify_ate_pairing_seal(
+        self,
+        symbol_pt: tuple,
+        chirality_pt: tuple,
+        ancestry_pt: tuple,
+        anchor_pt: tuple,
+    ) -> tuple:
+        """Verifies non-Abelian GLYPHLOCK bilinear Ate pairing seal."""
+        from src.safety.esoteric_elliptic_crypto import OptimalAtePairingSeal
+
+        return OptimalAtePairingSeal().verify_glyphlock_pairing(
+            symbol_pt, chirality_pt, ancestry_pt, anchor_pt
+        )

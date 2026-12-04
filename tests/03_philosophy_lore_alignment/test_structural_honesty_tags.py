@@ -144,6 +144,9 @@ def test_graph_manager_public_domain_tag_export():
     assert "tags" in n_data
     assert "quantum_gravity" in n_data["tags"]
 
+    # Anchor node at origin directly inside the camera's forward cone
+    node.x, node.y, node.z = 0.0, 0.0, 0.0
+
     # Test query_procedural_graph (within 450.0 throttled render distance)
     proc_graph = manager.query_procedural_graph(
         camera_pos=(0.0, 0.0, 200.0),

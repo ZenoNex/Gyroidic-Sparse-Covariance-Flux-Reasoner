@@ -435,6 +435,19 @@ class SovereignIngestor:
                 
         return conversations
 
+    def _fuzzy_decode(self, raw_bytes: Any) -> str:
+        """Decodes heterogeneous byte payloads without discarding friction characters."""
+        if isinstance(raw_bytes, str):
+            return raw_bytes
+        if not isinstance(raw_bytes, (bytes, bytearray)):
+            return str(raw_bytes)
+        for enc in ("utf-8", "cp1252", "latin-1"):
+            try:
+                return raw_bytes.decode(enc)
+            except UnicodeDecodeError:
+                continue
+        return raw_bytes.decode("utf-8", errors="replace")
+
     def ingest_irc_logs(self, sub_path: str = 'irc_logs') -> List[Conversation]:
         """
         Ingest from local IRC snapshot with Fuzzy Decoding.

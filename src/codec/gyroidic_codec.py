@@ -254,7 +254,7 @@ class TextResidueProjector(nn.Module):
         Returns:
             residues: [K, n, n]  each R_k  GL(n)
         """
-        device = self.config.device
+        device = self.char_embed.weight.device
 
         # 1. Encode text as character indices
         char_ids = torch.tensor(
@@ -416,7 +416,8 @@ class GyroidImageProjector(nn.Module):
             # 2. Modulate with image if provided
             if img_input is not None:
                 is_1d = img_input.dim() == 1
-                img_2d = self._prepare_image(img_input)  # [res, res]
+                img_input_dev = img_input.to(gyroid_slice.device, gyroid_slice.dtype)
+                img_2d = self._prepare_image(img_input_dev).to(gyroid_slice.device, gyroid_slice.dtype)  # [res, res]
                 
                 # Check clustering of visual features
                 from src.core.martinova_correlation import compute_bounded_correlation
@@ -441,7 +442,7 @@ class GyroidImageProjector(nn.Module):
                 # Calculates the geometric twist of image gradients across the gyroid slice
                 if is_1d:
                     # Bridge: For 1D spectral residues, twist is modal gradient
-                    twist = (img_input.diff().mean() * gyroid_slice.mean()).clamp(-1.0, 1.0)
+                    twist = (img_input_dev.diff().mean() * gyroid_slice.mean()).clamp(-1.0, 1.0)
                 else:
                     # Cross product proxy for 2D gradients (curl-like twist)
                     twist = (dx * gy - dy * gx).mean()
@@ -455,7 +456,8 @@ class GyroidImageProjector(nn.Module):
             downsampled = self._adaptive_pool(modulated, self.n)  # [n, n]
 
             # 4. Project through learned layer
-            flat = downsampled.reshape(-1)  # [n*n]
+            proj_dev = next(self.channel_projectors[k].parameters()).device
+            flat = downsampled.reshape(-1).to(proj_dev)  # [n*n]
             projected = self.channel_projectors[k](flat)  # [n*n]
             
             # Apply CAQ

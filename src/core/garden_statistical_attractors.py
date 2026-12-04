@@ -1391,6 +1391,43 @@ class CerumenPotIsolation(nn.Module):
             )
         return True, 1.0
 
+    def verify_weierstrass_fracture_containment(
+        self,
+        pot_centers: torch.Tensor,
+        z_point: Tuple[float, float] = (0.55, 0.25),
+        fractal_a: float = 0.5,
+        fractal_b: int = 7,
+    ) -> Dict[str, Any]:
+        """
+        Couples Einstein monotile aperiodic diffusion containment with Weierstrass
+        non-smooth fractal boundary roughness and Gyroid branch-cut proximity audits.
+        """
+        from src.core.invariants import (
+            evaluate_weierstrass_enneper_gyroid,
+            evaluate_weierstrass_fractal_fracture,
+        )
+
+        barrier_ok, barrier_score = self.verify_diffusion_barrier(pot_centers)
+        gyroid_audit = evaluate_weierstrass_enneper_gyroid(z_real=z_point[0], z_imag=z_point[1], dps=40)
+        fracture_audit = evaluate_weierstrass_fractal_fracture(
+            pot_centers.flatten()[:32],
+            a=fractal_a,
+            b=fractal_b,
+            num_terms=12,
+        )
+        # Containment holds when aperiodic S^2 barrier survives and L'Hopital damping caps branch drift
+        damping = float(fracture_audit["lhopital_regularization"]["damping_factor"])
+        contained = bool(barrier_ok and (damping > 0.0) and (gyroid_audit["interval_radius"] < 1e4))
+        return {
+            "contained": contained,
+            "barrier_ok": bool(barrier_ok),
+            "barrier_score": float(barrier_score),
+            "holder_exponent": float(fracture_audit["holder_exponent"]),
+            "lhopital_damping": damping,
+            "branch_cut_instability": bool(gyroid_audit["branch_cut_instability"]),
+            "interval_radius": float(gyroid_audit["interval_radius"]),
+        }
+
 
 def _slerp(p0: torch.Tensor, p1: torch.Tensor, t: float = 1.0) -> torch.Tensor:
     """

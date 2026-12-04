@@ -131,41 +131,54 @@ class ChiralGraphCompiler(nn.Module):
         edges: List[Dict[str, Any]],
         chirality: float,
         order: List[str],
-        module_name: str = "reasoner_flow"
+        module_name: str = "reasoner_flow",
+        pure_sandbox: bool = False,
     ) -> str:
         """
         Compiles the directed flow into executable Python code.
         If chirality > 0: Generates an iterative, streaming, dynamic pipeline.
         If chirality <= 0: Generates a functional, declarative, invariant-preserving class.
+        When pure_sandbox=True, omits sys/time host imports so the snippet executes inside
+        ASTCapabilityAuditor + UnsafeIsolationSandbox without ambient OS privileges.
         """
         lines = [
             "# -*- coding: utf-8 -*-",
-            f'"""Auto-generated executable flow compiled by ChiralGraphCompiler.',
+            '"""Auto-generated executable flow compiled by ChiralGraphCompiler.',
             f"Chirality Index: {chirality:+.4f} ({'Entropic / High-Freq Dynamic' if chirality > 0 else 'Negentropic / Structural Invariant'})",
             f"Topological Order: {' -> '.join(order)}",
             '"""',
-            "import sys",
-            "import time",
-            "from typing import Any, Dict",
-            "",
         ]
+        if pure_sandbox:
+            lines.extend([
+                "import math",
+                "from typing import Any, Dict",
+                "",
+            ])
+        else:
+            lines.extend([
+                "import sys",
+                "import time",
+                "from typing import Any, Dict",
+                "",
+            ])
 
         if chirality > 0:
             # Dynamic iterative pipeline
             lines.extend([
                 f"def run_{module_name}(initial_payload: Dict[str, Any] = None) -> Dict[str, Any]:",
-                "    state = initial_payload or {}",
-                "    print(f'[CHIRAL_FLOW] Starting dynamic execution pipeline (chi={chirality:+.4f})')",
+                "    state = dict(initial_payload or {})",
+                f"    print('[CHIRAL_FLOW] Starting dynamic execution pipeline (chi={chirality:+.4f})')",
                 "",
             ])
             for step_idx, node_id in enumerate(order):
                 node_data = next((n for n in nodes if n.get("id") == node_id), {"label": node_id})
                 label = node_data.get("label", node_id)
                 op = node_data.get("op", "transform")
+                ts_expr = f"{step_idx + 1}" if pure_sandbox else "time.time()"
                 lines.extend([
                     f"    # Step {step_idx + 1}: Node '{node_id}' ({label})",
-                    f"    print(f'  -> Executing [{node_id}] op={op}')",
-                    f"    state['{node_id}'] = {{'executed': True, 'timestamp': time.time(), 'op': '{op}'}}",
+                    f"    print('  -> Executing [{node_id}] op={op}')",
+                    f"    state['{node_id}'] = {{'executed': True, 'step': {ts_expr}, 'op': '{op}'}}",
                     "",
                 ])
             lines.extend([
@@ -178,10 +191,10 @@ class ChiralGraphCompiler(nn.Module):
             ])
         else:
             # Structural declarative pipeline
-            class_name = "".join(part.capitalize() for part in module_name.split("_"))
+            class_name = "".join(part.capitalize() for part in module_name.split("_")) or "ChiralFlow"
             lines.extend([
                 f"class {class_name}:",
-                f'    """Invariant-preserving structural manifold pipeline."""',
+                '    """Invariant-preserving structural manifold pipeline."""',
                 f"    CHIRALITY_INDEX: float = {chirality:.6f}",
                 "",
                 "    def __init__(self):",
@@ -195,13 +208,13 @@ class ChiralGraphCompiler(nn.Module):
                 lines.extend([
                     f"    def step_{safe_name}(self, payload: Dict[str, Any]) -> Dict[str, Any]:",
                     f"        # Node: {node_id} | Label: {label}",
-                    f"        payload['{node_id}'] = {{'status': 'converged', 'id': '{node_id}'}}",
-                    f"        return payload",
+                    f"        payload['{node_id}'] = {{'status': 'converged', 'id': '{node_id}', 'step': {step_idx + 1}}}",
+                    "        return payload",
                     "",
                 ])
             lines.extend([
                 "    def execute(self, payload: Dict[str, Any] = None) -> Dict[str, Any]:",
-                "        state = payload or {}",
+                "        state = dict(payload or {})",
             ])
             for node_id in order:
                 safe_name = node_id.replace("-", "_").replace(" ", "_")
@@ -209,9 +222,11 @@ class ChiralGraphCompiler(nn.Module):
             lines.extend([
                 "        return state",
                 "",
+                f"def run_{module_name}(initial_payload: Dict[str, Any] = None) -> Dict[str, Any]:",
+                f"    return {class_name}().execute(initial_payload)",
+                "",
                 'if __name__ == "__main__":',
-                f"    pipeline = {class_name}()",
-                "    res = pipeline.execute()",
+                f"    res = run_{module_name}()",
                 "    print('Structural Execution Result:', res)",
             ])
 
@@ -532,3 +547,45 @@ export function verifyTopologicalOrder(): boolean {{
                 "lean_certificate": lean_cert,
             }
         )
+
+    def compile_and_execute_isolated(
+        self,
+        graph_or_state: Union[Dict[str, Any], torch.Tensor],
+        module_name: str = "reasoner_flow",
+        payload: Optional[Dict[str, Any]] = None,
+        timeout_seconds: float = 4.0,
+    ) -> CompiledArtifact:
+        """
+        Compiles the chiral topological flow into pure-sandbox Python and runs it
+        inside UnsafeIsolationSandbox (AST escape guard + out-of-process worker)
+        without exposing host OS handles or the parent CPython heap.
+        """
+        from src.safety.unsafe_isolation_sandbox import UnsafeIsolationSandbox
+
+        artifact = self.compile(graph_or_state, target="python", module_name=module_name)
+        nodes = graph_or_state.get("nodes", []) if isinstance(graph_or_state, dict) else [
+            {"id": nid, "label": nid} for nid in artifact.execution_order
+        ]
+        edges = graph_or_state.get("edges", []) if isinstance(graph_or_state, dict) else [
+            {"source": artifact.execution_order[i], "target": artifact.execution_order[i + 1]}
+            for i in range(max(0, len(artifact.execution_order) - 1))
+        ]
+        pure_code = self.compile_to_python(
+            nodes=nodes,
+            edges=edges,
+            chirality=artifact.chirality,
+            order=artifact.execution_order,
+            module_name=module_name,
+            pure_sandbox=True,
+        )
+        sandbox = UnsafeIsolationSandbox(default_timeout_seconds=timeout_seconds)
+        exec_report = sandbox.execute_isolated(
+            code=pure_code,
+            entry_fn=f"run_{module_name}",
+            payload=payload or {},
+            timeout_seconds=timeout_seconds,
+        )
+        artifact.code = pure_code
+        artifact.metadata["pure_sandbox"] = True
+        artifact.metadata["sandbox_execution"] = exec_report
+        return artifact

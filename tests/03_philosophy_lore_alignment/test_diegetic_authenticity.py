@@ -17,7 +17,7 @@ def test_diegetic_authenticity():
     from src.core.dyadic_transfer import DyadicTransferMap
     
     dim = 256
-    engine = DiegeticPhysicsEngine(dim=dim, device='cpu')
+    engine = DiegeticPhysicsEngine(dim=dim, device='cpu', lightweight=True)
     
     # 1. Verify LoveVector
     print("\n[1] LoveVector Verification:")

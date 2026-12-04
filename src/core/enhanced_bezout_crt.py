@@ -427,6 +427,37 @@ class EnhancedBezoutCRT(nn.Module):
         # Compute IK trajectory
         return self.ik_solver.solve_trajectory(t)
 
+    def synchronize_weierstrass_branch_ik(
+        self,
+        state: torch.Tensor,
+        z_point: Tuple[float, float] = (0.25, 0.15),
+        num_steps: int = 12,
+    ) -> Dict:
+        """
+        Couples Bezout CRT numerical stabilization, CrossbarIKSolver trajectories,
+        and Weierstrass-Enneper Gyroid minimal-surface branch-cut audits to dampen
+        resonance trajectories approaching z^8 - 14 z^4 + 1 = 0 branch singularities.
+        """
+        from src.core.invariants import evaluate_weierstrass_enneper_gyroid
+
+        stabilized_state, crt_diag = self.refresh_bezout_coefficients(state)
+        gyroid_audit = evaluate_weierstrass_enneper_gyroid(z_real=z_point[0], z_imag=z_point[1], dps=40)
+
+        # Shift IK harmonic phases by Bonnet-modulated Weierstrass drift
+        drift_phase = min(0.5, float(gyroid_audit["float64_cancellation_drift"]) * 1e-2 + float(gyroid_audit["interval_radius"]))
+        self.ik_solver.synchronize_phase(0.0, drift_phase)
+        t_grid = torch.linspace(0.0, 1.0, max(2, int(num_steps)), device=self.moduli.device)
+        trajectory = self.ik_solver.solve_trajectory(t_grid)
+        if gyroid_audit["branch_cut_instability"]:
+            trajectory = trajectory * (1.0 / (1.0 + float(gyroid_audit["interval_radius"])))
+
+        return {
+            "stabilized_state": stabilized_state,
+            "crt_diagnostics": crt_diag,
+            "trajectory": trajectory,
+            "weierstrass_gyroid": gyroid_audit,
+        }
+
     def get_stability_metrics(self) -> Dict:
         """Get current stability metrics."""
         return {
@@ -437,6 +468,27 @@ class EnhancedBezoutCRT(nn.Module):
             'cache_size': len(self.bezout_cache),
             'stability_threshold': self.stability_threshold
         }
+
+    def cantor_compose_divisors(
+        self,
+        u1: List[int],
+        v1: List[int],
+        u2: List[int],
+        v2: List[int],
+        p: int = 97,
+    ) -> Tuple[List[int], List[int]]:
+        """Composes and reduces two Mumford divisors via Cantor's hyperelliptic Bezout algorithm."""
+        from src.safety.esoteric_elliptic_crypto import HyperellipticCantorJacobian, MumfordDivisor
+
+        jac = HyperellipticCantorJacobian(p=p)
+        res = jac.add_divisors(MumfordDivisor(u=u1, v=v1), MumfordDivisor(u=u2, v=v2))
+        return res.u, res.v
+
+    def audit_moduli_sea(self, p: int = 97, a: int = 1, b: int = 1) -> Dict[str, object]:
+        """Audits curve non-degeneracy via Schoof-Elkies-Atkin Frobenius trace."""
+        from src.safety.esoteric_elliptic_crypto import SEAModuliGuard
+
+        return SEAModuliGuard.frobenius_trace(p=p, a=a, b=b)
 
 def create_enhanced_bezout_crt(state_dim: int = 64) -> EnhancedBezoutCRT:
     """Factory function to create enhanced Bezout CRT."""

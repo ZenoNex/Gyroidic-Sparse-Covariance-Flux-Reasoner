@@ -2921,9 +2921,10 @@ class TracerOxygenAtmosphereEngine:
             self.emitter_pos[2], self.emitter_pos[2]
         ]
 
-        for _ in range(self.num_molecules):
-            theta = _honest_uniform(0.0, 2.0 * math.pi)
-            phi = _honest_uniform(0.0, math.pi)
+        for idx in range(self.num_molecules):
+            base_theta = (2.0 * math.pi * idx) / max(1, self.num_molecules)
+            theta = (base_theta + _honest_uniform(-0.25, 0.25)) % (2.0 * math.pi)
+            phi = _honest_uniform(0.2, math.pi - 0.2)
             vx = math.sin(phi) * math.cos(theta) * self.molecule_speed
             vy = math.sin(phi) * math.sin(theta) * self.molecule_speed
             vz = math.cos(phi) * self.molecule_speed
@@ -5997,3 +5998,165 @@ class SovereignRuptureOperator:
                 love_invariant_preserved=True,
                 message="Nominal non-dual balance maintained."
             )
+
+
+# =========================================================================
+# 24. CARRY ON & CARRY ME CLEANROOM PICKUP & CONSENT GOVERNANCE
+# =========================================================================
+
+
+@dataclass
+class CarryOnPayload:
+    """Preserved block-entity / tile-entity state carried without data loss."""
+
+    source_coord: Tuple[int, int, int]
+    block_type: str
+    nbt_state: Dict[str, Any]
+    mass_kg: float
+    inventory_fill_ratio: float
+    orientation: str = "north"
+
+
+class CarryOnOperator:
+    """
+    Cleanroom implementation of Tschipp's Carry On (github.com/Tschipp/CarryOn):
+    - Requires empty main_hand and off_hand plus active sneak posture.
+    - Lifts stateful block entities (chests, furnaces, conduits, batteries)
+      with 100% NBT/inventory/smelting/fluid state preservation.
+    - Applies mass- and inventory-scaled mobility slowness and blocks
+      GUI/tool/combat interactions until placed back onto a valid surface.
+    - Enforces configurable blacklist tags (e.g. spawners, bedrock anchors).
+    """
+
+    def __init__(self, blacklist: Optional[set] = None):
+        self.blacklist = set(blacklist or {"spawner", "bedrock_anchor", "void_monolith"})
+        self.carried_by_holder: Dict[str, CarryOnPayload] = {}
+
+    def is_carrying(self, holder_id: str) -> bool:
+        return holder_id in self.carried_by_holder
+
+    def can_use_item_or_gui(self, holder_id: str) -> bool:
+        """Hands-occupied lock: blocks GUI opening and item use while carrying."""
+        return not self.is_carrying(holder_id)
+
+    def compute_slowness_factor(self, holder_id: str) -> float:
+        """Returns speed multiplier in [0.25, 1.0] scaled by mass and fill ratio."""
+        payload = self.carried_by_holder.get(holder_id)
+        if payload is None:
+            return 1.0
+        penalty = min(0.75, 0.12 * max(0.0, payload.mass_kg) + 0.25 * max(0.0, min(1.0, payload.inventory_fill_ratio)))
+        return max(0.25, 1.0 - penalty)
+
+    def pickup_block_entity(
+        self,
+        holder_id: str,
+        coord: Tuple[int, int, int],
+        block_type: str,
+        nbt_state: Dict[str, Any],
+        main_hand: Optional[str] = None,
+        off_hand: Optional[str] = None,
+        is_sneaking: bool = False,
+        mass_kg: float = 1.5,
+        inventory_fill_ratio: float = 0.0,
+        orientation: str = "north",
+    ) -> Dict[str, Any]:
+        if self.is_carrying(holder_id):
+            return {"status": "DENIED", "reason": "HANDS_OCCUPIED"}
+        if main_hand is not None or off_hand is not None:
+            return {"status": "DENIED", "reason": "HANDS_NOT_EMPTY"}
+        if not is_sneaking:
+            return {"status": "DENIED", "reason": "SNEAK_REQUIRED"}
+        if block_type in self.blacklist:
+            return {"status": "BLACKLISTED", "reason": f"BLOCK_TYPE_BLACKLISTED:{block_type}"}
+
+        import copy
+        payload = CarryOnPayload(
+            source_coord=tuple(coord),
+            block_type=block_type,
+            nbt_state=copy.deepcopy(nbt_state),
+            mass_kg=float(mass_kg),
+            inventory_fill_ratio=float(inventory_fill_ratio),
+            orientation=orientation,
+        )
+        self.carried_by_holder[holder_id] = payload
+        return {
+            "status": "CARRYING",
+            "holder_id": holder_id,
+            "block_type": block_type,
+            "slowness_factor": self.compute_slowness_factor(holder_id),
+            "hands_locked": True,
+        }
+
+    def place_block_entity(
+        self,
+        holder_id: str,
+        target_coord: Tuple[int, int, int],
+        valid_surface: bool = True,
+    ) -> Dict[str, Any]:
+        if not self.is_carrying(holder_id):
+            return {"status": "NO_PAYLOAD", "reason": "NOT_CARRYING"}
+        if not valid_surface:
+            return {"status": "DENIED", "reason": "INVALID_SURFACE"}
+        payload = self.carried_by_holder.pop(holder_id)
+        return {
+            "status": "PLACED",
+            "coord": tuple(target_coord),
+            "block_type": payload.block_type,
+            "nbt_state": payload.nbt_state,
+            "orientation": payload.orientation,
+            "slowness_factor": 1.0,
+            "hands_locked": False,
+        }
+
+
+class CarryMeConsentGovernor:
+    """
+    Cleanroom implementation of the Carry Me consent addon & CarryMe request protocol:
+    - Enforces Meliponini alter-boundary consent before one entity/player can
+      pick up or shoulder-carry another entity/player.
+    - Supports per-entity `allow_carry` toggles, explicit `[Accept]`/`[Deny]`
+      request handshakes, and immediate dismount on sneak/shift.
+    """
+
+    def __init__(self):
+        self.allow_carry: Dict[str, bool] = {}
+        self.pending_requests: Dict[str, str] = {}  # target_id -> carrier_id
+        self.active_carries: Dict[str, str] = {}    # target_id -> carrier_id
+
+    def set_consent(self, entity_id: str, allowed: bool) -> Dict[str, Any]:
+        self.allow_carry[entity_id] = bool(allowed)
+        if not allowed and entity_id in self.active_carries:
+            self.dismount(entity_id)
+        return {"entity_id": entity_id, "allow_carry": self.allow_carry[entity_id]}
+
+    def request_carry(self, carrier_id: str, target_id: str, auto_if_opted_in: bool = True) -> Dict[str, Any]:
+        if carrier_id == target_id:
+            return {"status": "DENIED", "reason": "SELF_CARRY_INVALID"}
+        if target_id in self.active_carries:
+            return {"status": "DENIED", "reason": "TARGET_ALREADY_CARRIED"}
+        consented = self.allow_carry.get(target_id, False)
+        if consented and auto_if_opted_in:
+            self.active_carries[target_id] = carrier_id
+            return {"status": "CARRYING", "carrier_id": carrier_id, "target_id": target_id}
+        if not self.allow_carry.get(target_id, True):
+            return {"status": "VETOED", "reason": "CARRY_ME_CONSENT_DISABLED"}
+        self.pending_requests[target_id] = carrier_id
+        return {
+            "status": "PENDING_CONSENT",
+            "carrier_id": carrier_id,
+            "target_id": target_id,
+            "prompt_options": ["Accept", "Deny"],
+        }
+
+    def respond_carry(self, target_id: str, accepted: bool) -> Dict[str, Any]:
+        carrier_id = self.pending_requests.pop(target_id, None)
+        if carrier_id is None:
+            return {"status": "NO_PENDING_REQUEST"}
+        if not accepted:
+            return {"status": "DENIED", "carrier_id": carrier_id, "target_id": target_id}
+        self.active_carries[target_id] = carrier_id
+        return {"status": "CARRYING", "carrier_id": carrier_id, "target_id": target_id}
+
+    def dismount(self, target_id: str) -> Dict[str, Any]:
+        carrier_id = self.active_carries.pop(target_id, None)
+        return {"status": "DISMOUNTED" if carrier_id else "NOT_CARRIED", "target_id": target_id, "carrier_id": carrier_id}

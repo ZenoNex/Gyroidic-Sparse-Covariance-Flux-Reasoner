@@ -70,14 +70,12 @@ Python's built-in `hash()` is randomized per process via `PYTHONHASHSEED`. Using
 ## 3. High-Throughput Memory & Trust Vault Hashing (C++ xxHash)
 
 ### Policy
-Runtime forward passes requiring table lookups, memory slot indexing, and LSB salt extraction (such as in [`HeritableTrustVault`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/resonance_cavity.py#L84) and [`UniversalTopologyConverter`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/data/universal_topology_converter.py#L165)) must utilize C-accelerated xxHash (`xxh64` or `xxh3_64`) rather than slow Python SHA-256 loops.
+Runtime forward passes requiring table lookups, memory slot indexing, and LSB salt extraction (such as in [`HeritableTrustVault`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/resonance_cavity.py#L84) and [`UniversalTopologyConverter`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/data/universal_topology_converter.py#L165)) use C-accelerated hashing (`xxh64` or `xxh3_64`) for **non-cryptographic** slot indexing, while security-critical salts and integrity digests use HKDF-derived 256-bit keys and full `SHA3-256` / `SHA3-512` / `BLAKE2b` (`>= 256`-bit Grover margin).
 
-### Deterministic Salt Buffer
-To ensure cross-run determinism independent of `PYTHONHASHSEED`, the hash salt is registered directly as a PyTorch buffer:
-```python
-self.register_buffer('_hash_salt', torch.tensor(list(_salt_bytes), dtype=torch.uint8))
-```
-Because the salt is stored in the module's `state_dict`, saving and reloading a model checkpoint guarantees that the identical residue pattern maps to the exact same table slot.
+### Salt Buffer Isolation & `salt_id` Metadata (Option-D Migration v2)
+- **Envelope Path & Lossless Legacy Upgrade**: `resolve_node_salt_path` (`src/safety/hardware_fingerprint.py`) resolves `--salt-path` / `GYROID_SALT_PATH` first, then existing `data/.node_secret` or `data/.node_secret_<account>`, and otherwise `data/profiles/<account>/.node_secret.v2.json`. When `load_or_create_salt_envelope` (`src/safety/pqc_crypto.py`) encounters an unmigrated 32-byte legacy binary keyfile (e.g., an unbooted per-account `data/.node_secret_<account>`), it reads the raw bytes verbatim without `.strip()` and upgrades the envelope in-place to `schema: "gyroid-key-v2"` (`salt_id`, `epoch`, `master_seed_b64`, `Argon2id` `passphrase_auth`, and optional `previous_salt_id` rotation window).
+- **No Raw Secrets in Checkpoints**: Secret master keys (`_hmac_key`) and private HMAC salts (`_hash_salt`) MUST NOT be exported inside `gyroid_state.pt` `state_dict()`. Only public non-secret key identifiers (`salt_id`, `previous_salt_id`) and non-secret table-indexing metadata persist alongside checkpoints, and checkpoint loaders MUST scrub legacy `_hmac_key` / `_hash_salt` keys on load.
+- **Deterministic Re-Indexing Window**: `HeritableTrustVault` derives its subkey via `HKDF-SHA3-256(ikm=master_seed, info=b"gyroid/v2/trust-vault")` and records `previous_salt_id` across key rotation so legacy slots can re-index deterministically without leaking the underlying master key.
 
 ### Floating-Point Jitter Quantization
 Floating-point arithmetic introduces microscopic coprocessor and compiler non-determinism ($a + (b+c) \neq (a+b) + c$). To eliminate this before hashing:
@@ -140,8 +138,15 @@ Before returning telemetry, embeddings, or metrics to external UI consumers or d
 3. Booleans: Internal control flows must use continuous numeric metrics (`closure_score`, `margin`), projecting to boolean truth values only at the machine boundary display.
 
 ### Verification & Threshold Persistence (`ShamirThresholdSharing` / `GlobalPASAPI`)
-- **Mersenne-Prime $(t, n)$ Threshold Sharing**: Cross-node state recovery in [`ShamirThresholdSharing`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/p2p/bonfire_consensus.py) and `NonEulerShamirTopologySharing` operates over the exact integer prime field $\mathbb{F}_{M_{521}}$ ($M_{521} = 2^{521} - 1$), avoiding floating-point Lagrange drift while enforcing Meliponini selective puncture (`~0.3333` masked coordinates) prior to P2P distribution.
+- **Mersenne-Prime $(t, n)$ Threshold Sharing**: Cross-node state recovery in [`ShamirThresholdSharing`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/p2p/bonfire_consensus.py) and `NonEulerShamirTopologySharing` operates over the exact integer prime field $\mathbb{F}_{M_{521}}$ ($M_{521} = 2^{521} - 1$), avoiding floating-point Lagrange drift while enforcing Meliponini selective puncture (`~0.3333` masked coordinates) and hash-based VSS (`SHA3-256`) share commitments prior to P2P distribution.
 - **Irreducible `PAS_zeta` Drift Floor**: In [`GlobalPASAPI`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/global_pas_api.py), step-to-step `PAS_zeta` is measured from actual state transitions (`0.5 * rel_delta + 0.5 * pas_delta`) with a non-zero hardware-jitter floor ($\text{PAS}_\zeta \neq 0$ per CODES v40).
+
+---
+
+## 7. Honest Cryptographic Boundaries & Post-Quantum Migration Target
+- **Non-Cryptographic vs. Cryptographic Separation**: Geometric invariants (`EnhancedBezoutCRT`, `PolynomialCoprimeConfig`, `check_glyphlock`, `TEA-salt`, `xxh64`, and `harvest_honest_jitter`) provide structural stability and physical modeling stochasticity, NOT cryptographic confidentiality or unforgeability. Key generation, session tokens, nonces, and salts MUST use OS CSPRNG entropy (`secrets.token_bytes(32)` / `os.urandom(32)`).
+- **Grover-Safe Integrity & Domain Separation**: Security-critical commitments, integrity checks, and tokens MUST use `>= 256`-bit digests (`SHA3-256`, `SHA3-512`, `BLAKE2b`, `HMAC-SHA3-256`, or `HMAC-SHA-512`) and never `md5` or truncated sub-256-bit security IDs (short `blake2s` prefixes are strictly restricted to non-adversarial UI display tags). `PASLockToken` MUST enforce replay nonces and future-timestamp skew bounds.
+- **Shor-Resistant P2P & ZK Target (`cryptography >= 50.0.1`)**: Peer transport, Shamir share envelopes, and `soliton_smith.pt` exports use hybrid `X25519 + ML-KEM-768` (FIPS 203) key encapsulation with `AES-256-GCM` and `ML-DSA-65` (FIPS 204) digital signatures. `ZKAggregator` explicitly prohibits pairing-based `bn128` Groth16 in production and targets hash/lattice post-quantum ZK (STARK/FRI over prime fields + Lean 4 certificates). Checkpoint and P2P loading MUST disallow arbitrary unverified `pickle` deserialization (`weights_only=True` or safe structured payloads).
 
 ---
 

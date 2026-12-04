@@ -518,11 +518,12 @@ class HybridLassoQuantizer(nn.Module):
         # Project onto Codebook
         shape = x.shape
         x_flat = x.view(-1, 1) # [N, 1]
-        codes = self.codebook.view(1, -1) # [1, L]
+        codebook_dev = self.codebook.to(x_flat.device, x_flat.dtype)
+        codes = codebook_dev.view(1, -1) # [1, L]
         
         dist = (x_flat - codes).abs()
         idx = dist.argmin(dim=1)
-        x_q = self.codebook[idx].view(shape)
+        x_q = codebook_dev[idx].view(shape)
         
         # Force exact zero if Lasso silenced it (Codebook might not have exact 0 if levels are weird)
         # Ensure 0 is represented

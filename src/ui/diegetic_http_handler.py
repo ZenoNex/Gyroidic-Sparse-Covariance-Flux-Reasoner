@@ -80,9 +80,14 @@ def parse_multipart(body: bytes, boundary: bytes) -> dict:
 
 class RequestHandler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
-        self.send_header('Access-Control-Allow-Origin', '*')
+        origin = self.headers.get('Origin', '')
+        if origin.startswith('http://127.0.0.1') or origin.startswith('http://localhost') or origin.startswith('https://127.0.0.1') or origin.startswith('https://localhost'):
+            self.send_header('Access-Control-Allow-Origin', origin)
+            self.send_header('Vary', 'Origin')
+        else:
+            self.send_header('Access-Control-Allow-Origin', 'http://127.0.0.1')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With')
+        self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Gyroidic-CSRF-Token')
         http.server.SimpleHTTPRequestHandler.end_headers(self)
 
     def do_OPTIONS(self):
@@ -322,6 +327,17 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 except Exception as e:
                     self._send_error_json(str(e), 500)
                 return
+            elif base_path == '/api/learned_names':
+                try:
+                    eng = _backend_attr("ENGINE")
+                    if eng is not None and hasattr(eng, "list_learned_names"):
+                        learned = eng.list_learned_names()
+                    else:
+                        learned = {"tags": [], "archetypes": [], "cerumen_pots": [], "fossils": []}
+                    self._send_json({"status": "ok", **learned})
+                except Exception as e:
+                    self._send_error_json(str(e), 500)
+                return
             elif base_path == '/api/rss/feeds':
                 try:
                     feeds = _backend_attr("ENGINE").investor_ingestor.get_user_feeds() if hasattr(_backend_attr("ENGINE"), 'investor_ingestor') else []
@@ -483,16 +499,18 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 return
             
             elif base_path in ('/api/security/creator_status', '/api/security/node_account_status'):
-                from src.safety.hardware_fingerprint import is_creator_initialized, get_stable_hardware_fingerprint, get_active_node_account_info
-                info = get_active_node_account_info()
+                from src.safety.hardware_fingerprint import is_creator_initialized, get_active_node_account_info
+                info = get_active_node_account_info(include_private_path=False)
                 self._send_json({
                     'status': 'tombstoned' if base_path == '/api/security/creator_status' else 'active',
                     'tombstone': 'Sole Creator paradigm is tombstoned under Option D (Nomadic Sovereignty). Node accounts active.',
                     'initialized': is_creator_initialized(),
-                    'fingerprint': get_stable_hardware_fingerprint(),
                     'account': info.get('account', 'default'),
-                    'salt_path': info.get('salt_path', ''),
-                    'is_external_media': info.get('is_external_media', False)
+                    'salt_id': info.get('salt_id', ''),
+                    'salt_epoch': info.get('salt_epoch', 0),
+                    'previous_salt_id': info.get('previous_salt_id'),
+                    'is_external_media': info.get('is_external_media', False),
+                    'salt_initialized': info.get('is_initialized', False),
                 })
                 return
 
@@ -870,7 +888,8 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
         print(f"POST REQUEST RECEIVED: {self.path}")
         try:
             # --- SECURITY ENFORCEMENT ---
-            if self.path.startswith('/api/fs/'):
+            _origin = self.headers.get('Origin', '')
+            if self.path.startswith('/api/fs/') or self.path.startswith('/api/security/') or _origin:
                 token = self.headers.get('X-Gyroidic-CSRF-Token')
                 if not token or not hmac.compare_digest(token, _backend_attr("CSRF_TOKEN")):
                     self._send_error_json("Invalid or missing CSRF token. Request rejected.", 403)
@@ -2118,19 +2137,21 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 account = data.get("account") or os.environ.get("GYROID_ACCOUNT", "default")
                 from src.safety.hardware_fingerprint import verify_node_account, verify_sole_creator
                 if self.path == '/api/security/creator_login':
-                    # Tombstone notice with backwards-compatible auth
-                    verify_sole_creator(passphrase)
-                    self._send_json({
-                        "status": "ok",
-                        "tombstone": "Sole Creator authentication is tombstoned under Option D. Forwarded to sovereign node account.",
-                        "authenticated": True,
-                        "account": account
-                    })
+                    ok = bool(passphrase) and verify_sole_creator(passphrase)
+                    if ok:
+                        self._send_json({
+                            "status": "ok",
+                            "tombstone": "Sole Creator authentication is tombstoned under Option D. Verified via Argon2id.",
+                            "authenticated": True,
+                            "account": account
+                        })
+                    else:
+                        self._send_error_json("Authentication failed for sole creator tombstone route.", 401)
                 else:
-                    if verify_node_account(account=account, passphrase=passphrase):
+                    if bool(passphrase) and verify_node_account(account=account, passphrase=passphrase):
                         self._send_json({"status": "ok", "message": f"Authenticated as Node Account: {account}", "account": account})
                     else:
-                        self._send_json({"status": "error", "message": "Authentication failed for node account"})
+                        self._send_error_json("Authentication failed for node account", 401)
 
                 
             elif self.path == '/api/bonfire/add_peer':

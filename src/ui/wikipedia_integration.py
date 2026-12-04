@@ -363,5 +363,34 @@ class WikipediaIntegration:
             'failed_requests': 0
         }
 
+    def normalize_article_topology(self, url_or_title: str, sample_text: str) -> Dict:
+        """
+        Resolves canonical Wikipedia title/URL metadata without live network dependency
+        and scores extracted article text through Weierstrass fractal L'Hopital
+        regularization + AST code-escape screening.
+        """
+        import hashlib
+        import torch
+        from src.core.invariants import evaluate_weierstrass_fractal_fracture
+        from src.safety.unsafe_isolation_sandbox import ASTCapabilityAuditor
+
+        title = self.extract_title_from_url(url_or_title) if self.is_wikipedia_url(url_or_title) else str(url_or_title)
+        concepts = self.extract_key_concepts(title, sample_text)
+        byte_vals = [float(b) / 255.0 for b in (sample_text[:64] or title).encode("utf-8", errors="ignore")] or [0.0, 0.5]
+        fracture = evaluate_weierstrass_fractal_fracture(torch.tensor(byte_vals, dtype=torch.float32), a=0.5, b=7, num_terms=12)
+
+        code_audit = ASTCapabilityAuditor.audit(sample_text) if ("import " in sample_text or "__" in sample_text) else {
+            "safe": True, "violations": []
+        }
+        return {
+            "title": title,
+            "concepts": concepts,
+            "content_sha256": hashlib.sha256(sample_text.encode("utf-8", errors="replace")).hexdigest(),
+            "holder_exponent": float(fracture["holder_exponent"]),
+            "lhopital_damping": float(fracture["lhopital_regularization"]["damping_factor"]),
+            "ast_safe": bool(code_audit["safe"]),
+            "ast_violations": code_audit["violations"],
+        }
+
 # Global instance
 wikipedia_integration = WikipediaIntegration()

@@ -150,12 +150,12 @@ def test_unified_benchmark_runner():
     report = run_all_benchmarks(device="cpu")
     assert report["success"] is True
     assert report["total_passed"] == report["total_tests"]
-    assert report["total_passed"] == 64
-    assert report["total_tests"] == 64
+    assert report["total_passed"] == 65
+    assert report["total_tests"] == 65
     assert len(report["suites"]) == 8
 
     # Async unified benchmark runner verification
     async_report = asyncio.run(run_all_benchmarks_async(device="cpu"))
     assert async_report["success"] is True
-    assert async_report["total_passed"] == 64
+    assert async_report["total_passed"] == 65
 

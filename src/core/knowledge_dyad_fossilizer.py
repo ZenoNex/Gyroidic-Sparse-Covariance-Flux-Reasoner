@@ -858,6 +858,12 @@ class DyadFossilizer:
         ]
         
         # Update fast index, fossilized hash set, and atomic save guard under _save_lock
+        clean_desc = "".join(c for c in dyad.linguistic_description[:20] if c.isalnum()) or "dyad"
+        timestamp_int = int(datetime.datetime.now().timestamp() * 1000)
+        filename = f"encoding_{clean_desc}_{timestamp_int}.pt"
+        filepath = os.path.join(self.storage_dir, filename)
+        tmp_filepath = filepath + ".tmp"
+
         with self._save_lock:
             self.clean_prompt_hash(prompt_hash)
             torch.save(payload, tmp_filepath)

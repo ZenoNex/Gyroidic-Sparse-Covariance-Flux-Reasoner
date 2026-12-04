@@ -240,11 +240,11 @@ class TestCleanroomFactorSystems(unittest.TestCase):
         engine = TracerOxygenAtmosphereEngine(
             hull_bounds=(-10.0, 10.0, -5.0, 5.0, -10.0, 10.0),
             emitter_pos=(0.0, 0.0, 0.0),
-            num_molecules=8,
+            num_molecules=20,
             molecule_speed=10.0
         )
         self.assertFalse(engine.is_depressurized)
-        self.assertEqual(len(engine.molecules), 8)
+        self.assertEqual(len(engine.molecules), 20)
 
         # Add brick partition between emitter and obstructed player
         engine.add_brick_obstacle(1.0, 2.0, -3.0, 3.0, -3.0, 3.0)
@@ -255,7 +255,7 @@ class TestCleanroomFactorSystems(unittest.TestCase):
         }
 
         # Step multiple iterations to accumulate saturation
-        for _ in range(5):
+        for _ in range(12):
             res = engine.step(dt=0.05, consumer_positions=consumers)
 
         self.assertFalse(res["is_depressurized"])

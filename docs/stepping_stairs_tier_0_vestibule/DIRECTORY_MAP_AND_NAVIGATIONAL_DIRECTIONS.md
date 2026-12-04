@@ -38,13 +38,17 @@ This room is an invariant navigational station located on Tier 0 (The Vestibule)
 
 ```
 docs/
+├── CONJUGATE_COLOR_AND_VOXELBOXTER_INTEGRATION.md
 ├── DEPRECATION_TOMBSTONE.md
+├── Esoteric Elliptic Cryptography.pdf
 ├── FGRT_RNN_IMPLEMENTATION_DRAFTS.md
+├── hardware_stochasticity_pas.md
 ├── PROJECT_PITCH_BURDENED.md
 ├── STEPPING_STAIRS_NAVIGATIONAL_TREE.md
 ├── TAILSLAYER_PYOPENCL_ARCHITECTURE.md
 ├── UNIVERSAL_ORCHESTRATOR_REHYBRIDIZATION.md
 └── stepping_stairs_tier_0_vestibule/
+    ├── AUTORUN_AND_STARTUP_CLI_GUIDE.md
     ├── DIRECTORY_MAP_AND_NAVIGATIONAL_DIRECTIONS.md
     ├── 00_entrance_to_lower_level/
     │   └── ENTRANCE_PORTAL_TO_LOWER_LEVEL.md

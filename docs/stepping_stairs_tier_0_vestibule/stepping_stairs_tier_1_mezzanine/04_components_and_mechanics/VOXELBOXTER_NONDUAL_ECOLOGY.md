@@ -44,6 +44,9 @@ When external signals (3D meshes, audio streams, text documents, or video frames
    - Distilled topological signatures do not sit behind glass or inside cold databases.
    - They immediately populate the **Resonance Cavity** and the **Garden of Statistical Attractors** as active gravity wells that directly influence Voxelboxter's procedural physics and terrain formation.
 
+### Acoustic & Subterranean Aesthetic Anchor: Lena Raine's *otherside*
+A major musical and structural inspiration for Voxelboxter's subterranean cavern ecology and Option D exploration horizon is **Lena Raine's track *otherside*** (*Caves & Cliffs*, 2021; see [`collage_of_inspirations_4_15_2026.md`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/06_reports_and_inspirations/collage_of_inspirations_4_15_2026.md)). Its structural pivot from a crisp, inquisitive retro-synth motif (92 BPM, G major) into a warm, subterranean bass-and-chordal cavern expansion mirrors how Voxelboxter bridges discrete Morton-indexed voxel lattices with continuous B-spline / TPMS gyroid cavern conduits ($\beta_1$ handles), treating the underground "other side" of a manifold rupture as a site of harmonic curiosity rather than a sterile Dead Environment.
+
 ---
 
 ## 3. Topological Algebra Directly Inhabiting Voxelboxter
@@ -199,6 +202,11 @@ In harmony with the Non-Dual Manifold, classic gameplay systems from renowned sa
 
 ### I. Mendelian Animal Genetics (`FaunaGeneticsComponent` - Animal Husbandry Cleanroom)
 - Chromosomal alleles govern movement speed, jump height, and material yields, supporting Mendelian inheritance, crossover, and flux-induced mutations.
+
+### J. Stateful Block-Entity Pickup & Consensual Entity Carrying (`CarryOnOperator` & `CarryMeConsentGovernor` - Carry On / Carry Me Cleanroom)
+- Cleanroom-engineered from [Tschipp/CarryOn](https://github.com/Tschipp/CarryOn) and the **Carry Me** consent addon in [`cleanroom_mechanics.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py) and wired onto `VoxelboxterEngine.carry_on` / `VoxelboxterEngine.carry_me`:
+  - **Carry On (`CarryOnOperator`)**: Requires empty hands (`main_hand is None and off_hand is None`) and active sneak posture (`is_sneaking=True`) to lift stateful block entities (chests, furnaces, conduits, batteries) with 100% NBT/inventory/smelting/fluid state preservation, mass-scaled mobility slowness (`compute_slowness_factor`), hands-occupied GUI/tool lock, and blacklist gating (`spawner`, `bedrock_anchor`, `void_monolith`).
+  - **Carry Me (`CarryMeConsentGovernor`)**: Enforces Meliponini alter-boundary consent before lifting another entity or player via per-entity `allow_carry` toggles, explicit `[Accept]` / `[Deny]` request handshakes (`request_carry`, `respond_carry`), and immediate dismount (`dismount`).
 
 ---
 

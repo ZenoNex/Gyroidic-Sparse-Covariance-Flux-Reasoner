@@ -682,7 +682,15 @@ class GyroidicGraphManager:
             comp_members.setdefault(find(i), []).append(i)
 
         if len(comp_members) > 1:
-            # Anchor on the largest connected component and tether every smaller component to it
+            # Anchor on the largest connected component and tether every smaller component to it,
+            # tagging Rupert mutual-passage friendship compatibility via compute_rupert_passage_matrix.
+            rupert_info = None
+            try:
+                from src.core.invariants import compute_rupert_passage_matrix
+                rupert_info = compute_rupert_passage_matrix(states.float())
+            except Exception:
+                rupert_info = None
+
             sorted_comps = sorted(comp_members.values(), key=len, reverse=True)
             main_indices = torch.tensor(sorted_comps[0], dtype=torch.long)
             for comp in sorted_comps[1:]:
@@ -695,7 +703,14 @@ class GyroidicGraphManager:
                 dst_j = int(main_indices[c_m].item())
                 best_sim = float(sub_sims[r_c, c_m].item())
                 bridge_w = max(0.35, best_sim * PERCOLATION_2D_SQUARE)
-                edges.append(_compute_edge(src_i, dst_j, force_type="PERCOLATION_BRIDGE", min_weight=bridge_w))
+                edge_rec = _compute_edge(src_i, dst_j, force_type="PERCOLATION_BRIDGE", min_weight=bridge_w)
+                if rupert_info is not None:
+                    edge_rec["rupert_passable"] = bool(rupert_info["mutual_friendship"][src_i, dst_j].item())
+                    edge_rec["lonely_sphere_endpoint"] = bool(
+                        rupert_info["lonely_sphere_mask"][src_i].item()
+                        or rupert_info["lonely_sphere_mask"][dst_j].item()
+                    )
+                edges.append(edge_rec)
                 main_indices = torch.cat([main_indices, comp_tensor])
 
         return edges

@@ -23,15 +23,22 @@ class TestP2POpenRequestAndRogueDefense(unittest.TestCase):
         self.assertGreater(self.defense.total_jitter_applied_ms, 0.0)
 
     def test_zk_state_commitment(self):
-        """Verifies deterministic Blake2s zero-knowledge state commitment."""
+        """Verifies salted SHA3-256 zero-knowledge state commitment (unlinkable by default, deterministic with nonce)."""
         state_a = {"weight": 0.42, "betti_1": 2, "soliton": "stable"}
         state_b = {"soliton": "stable", "weight": 0.42, "betti_1": 2}  # Permuted keys
-        
-        comm_a = self.defense.compute_zk_commitment(state_a)
-        comm_b = self.defense.compute_zk_commitment(state_b)
-        
+
+        # Default salted commitments are unlinkable (different CSPRNG nonces)
+        salted_a = self.defense.compute_zk_commitment(state_a)
+        salted_b = self.defense.compute_zk_commitment(state_b)
+        self.assertEqual(len(salted_a), 64)  # 256-bit hex hash
+        self.assertNotEqual(salted_a, salted_b)
+
+        # Deterministic verification with explicit blinding_nonce
+        nonce = b"fixed_test_blinding_nonce_32byte"
+        comm_a = self.defense.compute_zk_commitment(state_a, blinding_nonce=nonce)
+        comm_b = self.defense.compute_zk_commitment(state_b, blinding_nonce=nonce)
         self.assertEqual(comm_a, comm_b)
-        self.assertEqual(len(comm_a), 64)  # 256-bit hex hash
+        self.assertEqual(len(comm_a), 64)
 
     def test_rogue_predictor_synthetic_timing_detection(self):
         """Tests that automated synthetic timing regularity triggers rogue predictor slashing."""

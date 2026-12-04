@@ -54,16 +54,27 @@ class CanonicalProjector:
         self.entropy_threshold = 0.75
         self.max_rois = 4
         
-        # Load or generate persistent node HMAC secret for anti-poisoning topology
-        # Supports sovereign node accounts and external flashdrives (Option D)
+        # Load or generate domain-separated HKDF subkey from Option-D SaltEnvelopeV2
+        from src.safety.pqc_crypto import DOMAIN_TEXT_PROJECTION, compute_salt_id, derive_domain_subkey
+        import secrets
         if hmac_key is not None:
-            self._hmac_key = hmac_key
+            raw_key = bytes(hmac_key)
+            self._hmac_key = derive_domain_subkey(raw_key, DOMAIN_TEXT_PROJECTION, account=self.account)
+            self.salt_id = compute_salt_id(raw_key)
+            self.previous_salt_id = None
         else:
             try:
-                from src.safety.hardware_fingerprint import load_or_create_node_salt
-                self._hmac_key = load_or_create_node_salt(salt_path=self.salt_path, account=self.account)
+                from src.safety.hardware_fingerprint import load_or_create_node_salt_envelope
+                env = load_or_create_node_salt_envelope(salt_path=self.salt_path, account=self.account)
+                self._hmac_key = env.derive_subkey(DOMAIN_TEXT_PROJECTION)
+                self.salt_id = env.salt_id
+                self.previous_salt_id = env.previous_salt_id
             except Exception:
-                self._hmac_key = b"gyroidic_canonical_node_secret_"
+                # Fail closed: ephemeral CSPRNG subkey, never static hardcoded constant
+                ephemeral = secrets.token_bytes(32)
+                self._hmac_key = derive_domain_subkey(ephemeral, DOMAIN_TEXT_PROJECTION, account=self.account)
+                self.salt_id = compute_salt_id(ephemeral)
+                self.previous_salt_id = None
 
 
     # -----------------------------
@@ -99,7 +110,7 @@ class CanonicalProjector:
             vec[0, idx] += magnitude
 
         if len(text) > 0:
-            digest = hmac.new(self._hmac_key, text.encode('utf-8'), hashlib.sha256).digest()
+            digest = hmac.new(self._hmac_key, text.encode('utf-8'), hashlib.sha3_256).digest()
             salt = int.from_bytes(digest[:4], byteorder='big') % self.dim
             vec[0, salt] *= 1.1
 

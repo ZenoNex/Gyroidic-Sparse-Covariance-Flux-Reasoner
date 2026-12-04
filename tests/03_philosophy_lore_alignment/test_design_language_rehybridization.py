@@ -82,7 +82,7 @@ class TestDesignLanguageRehybridization(unittest.TestCase):
             Path(f_path).unlink(missing_ok=True)
 
     def test_diegetic_backend_poly_embedder_binding(self):
-        engine = DiegeticPhysicsEngine(dim=self.dim, device='cpu')
+        engine = DiegeticPhysicsEngine(dim=self.dim, device='cpu', lightweight=True)
         self.assertTrue(hasattr(engine, 'poly_embedder'))
         self.assertIsNotNone(engine.poly_embedder)
         

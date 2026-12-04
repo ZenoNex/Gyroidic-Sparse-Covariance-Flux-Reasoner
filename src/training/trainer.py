@@ -13,8 +13,9 @@ Structural Adaptation utilities for GyroidicFluxReasoner.
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
-from typing import Dict, Optional, Callable
+from typing import Dict, Optional, Callable, Any
 import numpy as np
 from src.core.honest_jitter import harvest_honest_jitter
 
@@ -765,6 +766,62 @@ class StructuralAdaptor:
             if val_loader is not None:
                 val_metrics = self.stability_check(val_loader)
                 print(f"  Val - Pressure: {val_metrics['pressure']:.4f}")
+
+    def evaluate_weierstrass_scaffolding(self, hidden_state: torch.Tensor, dt: float = 0.1) -> Dict[str, Any]:
+        """Delegates to couple_scaffold_with_weierstrass using live trainer modules."""
+        return couple_scaffold_with_weierstrass(
+            energy_monitor=self.energy_monitor,
+            ntm=self.ntm,
+            scaffold=self.poly_scaffold,
+            hidden_state=hidden_state,
+            dt=dt,
+        )
+
+
+def couple_scaffold_with_weierstrass(
+    energy_monitor: StructuralEnergyMonitor,
+    ntm: NTMOperator,
+    scaffold: PolynomialCoefficientFunctional,
+    hidden_state: torch.Tensor,
+    dt: float = 0.1,
+) -> Dict[str, Any]:
+    """
+    Couples NTMOperator asymptotic tau warping, PolynomialCoefficientFunctional
+    expansion & adaptation, Weierstrass fractal L'Hopital damping, and
+    StructuralEnergyMonitor V_m energy gap tracking.
+    """
+    from src.core.invariants import evaluate_weierstrass_fractal_fracture
+
+    state = hidden_state.detach().float()
+    if state.dim() == 1:
+        state = state.unsqueeze(0)
+    if state.shape[-1] != scaffold.state_dim:
+        state = F.adaptive_avg_pool1d(state.unsqueeze(1), scaffold.state_dim).squeeze(1)
+
+    poly_out = scaffold(state)
+    fracture = evaluate_weierstrass_fractal_fracture(poly_out.flatten(), a=0.5, b=7, num_terms=14)
+    lhopital_damp = float(fracture["lhopital_regularization"]["damping_factor"])
+
+    negentropy = torch.abs(poly_out).mean(dim=-1, keepdim=True) + 1e-4
+    warping = ntm(negentropy, torch.tensor(float(dt), device=state.device))
+
+    # Build bounded [state_dim, degree+1] update aligned with warped Weierstrass regularity
+    res_grad = state.mean(dim=0, keepdim=True).t() * warping.unsqueeze(0) * lhopital_damp
+    scaffold.update_coefficients(res_grad, torch.zeros_like(res_grad))
+
+    base_pressure = torch.norm(poly_out, dim=-1) * lhopital_damp
+    alt_pressures = torch.stack([base_pressure + 0.1, base_pressure + 0.35], dim=-1)
+    energy_monitor.update(base_pressure, alt_pressures)
+
+    return {
+        "warping": warping,
+        "poly_out": poly_out,
+        "ntm_state": ntm.get_asymptotic_state(),
+        "energy_metrics": energy_monitor.get_metrics(),
+        "energy_gap": energy_monitor.get_gap(),
+        "weierstrass_holder_exponent": fracture["holder_exponent"],
+        "lhopital_damping": lhopital_damp,
+    }
 
 
 
