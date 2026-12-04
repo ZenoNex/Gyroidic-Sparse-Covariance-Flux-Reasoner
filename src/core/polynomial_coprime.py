@@ -913,7 +913,7 @@ class PolynomialCoprimeConfig:
         basis_vals = self.basis.evaluate(x)
         
         # Get coefficients for k-th polynomial: [D]
-        theta_k = self.theta[k]
+        theta_k = self.theta[k].to(basis_vals.device, basis_vals.dtype)
         
         # Compute _k(x) = _i _k[i]  p_i(x)
         if basis_vals.dim() == 1:

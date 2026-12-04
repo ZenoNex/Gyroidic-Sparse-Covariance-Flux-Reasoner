@@ -192,3 +192,45 @@ class ResonantSVNNOracle(nn.Module):
                 self.trust_tracker.update(rho_def)
                             
         return subversion_tensor, toxicity_tensor
+
+    def audit_untrusted_code_and_state(
+        self,
+        code: str,
+        voxel_state: torch.Tensor,
+        entry_fn: str = "run_flow",
+        payload: Optional[dict] = None,
+    ) -> dict:
+        """
+        Executes static AST escape detection + out-of-process UnsafeIsolationSandbox
+        coupled with TripartiteEvidenceModule, RelationalKappa thresholding, and
+        RedTeamProjection subspace suppression on blocked escape vectors.
+        """
+        from src.safety.unsafe_isolation_sandbox import UnsafeIsolationSandbox
+        from src.core.evidence_modules import TripartiteEvidenceModule
+
+        sandbox = UnsafeIsolationSandbox(default_timeout_seconds=4.0)
+        sandbox_res = sandbox.execute_isolated(code=code, entry_fn=entry_fn, payload=payload or {})
+        subversion, toxicity = self.forward(voxel_state)
+
+        ev_mod = TripartiteEvidenceModule(hidden_dim=self.hidden_dim)
+        pooled = voxel_state.mean(dim=1) if voxel_state.dim() > 2 else voxel_state
+        ev_metrics = ev_mod(pooled)
+
+        # Escalate toxicity and project out unsafe subspace if AST escape was blocked
+        blocked = sandbox_res.get("status") == "BLOCKED_ESCAPE_ATTEMPT"
+        projected_state = pooled
+        if blocked:
+            toxicity = toxicity + max(1.0, float(len(sandbox_res.get("audit", {}).get("violations", []))))
+            self.relational_kappa.update(toxicity.mean())
+            if self.red_team_projection is not None:
+                projected_state = self.red_team_projection(pooled, is_good_bug=False, soft_censor_alpha=1.0)
+
+        return {
+            "sandbox_result": sandbox_res,
+            "subversion": subversion,
+            "toxicity": toxicity,
+            "evidence_metrics": ev_metrics,
+            "escape_blocked": blocked,
+            "projected_state": projected_state,
+            "kappa_threshold": self.containment_pressure_threshold,
+        }

@@ -67,7 +67,7 @@ class TestEndogenousCoupling(unittest.TestCase):
         self.assertEqual(out_far.shape, states.shape)
 
     def test_diegetic_engine_jaccard_bubble(self):
-        engine = DiegeticPhysicsEngine(dim=64, k=5, device='cpu')
+        engine = DiegeticPhysicsEngine(dim=64, k=5, device='cpu', lightweight=True)
         
         res1 = engine._process_input_internal("hello world physical resonance simulation")
         self.assertIn("response", res1)
@@ -79,7 +79,7 @@ class TestEndogenousCoupling(unittest.TestCase):
         self.assertIn("response", res3)
 
     def test_user_alias_geometric_shielding(self):
-        engine = DiegeticPhysicsEngine(dim=64, k=5, device='cpu')
+        engine = DiegeticPhysicsEngine(dim=64, k=5, device='cpu', lightweight=True)
         
         # Initial obstruction point should be zero
         initial_o = engine.unknowledge_domain.o.clone()

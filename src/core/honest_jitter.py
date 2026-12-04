@@ -9,6 +9,7 @@ import torch
 import torch.nn as nn
 import time
 import os
+from typing import Optional, Tuple
 from src.core.device_utils import DEVICE
 
 # Global cache for jitter to avoid excessive DRAM harvesting which can freeze Pascal GPUs
@@ -251,3 +252,15 @@ def fractal_pad(x: torch.Tensor, target_dim: int, mode: str = 'asymmetry_preserv
         mode = 'constant'
         
     return torch.nn.functional.pad(x, (0, diff), mode=mode)
+
+
+def map_jitter_to_edwards_elligator2(r_raw: Optional[int] = None) -> Tuple[int, int, int]:
+    """
+    Maps a 64-bit hardware timing jitter integer deterministically onto a
+    Montgomery/Twisted-Edwards curve point in constant time via Elligator 2.
+    """
+    import time
+    from src.safety.esoteric_elliptic_crypto import TwistedEdwardsElligator2
+
+    jitter_int = int(r_raw) if r_raw is not None else int(time.perf_counter_ns() & 0x7FFFFFFF)
+    return TwistedEdwardsElligator2().elligator2_map(jitter_int)

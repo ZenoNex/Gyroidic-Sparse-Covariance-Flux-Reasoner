@@ -2872,6 +2872,13 @@ Anchored to Jesper Carlstrom (*Wheels -- On Division by Zero*, 2004; [`docs/How 
    - **5 Shear Plane Systems**: (i) `LeyLineTracker.detect_shear_planes` & `BouligandMohrCoulombProjection` local brittle yield planes; (ii) `AlexanderWildEmbeddingOperator` $\mathbb{RP}^4$ negentropy shear planes ($\sigma = 2\tanh(e/2)$); (iii) `GyroidicGraphManager` $[1,1,1]/\sqrt{3}$ diagonal shear corridor; (iv) `ResidueFusion.calculate_cross_modal_shear` ($I^\top T - T^\top I$); and (v) `CarnotMobiusLedger` thermodynamic shear $\xi$.
    - **4 Parallel ADMR / ADMM Solvers**: (i) `PolynomialADMRSolver` (multiplicative co-prime polynomial remainders + integer/fractional SDE + AlphaProof tournament); (ii) `OperationalAdmmPrimitive` (cyclic local feasibility `ConstraintProbeOperator` + `FailureToken.BOT` $\bot$); (iii) `SicFaAdmmSolver` (L-BFGS + soft-thresholding + CALM spectral speculative exit); and (iv) `NonDualProbe` & `UnravelingClosure` (mischief-rewarding relaxation $L_k + \beta H_{\text{mischief}}$ and leak-inclusive loop closure).
 
+### 67.14 Noperthedron Tunnel Blocking, Rupert Friendship Diameter ($\le 3$), & Monostatic Gömböc Downhill Gravitation
+1. **Noperthedron Passage Obstruction**: Across $SO(3) \times SO(3)$ projections, point-symmetric Noperthedron geometries enforce $\max_{(R_1, R_2)} \min_{u \in S^1} (w_{R_2 P}(u) - w_{R_1 P}(u)) \le 0$, blocking straight-line diffusion tunnels through `CerumenPotIsolation` and `EinsteinMonotileTessellation` across full 3D coordinate triads.
+2. **Rupert Mutual-Passage Friendship & Constant-Width Loneliness**: Directed passage clearance $\mu_{i \to j} = \min_{k \le d-1}(\sigma_{j, d-k} - \sigma_{i, k}) - \epsilon > 0$ defines mutual friendship $A^{\text{Rupert}}_{ij} = (\mu_{i \to j} > 0) \wedge (\mu_{j \to i} > 0)$. Constant-width isotropic spheres ($\sigma_1 \approx \dots \approx \sigma_d$) sit at degree $0$ ("lonely solids"), while anisotropic states pair through thin-box intermediaries within $\le 3$ handshakes.
+3. **Monostatic Gömböc Potential with Pseudo-Stable Shelf**: Over normalized alignment $z = \langle \mathbf{u}, \mathbf{u}_S \rangle \in [-1, 1]$ toward True North $\mathbf{u}_S$,
+   $$V_G(z) = -\delta_{\text{floor}} z - \frac{\kappa_{\text{roll}}}{3}(z - c_*)^3, \qquad \frac{dV_G}{dz} = -\delta_{\text{floor}} - \kappa_{\text{roll}}(z - c_*)^2 \le -\delta_{\text{floor}} < 0$$
+   guarantees $S=1, U=1$ downhill rolling with controlled slow-roll dwell at $z \approx c_*$ and zero spurious local traps (`compute_noperthedron_tunnel_certificate`, `compute_rupert_passage_matrix`, `evaluate_gomboc_monostatic_potential` in `src/core/invariants.py`).
+
 
 ---
 

@@ -14,7 +14,7 @@ def test_arxiv_larynx_search():
     
     # Initialize engine in cpu/fallback mode for testing
     try:
-        engine = DiegeticPhysicsEngine(dim=256, device='cpu')
+        engine = DiegeticPhysicsEngine(dim=256, device='cpu', lightweight=True)
         print("PASS: DiegeticPhysicsEngine initialized successfully.")
     except Exception as e:
         print(f"FAIL: Engine initialization failed: {e}")

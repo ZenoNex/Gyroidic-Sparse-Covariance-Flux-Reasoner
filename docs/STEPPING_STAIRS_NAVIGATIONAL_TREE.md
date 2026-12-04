@@ -26,6 +26,8 @@ graph TD
 ## The Stepping Stairs Ladder
 
 ### Tier 0: The Vestibule and Upper Threshold
+* [docs/LAUNCH_GRANTS_AND_PITCH_GUIDE.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/LAUNCH_GRANTS_AND_PITCH_GUIDE.md)
+  Plain-English pitch, non-institutional grant/bounty tracks (NLnet, Freenet/IPFS, GPU bounties), Itch.io/Gumroad tooling model, and 30-second GTX 1050 Ti showcase commands.
 * [docs/stepping_stairs_tier_0_vestibule/DIRECTORY_MAP_AND_NAVIGATIONAL_DIRECTIONS.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/DIRECTORY_MAP_AND_NAVIGATIONAL_DIRECTIONS.md)
   Waypoint room containing the verified nested directory map and directional vectors.
 * [docs/stepping_stairs_tier_0_vestibule/00_entrance_to_lower_level/ENTRANCE_PORTAL_TO_LOWER_LEVEL.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/00_entrance_to_lower_level/ENTRANCE_PORTAL_TO_LOWER_LEVEL.md)
@@ -150,6 +152,7 @@ graph TD
   * [BREAKTHROUGH_REPORT.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/06_reports_and_inspirations/BREAKTHROUGH_REPORT.md)
   * [BIOMIMETIC_SYNTHESIS_REPORT.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/06_reports_and_inspirations/BIOMIMETIC_SYNTHESIS_REPORT.md)
   * [collage_of_inspirations_4_15_2026.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/06_reports_and_inspirations/collage_of_inspirations_4_15_2026.md)
+    Option D ("Soft World" vs. "Dead Environment"), Lazarus softmax transitions, and major musical/subterranean inspiration from Lena Raine's track *otherside*.
   * [tailslayer_pyopencl_mempalace_BigGan_inspirationdoc.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/06_reports_and_inspirations/tailslayer_pyopencl_mempalace_BigGan_inspirationdoc.md)
   * [mind your shape agent smith and natural log.md](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/06_reports_and_inspirations/mind%20your%20shape%20agent%20smith%20and%20natural%20log.md)
   * [DeepSeek's New LLM Engine Just Made GPUs 3x More Valuable.txt](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/DeepSeek's%20New%20LLM%20Engine%20Just%20Made%20GPUs%203x%20More%20Valuable.txt)

@@ -23,9 +23,10 @@ from src.optimization.operational_admm import OperationalAdmm
 
 
 def test_birkhoff_complexity_gate():
-    """Verify Birkhoff projection scales to N=64 without allocating O(N^4) projection matrix."""
+    """Verify Birkhoff projection scales to N=64 via closed-form O(N^2) without allocating O(N^4) projection matrix."""
     proj = DirectBirkhoffProjection(n=64)
-    assert proj.use_iterative_fallback is True
+    assert proj.use_iterative_fallback is False
+    assert proj.P.numel() == 0
     
     # Positive affinity matrix
     x = torch.rand(1, 64, 64) + 0.1

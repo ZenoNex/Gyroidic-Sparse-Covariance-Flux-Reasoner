@@ -1,3 +1,4 @@
+from typing import Dict, Tuple
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -123,6 +124,39 @@ def conformal_to_gyroid_mapping(log_polar_coords: torch.Tensor, gyroid_dim: int 
     
     # Project and apply non-linear trigonometric gyroid wrapping
     gyroid_space = torch.matmul(log_polar_coords, mixing_matrix)
-    # Apply standard gyroid equation approximation: sin(x)cos(y) + ...
-    # We use a simplified element-wise wrapping for topological closure
-    return torch.sin(gyroid_space) * torch.cos(gyroid_space.roll(1, dims=-1))
+    # Apply standard gyroid minimal-surface implicit wrapping: sin(x)cos(y) + sin(y)cos(z) + sin(z)cos(x)
+    x_shift = gyroid_space
+    y_shift = gyroid_space.roll(1, dims=-1)
+    z_shift = gyroid_space.roll(2, dims=-1)
+    return (torch.sin(x_shift) * torch.cos(y_shift) + torch.sin(y_shift) * torch.cos(z_shift) + torch.sin(z_shift) * torch.cos(x_shift)) / 3.0
+
+
+def evaluate_weierstrass_surgery_parity(
+    surgeon: IntercosaminationOperator,
+    mirror: MirrorTestProbe,
+    cnn_feat: torch.Tensor,
+    gyroid_residue: torch.Tensor,
+    z_point: Tuple[float, float] = (0.35, 0.25),
+) -> dict:
+    """
+    Couples IntercosaminationOperator handle surgery with exact Weierstrass-Enneper
+    Gyroid minimal-surface diagnostics and MirrorTestProbe PAS_h coherence parity.
+    """
+    from src.core.invariants import evaluate_weierstrass_enneper_gyroid
+
+    interlaced = surgeon(cnn_feat, gyroid_residue)
+    gyroid_eval = evaluate_weierstrass_enneper_gyroid(z_real=z_point[0], z_imag=z_point[1], dps=40)
+    surface_vec = torch.tensor(gyroid_eval["surface_xyz"], device=interlaced.device, dtype=interlaced.dtype)
+
+    # Inject Weierstrass minimal-surface tangent alignment across leading gyroid coordinates
+    bone_modulated = gyroid_residue.clone()
+    mod_k = min(3, bone_modulated.shape[-1])
+    bone_modulated[..., :mod_k] = bone_modulated[..., :mod_k] + 0.05 * surface_vec[:mod_k]
+
+    pas_h, valid = mirror(interlaced, bone_modulated)
+    return {
+        "interlaced": interlaced,
+        "pas_h": pas_h,
+        "parity_valid": valid,
+        "weierstrass_gyroid": gyroid_eval,
+    }

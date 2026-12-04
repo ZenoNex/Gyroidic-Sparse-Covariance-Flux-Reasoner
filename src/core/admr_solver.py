@@ -1182,5 +1182,11 @@ class PolynomialADMRSolver(nn.Module):
             "dead_logic_detected": bool(not tutte_satisfied),
         }
 
+    def lubricate_padic_formal_log(self, z_scalar: float, order: int = 5) -> float:
+        """Applies p-adic formal-group elliptic logarithm chart near singular ruptures."""
+        from src.safety.esoteric_elliptic_crypto import PAdicFormalGroupLog
+
+        return PAdicFormalGroupLog().elliptic_log(z=z_scalar, order=order)
+
 
 

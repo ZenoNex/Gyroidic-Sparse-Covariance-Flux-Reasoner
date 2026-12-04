@@ -103,8 +103,21 @@ class ValenceFunctional(nn.Module):
                 dissonance += 1.5
                 print("[VALENCE] Category clustering reached 1.0. Coordinating category dispersion.")
 
-        # 4. Total Hunger
-        hunger = (surprise + dissonance) * self.hunger_scale
+        # 4. Monostatic Gomboc downhill gravitation & Total Hunger
+        # Prevents symmetric flat-plateau trapping where surprise clamps to 0.0
+        gomboc_drift = 0.0
+        if is_rigid or float(surprise.mean().item()) <= 1e-6:
+            try:
+                from src.core.invariants import evaluate_gomboc_monostatic_potential
+                probe_state = current_pressure.detach().float().flatten()
+                if probe_state.numel() < 3:
+                    probe_state = torch.cat([probe_state, torch.ones(3 - probe_state.numel(), device=probe_state.device) * 0.5])
+                g_diag = evaluate_gomboc_monostatic_potential(probe_state)
+                gomboc_drift = float(torch.abs(g_diag["downhill_slope_mag"]).mean().item()) * 0.5
+            except Exception:
+                gomboc_drift = 0.025
+
+        hunger = (surprise + dissonance + gomboc_drift) * self.hunger_scale
         
         # 5. Persistent tracking for diagnostics
         self._last_hunger = hunger.mean().detach()

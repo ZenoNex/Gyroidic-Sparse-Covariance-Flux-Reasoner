@@ -42,12 +42,14 @@ As formalized in `collage_of_inspirations_4_15_2026.md` and `BONFIRE_P2P_FEDERAT
 * **Decentralized Nomadic Peer Network**: The reasoner operates as a nervous system and sovereign agent among peers. Every human or operator participates as a sovereign **Node User Account** with their own independent security salt.
 * **Portable Flashdrive Media**: Node operators can hold their cryptographic identity and HMAC anti-poisoning salts on external removable media (USB flashdrives). Plugging in the drive initializes the node's topological trust under that operator's key; removing the drive disconnects the cryptographic seed without altering the code or manifold weights.
 
-### Security Salt Resolution Lifecycle
+### Security Salt Envelope (`gyroid-key-v2`) & Rotation Lifecycle
 1. When launched with `--salt-path <PATH>` (e.g. `E:\node_salt.key`):
-   - [`src/safety/hardware_fingerprint.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/safety/hardware_fingerprint.py) resolves the target path.
-   - If the keyfile exists on the flashdrive, its 32-byte cryptographic entropy is loaded directly into [`CanonicalProjector`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/data/canonical_projection.py) and [`DiegeticPhysicsEngine`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/diegetic_backend.py).
-   - If the keyfile does not exist, a secure 32-byte salt (`os.urandom(32)`) is generated and written directly to the external drive.
-   - If the drive is removed or write-protected, the engine warns the operator and gracefully falls back to a deterministic ephemeral key without crashing.
+   - [`src/safety/hardware_fingerprint.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/safety/hardware_fingerprint.py) resolves the target path (preferring per-profile roots under `data/profiles/<account>/` when no external drive is specified).
+   - **Envelope Format (`gyroid-key-v2`)**: Stores JSON metadata containing `schema: "gyroid-key-v2"`, `account`, `salt_id`, unstripped base64-encoded 32-byte CSPRNG `master_seed_b64` (`secrets.token_bytes(32)`), integer `epoch`, optional `previous_salt_id` / `previous_seed_b64` rotation window, and optional `Argon2id` passphrase verifier.
+   - **Lossless Legacy Upgrade**: Existing raw 32-byte binary `.node_secret` keyfiles are read strictly verbatim without `.strip()` (preventing whitespace byte truncation) and upgraded/wrapped into `gyroid-key-v2`.
+   - **HKDF Domain Separation**: Isolated 256-bit subkeys are derived via `HKDF-SHA3-256` / `HKDF-SHA512` using explicit `info` context strings (`gyroid/v2/text-projection`, `gyroid/v2/trust-vault`, `gyroid/v2/pas-lock`, `gyroid/v2/p2p-mac`, `gyroid/v2/node-auth`).
+   - **Fail-Closed Fallback**: Static hardcoded secret fallbacks (`b"gyroidic_canonical_node_secret_"`) are strictly forbidden. If removable media is unavailable or unreadable, the node fails closed into an ephemeral unpersisted CSPRNG session key and refuses persisted multi-node trust actions.
+   - **HTTP & Checkpoint Perimeter**: Secret salts MUST NOT be written into `gyroid_state.pt` or exposed via unauthenticated HTTP `GET` responses; `/api/security/node_account_login` enforces constant-time verification, restricted localhost CORS, and full `X-Gyroidic-CSRF-Token` validation across mutating routes.
 
 ---
 

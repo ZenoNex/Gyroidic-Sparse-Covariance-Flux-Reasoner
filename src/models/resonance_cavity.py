@@ -97,44 +97,97 @@ class HeritableTrustVault(nn.Module):
         self.register_buffer('trust_table', torch.zeros(table_size, k_dim))
         self.register_buffer('trust_scores', torch.zeros(table_size))
         self.register_buffer('longevity', torch.zeros(table_size, dtype=torch.long))
-        # Persistent salt: stored as buffer so it survives save/load cycles.
-        # This guarantees the same residue hashes to the same slot across runs.
+        # Domain-separated HKDF vault key kept STRICTLY outside state_dict() so checkpoints
+        # never leak secret salt bytes; only non-secret salt_id metadata persists.
         import os
+        import secrets
+        from src.safety.pqc_crypto import DOMAIN_TRUST_VAULT, compute_salt_id, derive_domain_subkey
+
+        raw_seed: Optional[bytes] = None
         if salt is not None:
-            _salt_bytes = bytes(salt)[:16].ljust(16, b'\x00')
-        elif 'GYROIDIC_HASH_SALT' in os.environ:
-            _salt_bytes = os.environ['GYROIDIC_HASH_SALT'].encode('utf-8')[:16].ljust(16, b'\x00')
+            raw_seed = bytes(salt)
+        elif 'GYROIDIC_HASH_SALT' in os.environ and os.environ['GYROIDIC_HASH_SALT']:
+            raw_seed = os.environ['GYROIDIC_HASH_SALT'].encode('utf-8')
         else:
-            _salt_bytes = b"gyroid_trust_s16"
-        self.register_buffer(
-            '_hash_salt',
-            torch.tensor(list(_salt_bytes), dtype=torch.uint8)
+            try:
+                from src.safety.hardware_fingerprint import load_or_create_node_salt_envelope
+                env = load_or_create_node_salt_envelope()
+                self._vault_hmac_key = env.derive_subkey(DOMAIN_TRUST_VAULT)
+                self.salt_id = env.salt_id
+                self.previous_salt_id = env.previous_salt_id
+                self._previous_vault_hmac_key = env.derive_previous_subkey(DOMAIN_TRUST_VAULT)
+                raw_seed = None
+            except Exception:
+                raw_seed = secrets.token_bytes(32)
+
+        if raw_seed is not None:
+            self._vault_hmac_key = derive_domain_subkey(raw_seed, DOMAIN_TRUST_VAULT)
+            self.salt_id = compute_salt_id(raw_seed)
+            self.previous_salt_id = None
+            self._previous_vault_hmac_key = None
+
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs):
+        # Scrub any legacy _hash_salt buffer present in older checkpoints before loading
+        state_dict.pop(prefix + '_hash_salt', None)
+        super()._load_from_state_dict(
+            state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
         )
 
-    def _hash(self, residues: torch.Tensor) -> torch.Tensor:
+    def _hash(self, residues: torch.Tensor, key_bytes: Optional[bytes] = None) -> torch.Tensor:
         """
-        Hash symbolic residues [batch, K] to [batch] table indices.
-
-        Uses xxhash.xxh64 (C-accelerated) with persistent salt for high throughput,
-        falling back to hashlib.sha256 if xxhash is not available:
-        - The same residue pattern always maps to the same table slot (deterministic).
-        - Cross-run determinism is guaranteed because the salt is stored as a buffer
-          and restored via state_dict.
+        Hash symbolic residues [batch, K] to [batch] table indices using the non-persisted
+        HKDF trust-vault subkey (no secret buffer leakage into checkpoints).
         """
-        # Detach and move to CPU for byte-level hashing (no gradient flow here)
         r_cpu = residues.detach().cpu()
-        salt_bytes = bytes(self._hash_salt.cpu().numpy().tobytes())
+        active_key = key_bytes if key_bytes is not None else self._vault_hmac_key
         indices = []
         for row in r_cpu:
-            # Quantise to int16 to stabilise floating-point jitter before hashing
             row_ints = (row.float().clamp(-3e4, 3e4) * 100).short().numpy().tobytes()
             if _HAS_XXHASH:
-                slot = xxhash.xxh64_intdigest(salt_bytes + row_ints) % self.table_size
+                slot = xxhash.xxh64_intdigest(active_key + row_ints) % self.table_size
             else:
-                digest = hashlib.sha256(salt_bytes + row_ints).digest()
+                digest = hashlib.sha3_256(active_key + row_ints).digest()
                 slot = struct.unpack_from('<Q', digest)[0] % self.table_size
             indices.append(slot)
         return torch.tensor(indices, dtype=torch.long, device=residues.device)
+
+    def rotate_salt_and_reindex(self, new_master_seed: bytes, account: str = "default") -> str:
+        """
+        Deterministically re-indexes non-zero trust_table slots across salt rotation,
+        preserving previous_salt_id for rollback/auditing visibility.
+        """
+        from src.safety.pqc_crypto import DOMAIN_TRUST_VAULT, compute_salt_id, derive_domain_subkey
+
+        new_key = derive_domain_subkey(new_master_seed, DOMAIN_TRUST_VAULT, account=account)
+        new_id = compute_salt_id(new_master_seed)
+        old_table = self.trust_table.clone()
+        old_scores = self.trust_scores.clone()
+        old_longevity = self.longevity.clone()
+
+        new_table = torch.zeros_like(old_table)
+        new_scores = torch.zeros_like(old_scores)
+        new_longevity = torch.zeros_like(old_longevity)
+
+        active_mask = (old_longevity > 0) | (old_scores > 0)
+        active_indices = torch.nonzero(active_mask, as_tuple=False).flatten()
+        if active_indices.numel() > 0:
+            rehashed = self._hash(old_table[active_indices], key_bytes=new_key)
+            for idx_src, idx_dst in zip(active_indices.tolist(), rehashed.tolist()):
+                if old_scores[idx_src] >= new_scores[idx_dst]:
+                    new_table[idx_dst] = old_table[idx_src]
+                    new_scores[idx_dst] = old_scores[idx_src]
+                    new_longevity[idx_dst] = old_longevity[idx_src]
+
+        with torch.no_grad():
+            self.trust_table.copy_(new_table)
+            self.trust_scores.copy_(new_scores)
+            self.longevity.copy_(new_longevity)
+
+        self.previous_salt_id = self.salt_id
+        self._previous_vault_hmac_key = self._vault_hmac_key
+        self.salt_id = new_id
+        self._vault_hmac_key = new_key
+        return new_id
 
     def compute_prequential_mdl_survivorship(
         self,

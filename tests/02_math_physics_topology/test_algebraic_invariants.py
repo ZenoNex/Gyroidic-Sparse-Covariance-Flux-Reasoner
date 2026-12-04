@@ -194,7 +194,7 @@ def _test_diegetic_unfolding_closure_check():
     """DiegeticPhysicsEngine._perform_unfolding_closure_check: returns valid dict keys."""
     from src.ui.diegetic_backend import DiegeticPhysicsEngine
 
-    engine = DiegeticPhysicsEngine(dim=256, k=5, device=torch.device("cpu"))
+    engine = DiegeticPhysicsEngine(dim=256, k=5, device=torch.device("cpu"), lightweight=True)
     state = torch.randn(1, 256)
 
     result = engine._perform_unfolding_closure_check(

@@ -15,7 +15,7 @@ def test_lock_contention():
     
     # Initialize Engine on CPU
     print("[TEST] Initializing DiegeticPhysicsEngine...")
-    engine = DiegeticPhysicsEngine(dim=256, device=torch.device('cpu'))
+    engine = DiegeticPhysicsEngine(dim=256, device=torch.device('cpu'), lightweight=True)
     
     print("[TEST] Simulating lock acquisition by a main thread (e.g. heavy video dyad ingestion)...")
     # Acquire the processing lock on the main thread

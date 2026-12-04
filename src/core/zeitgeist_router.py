@@ -1162,3 +1162,10 @@ class ZeitgeistRouter(nn.Module):
     def get_diagnostics(self) -> Dict:
         """Returns the last computed diagnostics dictionary."""
         return self._last_diag
+
+    def step_isogeny_kummer_walk(self, seed_x: int, path_ells: List[int], p: int = 431) -> Dict[str, object]:
+        """Executes a non-commutative supersingular Kummer-line isogeny walk."""
+        from src.safety.esoteric_elliptic_crypto import SupersingularIsogenyWalker
+
+        walker = SupersingularIsogenyWalker(p=p)
+        return walker.ramanujan_walk(seed_x=seed_x, path_ells=path_ells)

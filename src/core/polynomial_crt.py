@@ -216,6 +216,7 @@ class PolynomialCRT(nn.Module):
         all_vetoed_mask = (raw_weight_sum <= 1e-8)
         safe_denom = torch.where(all_vetoed_mask, torch.ones_like(raw_weight_sum), raw_weight_sum)
         weights = torch.where(all_vetoed_mask, torch.zeros_like(weights), weights / safe_denom)
+        weights = weights.to(expected_residues.device, expected_residues.dtype)
         reconstruction = torch.sum(
             weights.unsqueeze(-1) * expected_residues,
             dim=1

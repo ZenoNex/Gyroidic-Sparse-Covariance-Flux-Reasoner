@@ -74,3 +74,31 @@ class WebPPromptExtractor:
             for webp_file in self.data_dir.rglob("*.webp"):
                 results.append(self.extract_from_webp(webp_file))
         return results
+
+    def score_structural_provenance(self, raw_payload: str) -> Dict[str, Any]:
+        """
+        Audits extracted prompt/artifact payloads for embedded unsafe Python escape
+        patterns using ASTCapabilityAuditor and computes Weierstrass fractal signal
+        roughness + deterministic provenance hash.
+        """
+        import torch
+        from src.core.invariants import evaluate_weierstrass_fractal_fracture
+        from src.safety.unsafe_isolation_sandbox import ASTCapabilityAuditor
+
+        text = str(raw_payload or "")
+        payload_hash = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
+        ast_audit = ASTCapabilityAuditor.audit(text) if ("def " in text or "import " in text or "__" in text) else {
+            "safe": True, "violations": [], "warnings": [], "weierstrass_risk_score": 0.0
+        }
+
+        byte_vals = [float(b) / 255.0 for b in text[:64].encode("utf-8", errors="ignore")] or [0.0, 0.5]
+        x_tensor = torch.tensor(byte_vals, dtype=torch.float32)
+        fracture = evaluate_weierstrass_fractal_fracture(x_tensor, a=0.5, b=7, num_terms=12)
+        return {
+            "payload_sha256": payload_hash,
+            "ast_safe": bool(ast_audit["safe"]),
+            "ast_violations": ast_audit["violations"],
+            "holder_exponent": float(fracture["holder_exponent"]),
+            "lhopital_damping": float(fracture["lhopital_regularization"]["damping_factor"]),
+            "scale_dependent_entropy": float(fracture["lhopital_regularization"]["scale_dependent_entropy"]),
+        }

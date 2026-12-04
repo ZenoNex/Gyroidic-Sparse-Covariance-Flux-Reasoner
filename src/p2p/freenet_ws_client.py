@@ -151,15 +151,17 @@ class RoguePredictorDefense:
         self.total_jitter_applied_ms += jitter_ms
         return jitter_ms
 
-    def compute_zk_commitment(self, state: Any) -> str:
-        """Computes deterministic Blake2s zero-knowledge state commitment."""
+    def compute_zk_commitment(self, state: Any, blinding_nonce: Optional[bytes] = None) -> str:
+        """Computes salted, Grover-safe SHA3-256 state commitment preventing dictionary guessing."""
+        import secrets
+        nonce = blinding_nonce if blinding_nonce is not None else secrets.token_bytes(32)
         if state is None:
-            return hashlib.blake2s(b"null").hexdigest()
-        if isinstance(state, (dict, list)):
+            serialized = "null"
+        elif isinstance(state, (dict, list)):
             serialized = json.dumps(state, sort_keys=True, separators=(',', ':'))
         else:
             serialized = str(state)
-        return hashlib.blake2s(serialized.encode('utf-8')).hexdigest()
+        return hashlib.sha3_256(b"gyroid/v2/zk-commit|" + nonce + serialized.encode('utf-8')).hexdigest()
 
     def record_and_audit_peer(self, peer_id: str, contract_key: str, latency_ms: float) -> Tuple[bool, str]:
         """
@@ -257,6 +259,13 @@ class FreenetClient:
         self.client_id = f"client_{uuid.uuid4().hex[:12]}"
         self.defense = RoguePredictorDefense()
         self._last_log_time = 0.0
+        try:
+            from src.safety.pqc_crypto import HybridPQCKEM, PQCSignatureIdentity
+            self.pqc_kem = HybridPQCKEM()
+            self.pqc_signer = PQCSignatureIdentity()
+        except Exception:
+            self.pqc_kem = None
+            self.pqc_signer = None
 
     async def _connect_and_listen(self):
         while self.running:
@@ -362,17 +371,39 @@ class FreenetClient:
                 self.loop
             )
 
+    def seal_pqc_envelope(self, state: Dict[str, Any], recipient_bundle: Dict[str, str]) -> Dict[str, Any]:
+        """Encrypts and signs a P2P state payload via hybrid X25519+ML-KEM-768 and ML-DSA-65."""
+        if self.pqc_kem is None or self.pqc_signer is None:
+            raise RuntimeError("PQC backend unavailable")
+        raw = json.dumps(state, sort_keys=True, separators=(',', ':'), default=str).encode('utf-8')
+        env = self.pqc_kem.encrypt_for_recipient(raw, recipient_bundle)
+        sig = self.pqc_signer.sign_json(env)
+        return {"pqc_envelope": env, "pqc_signature": sig}
+
+    def open_pqc_envelope(self, sealed_packet: Dict[str, Any]) -> Dict[str, Any]:
+        """Verifies ML-DSA-65 signature and decrypts an incoming hybrid X25519+ML-KEM-768 envelope."""
+        if self.pqc_kem is None or self.pqc_signer is None:
+            raise RuntimeError("PQC backend unavailable")
+        env = sealed_packet["pqc_envelope"]
+        sig = sealed_packet["pqc_signature"]
+        if not self.pqc_signer.verify_json(env, sig):
+            raise ValueError("ML-DSA-65 envelope signature verification failed")
+        plaintext = self.pqc_kem.decrypt_envelope(env)
+        return json.loads(plaintext.decode('utf-8'))
+
     def publish(self, contract_id: str, state: Dict[str, Any]):
-        """Publish a state update (e.g. Kelly bet or encrypted Zeta) to the network."""
+        """Publish a PQC-authenticated state update to the network."""
         if self.ws and self.loop:
             serialized_state = json.dumps(state, sort_keys=True, separators=(',', ':'))
-            deterministic_id = hashlib.blake2s(serialized_state.encode('utf-8')).hexdigest()
+            deterministic_id = hashlib.sha3_256(serialized_state.encode('utf-8')).hexdigest()
             payload = {
-                "type": "update", 
-                "contract_id": contract_id, 
+                "type": "update",
+                "contract_id": contract_id,
                 "state": state,
-                "payload_id": deterministic_id
+                "payload_id": deterministic_id,
             }
+            if self.pqc_signer is not None:
+                payload["pqc_signature"] = self.pqc_signer.sign_json({"contract_id": contract_id, "payload_id": deterministic_id})
             asyncio.run_coroutine_threadsafe(
                 self.ws.send(json.dumps(payload, sort_keys=True, separators=(',', ':'))),
                 self.loop

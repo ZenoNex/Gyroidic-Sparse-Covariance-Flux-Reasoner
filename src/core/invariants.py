@@ -2520,6 +2520,404 @@ def compute_dual_real_bluestein_fft(
     }
 
 
+def evaluate_weierstrass_enneper_gyroid(
+    z_real: float = 0.25,
+    z_imag: float = 0.15,
+    dps: int = 50,
+) -> Dict[str, Any]:
+    """
+    Arbitrary-precision Weierstrass-Enneper Gyroid minimal-surface representation:
+      g(z) = z
+      f(z) = exp(i * theta) / sqrt(z^8 - 14 z^4 + 1)
+      theta = atan(K(m=0.25) / K(m=0.75))  (Gyroid Bonnet association angle ~= 38.01477 deg)
+      X_k(z) = Re int_0^z phi_k(zeta) d(zeta), with
+      phi_1 = 0.5 * f * (1 - g^2), phi_2 = (i/2) * f * (1 + g^2), phi_3 = f * g.
+
+    Uses mpmath high-precision quadrature (and python-flint/arb when available) to
+    detect branch-point singularities of z^8 - 14 z^4 + 1 = 0 and IEEE float64
+    catastrophic cancellation drift.
+    """
+    try:
+        import mpmath as mp
+    except Exception:
+        mp = None
+
+    if mp is None:
+        zc = complex(float(z_real), float(z_imag))
+        theta_f = 0.6634829705114348
+        denom = (zc ** 8 - 14.0 * (zc ** 4) + 1.0) ** 0.5
+        inv = complex(math.cos(theta_f), math.sin(theta_f)) / (denom if abs(denom) > 1e-12 else 1e-12)
+        return {
+            "precision_backend": "float64_fallback",
+            "bonnet_angle_deg": math.degrees(theta_f),
+            "surface_xyz": [float(0.5 * (inv * (1.0 - zc * zc)).real), float(0.5 * (1j * inv * (1.0 + zc * zc)).real), float((inv * zc).real)],
+            "min_branch_distance": float(abs(denom)),
+            "branch_cut_instability": abs(denom) < 0.15,
+            "float64_cancellation_drift": 0.0,
+            "interval_radius": 1e-6,
+        }
+
+    with mp.workdps(max(20, int(dps))):
+        theta = mp.atan(mp.ellipk(mp.mpf("0.25")) / mp.ellipk(mp.mpf("0.75")))
+        exp_i_theta = mp.exp(1j * theta)
+        roots = mp.polyroots([1, 0, 0, 0, -14, 0, 0, 0, 1])
+
+        def _f(zeta):
+            return exp_i_theta / mp.sqrt(zeta ** 8 - 14 * (zeta ** 4) + 1)
+
+        def _phi(zeta, idx: int):
+            fv = _f(zeta)
+            if idx == 1:
+                return mp.mpf("0.5") * fv * (1 - zeta * zeta)
+            if idx == 2:
+                return mp.mpf("0.5") * 1j * fv * (1 + zeta * zeta)
+            return fv * zeta
+
+        z = mp.mpc(mp.mpf(str(z_real)), mp.mpf(str(z_imag)))
+        min_branch_dist = min(float(abs(z - r)) for r in roots)
+
+        # Detour contour around origin/branch rays when approaching any branch root
+        if min_branch_dist < 0.2:
+            path = [mp.mpc(0, 0), z * mp.mpf("0.5") + mp.mpc(0, mp.mpf("0.12")), z]
+        else:
+            path = [mp.mpc(0, 0), z]
+
+        xyz = [float(mp.re(mp.quad(lambda t, k=idx: _phi(t, k), path))) for idx in (1, 2, 3)]
+
+        # Compare against naive IEEE float64 denominator to catch cancellation near branch roots
+        zc = complex(float(z_real), float(z_imag))
+        denom_f64 = (zc ** 8 - 14.0 * (zc ** 4) + 1.0) ** 0.5
+        if abs(denom_f64) > 1e-15:
+            f_f64 = complex(math.cos(float(theta)), math.sin(float(theta))) / denom_f64
+            f_hp_val = _f(z)
+            f_hp = complex(float(mp.re(f_hp_val)), float(mp.im(f_hp_val)))
+            drift = abs(f_f64 - f_hp) / max(1.0, abs(f_hp))
+        else:
+            drift = 1e6
+
+        delta = mp.mpf("1e-12")
+        if min_branch_dist > 1e-9:
+            df = abs(_f(z + delta) - _f(z)) / delta
+            interval_radius = float(min(mp.mpf("1e6"), abs(df) * delta))
+        else:
+            interval_radius = 1e6
+
+        # Optional flint/acb rigorous ball width when python-flint is installed
+        backend_name = "mpmath_high_precision"
+        try:
+            import flint  # type: ignore
+            z_ball = flint.acb(float(z_real), float(z_imag))
+            denom_ball = (z_ball ** 8 - 14 * (z_ball ** 4) + 1).sqrt()
+            if abs(complex(denom_ball.mid())) > 1e-15:
+                inv_ball = 1 / denom_ball
+                interval_radius = max(interval_radius, float(inv_ball.rad()))
+                backend_name = "flint_acb_interval"
+        except Exception:
+            pass
+
+        return {
+            "precision_backend": backend_name,
+            "bonnet_angle_deg": float(mp.degrees(theta)),
+            "surface_xyz": xyz,
+            "min_branch_distance": float(min_branch_dist),
+            "branch_cut_instability": bool(min_branch_dist < 0.15 or drift > 1e-4),
+            "float64_cancellation_drift": float(drift),
+            "interval_radius": float(interval_radius),
+        }
+
+
+def evaluate_weierstrass_fractal_fracture(
+    x: torch.Tensor,
+    a: float = 0.5,
+    b: int = 7,
+    num_terms: int = 16,
+    eps: float = 1e-4,
+) -> Dict[str, Any]:
+    """
+    Evaluates the nowhere-differentiable Weierstrass curve W_{a,b}(x) = sum a^n cos(b^n pi x)
+    under Hardy's condition a * b >= 1, computes exact Holder exponent alpha_H = -ln(a)/ln(b),
+    and delegates secant fracture scaling to compute_fractal_lhopital_boundary_ratio.
+    """
+    a_clamped = max(1e-6, min(0.999999, float(a)))
+    b_int = max(2, int(b))
+    terms = max(2, min(32, int(num_terms)))
+
+    xf = x.detach().float()
+    n_idx = torch.arange(terms, device=xf.device, dtype=torch.float32)
+    a_pow = torch.pow(torch.tensor(a_clamped, device=xf.device), n_idx)
+    b_pow = torch.pow(torch.tensor(float(b_int), device=xf.device), n_idx)
+
+    # Evaluate W(x) and perturbed W(x + eps) cleanly without Python loops over elements
+    phases = xf.unsqueeze(-1) * b_pow * PI
+    phases_eps = (xf + eps).unsqueeze(-1) * b_pow * PI
+    w_x = torch.sum(a_pow * torch.cos(phases), dim=-1)
+    w_x_eps = torch.sum(a_pow * torch.cos(phases_eps), dim=-1)
+
+    holder_alpha = float(-math.log(a_clamped) / math.log(float(b_int)))
+    hausdorff_dim = 2.0 - holder_alpha
+    secant_slopes = torch.abs(w_x_eps - w_x) / max(1e-8, float(eps))
+
+    lhopital_diag = compute_fractal_lhopital_boundary_ratio(
+        residue_state=w_x.flatten(),
+        target_state=w_x_eps.flatten(),
+        alpha_fractional=max(0.05, min(0.95, holder_alpha)),
+        epsilon=eps,
+    )
+
+    return {
+        "w_values": w_x,
+        "w_perturbed": w_x_eps,
+        "holder_exponent": holder_alpha,
+        "hausdorff_dim_estimate": hausdorff_dim,
+        "nowhere_differentiable": (a_clamped * float(b_int)) >= 1.0,
+        "mean_secant_slope": float(secant_slopes.mean().item()),
+        "max_secant_slope": float(secant_slopes.max().item()),
+        "lhopital_regularization": lhopital_diag,
+    }
+
+
+def compute_noperthedron_tunnel_certificate(
+    points: torch.Tensor,
+    num_orientations: int = 16,
+    num_dirs: int = 24,
+) -> Dict[str, Any]:
+    """
+    Noperthedron Non-Rupert Tunnel-Blocking Certificate (Steininger & Yurkevich 2025, arXiv:2508.18475).
+    Tests whether an oriented projection pi(R_1 P) can pass strictly inside another oriented
+    projection pi(R_2 P) across active 3D coordinate triads via minimax directional support-width
+    margin:
+        mu(R_1, R_2) = min_{u in S^1} (width(R_2 P, u) - width(R_1 P, u))
+    For congruent copies without scaling, if the point-symmetric cloud blocks straight-line
+    passage across active triads (max_{R_1 != R_2} mu <= tolerance), it acts as a non-Rupert seal.
+    """
+    pts = points.detach().float()
+    if pts.dim() == 1:
+        pts = pts.unsqueeze(0)
+    n_pts, dim = pts.shape
+    if n_pts < 4 or dim < 2:
+        return {
+            "is_non_rupert_blocked": True,
+            "max_rupert_clearance": 0.0,
+            "active_triads": 0,
+            "mean_centrosymmetry_residual": 0.0,
+        }
+
+    # Select non-degenerate coordinates so zero-padded embedding tail dims do not trivialize 3D triads
+    col_std = pts.std(dim=0)
+    active_cols = torch.nonzero(col_std > 1e-6, as_tuple=False).flatten()
+    if active_cols.numel() < 3:
+        # Promote at least 3 dims when manifold lives in 2D subspace + radial extension
+        active_cols = torch.arange(min(dim, 3), device=pts.device)
+
+    centered = pts - pts.mean(dim=0, keepdim=True)
+    # Centrosymmetry residual: ||mean(P + (-P))|| after sorting/nearest antipode pairing
+    dists_anti = torch.cdist(centered, -centered)
+    centrosymmetry_res = float(dists_anti.min(dim=-1).values.mean().item())
+
+    angles = torch.linspace(0.0, 2.0 * PI, max(4, int(num_dirs)), device=pts.device)
+    dirs_2d = torch.stack([torch.cos(angles), torch.sin(angles)], dim=-1)  # [D_u, 2]
+
+    # Build SO(3) rotation matrices across deterministic Weyl/Hopf angles
+    n_rot = max(4, int(num_orientations))
+    rot_angles = torch.linspace(0.0, PI, n_rot, device=pts.device)
+    rotations = []
+    for idx, a in enumerate(rot_angles):
+        b = (idx * PHI_RECIPROCAL * PI) % (2.0 * PI)
+        ca, sa = torch.cos(a), torch.sin(a)
+        cb, sb = math.cos(float(b)), math.sin(float(b))
+        rz = torch.tensor([[ca, -sa, 0.0], [sa, ca, 0.0], [0.0, 0.0, 1.0]], device=pts.device)
+        rx = torch.tensor([[1.0, 0.0, 0.0], [0.0, cb, -sb], [0.0, sb, cb]], device=pts.device)
+        rotations.append(rz @ rx)
+    rot_stack = torch.stack(rotations, dim=0)  # [M, 3, 3]
+
+    max_clearance = -1e9
+    triad_count = 0
+    step = max(1, active_cols.numel() // 6)
+    selected_idx = active_cols[::step]
+    if selected_idx.numel() < 3:
+        selected_idx = active_cols[:3]
+
+    for s_idx in range(0, max(1, selected_idx.numel() - 2)):
+        triad = selected_idx[s_idx: s_idx + 3]
+        if triad.numel() < 3:
+            break
+        triad_count += 1
+        p3 = centered[:, triad]  # [N, 3]
+        # Project all rotated copies onto XY: [M, N, 2]
+        rot_p = torch.einsum("mij,nj->mni", rot_stack, p3)[..., :2]
+        # Support width along every direction u: [M, D_u]
+        proj = torch.einsum("mni,di->mnd", rot_p, dirs_2d)
+        widths = proj.max(dim=1).values - proj.min(dim=1).values  # [M, D_u]
+
+        # Compare width_target - width_mover across (m2, m1); non-identical pairs m1 != m2
+        diff = widths.unsqueeze(1) - widths.unsqueeze(0)  # [M2, M1, D_u]
+        min_dir_margin = diff.min(dim=-1).values  # [M2, M1]
+        eye_mask = torch.eye(n_rot, device=pts.device, dtype=torch.bool)
+        min_dir_margin = min_dir_margin.masked_fill(eye_mask, -1e9)
+        triad_best = float(min_dir_margin.max().item())
+        if triad_best > max_clearance:
+            max_clearance = triad_best
+
+    if triad_count == 0:
+        max_clearance = 0.0
+
+    # Relative normalization against bounding scale
+    scale = float(centered.norm(dim=-1).max().clamp(min=1e-6).item())
+    rel_clearance = max_clearance / scale
+    return {
+        "is_non_rupert_blocked": bool(rel_clearance <= 0.02),
+        "max_rupert_clearance": float(rel_clearance),
+        "active_triads": triad_count,
+        "mean_centrosymmetry_residual": centrosymmetry_res,
+    }
+
+
+def compute_rupert_passage_matrix(
+    centers: torch.Tensor,
+    widths: Optional[torch.Tensor] = None,
+    quarantine_mask: Optional[torch.Tensor] = None,
+    margin_eps: float = 1e-3,
+    constant_width_tol: float = 0.05,
+) -> Dict[str, Any]:
+    """
+    Rupert Mutual-Passage Friendship Graph & Lonely Constant-Width Solids:
+    Two convex states/rooms A, B are mutually Rupert friends (A ~_R B) iff each can pass
+    through a straight tunnel cut inside the other (after allowable scale/aspect ratio fit,
+    or unscaled anisotropic principal-width embedding).
+    Theorem invariants tracked:
+      - Constant-width isotropic bodies (e.g. perfect spheres, max_width/min_width ~ 1)
+        are "lonely solids" with degree 0 in unscaled self-passage / symmetric sphere gaps.
+      - Anisotropic shapes bond via thin-box intermediaries with friendship diameter <= 3.
+    """
+    c = centers.detach().float()
+    if c.dim() == 1:
+        c = c.unsqueeze(0)
+    n, dim = c.shape
+    if widths is None:
+        # Derive local anisotropic principal extents from deviations around neighbors
+        diffs = torch.abs(c - c.mean(dim=0, keepdim=True)) + 1e-4
+        # Pad/group to >= 3 principal axes
+        if dim >= 3:
+            w = torch.stack([
+                diffs[:, 0::3].mean(dim=-1),
+                diffs[:, 1::3].mean(dim=-1),
+                diffs[:, 2::3].mean(dim=-1),
+            ], dim=-1)
+        else:
+            w = F.pad(diffs, (0, max(0, 3 - dim)), value=float(diffs.mean().item()))
+    else:
+        w = widths.detach().float()
+        if w.dim() == 1:
+            w = w.unsqueeze(-1).repeat(1, 3)
+
+    w_sorted, _ = torch.sort(w, dim=-1)  # ascending [N, K]
+    # Directed passage: smallest-to-medium widths of i fit inside medium-to-largest widths of j
+    # (allows arbitrary length along tunnel axis, modeling thin-box passage compatibility)
+    k_fit = max(1, w_sorted.shape[-1] - 1)
+    fit_i = w_sorted[:, :k_fit]  # [N, k_fit]
+    tunnel_j = w_sorted[:, 1: 1 + k_fit] if w_sorted.shape[-1] > 1 else w_sorted  # [N, k_fit]
+
+    clearance = (tunnel_j.unsqueeze(0) - fit_i.unsqueeze(1)).min(dim=-1).values - float(margin_eps)  # [N_i, N_j]
+    directed = clearance > 0.0
+    mutual = directed & directed.t()
+
+    # Constant-width ("lonely sphere") check: aspect anisotropy near 1.0
+    aspect_ratio = w_sorted[:, -1] / w_sorted[:, 0].clamp(min=1e-6)
+    lonely_sphere_mask = (aspect_ratio - 1.0) <= float(constant_width_tol)
+    if quarantine_mask is not None:
+        q = quarantine_mask.bool().to(c.device)
+        mutual = mutual & (~q.unsqueeze(0)) & (~q.unsqueeze(1))
+
+    eye = torch.eye(n, device=c.device, dtype=torch.bool)
+    mutual = mutual & (~eye)
+    # Suppress mutual links for lonely constant-width spheres (no tunnel friends)
+    mutual = mutual & (~lonely_sphere_mask.unsqueeze(0)) & (~lonely_sphere_mask.unsqueeze(1))
+
+    return {
+        "directed_passage": directed,
+        "mutual_friendship": mutual,
+        "passage_clearance": clearance,
+        "lonely_sphere_mask": lonely_sphere_mask,
+        "friendship_degrees": mutual.sum(dim=-1),
+    }
+
+
+def evaluate_gomboc_monostatic_potential(
+    state: torch.Tensor,
+    north_pole: Optional[torch.Tensor] = None,
+    shelf_cos: float = 0.25,
+    delta_floor: float = 0.05,
+    kappa_roll: float = 0.6,
+    candidate_energies: Optional[torch.Tensor] = None,
+    tie_tol: float = 1e-2,
+) -> Dict[str, Any]:
+    """
+    Monostatic Gomboc (S=1, U=1) Downhill Potential & Pseudo-Stable Gravitation:
+    Over unit alignment z = <u, u_S> in [-1, 1] toward True North pole u_S:
+        V_G(z) = -delta_floor * z - (kappa_roll / 3) * (z - c_*)^3
+        dV_G/dz = -delta_floor - kappa_roll * (z - c_*)^2 <= -delta_floor < 0
+    Guarantees a unique stable downhill valley (S=1 at z=1) and unique unstable apex
+    (U=1 at z=-1), with slow-roll pseudo-stable inflection dwell near z ~= c_* without
+    ever trapping states in multi-stable flat local minima.
+    """
+    x = state.float()
+    squeezed = False
+    if x.dim() == 1:
+        x = x.unsqueeze(0)
+        squeezed = True
+
+    if north_pole is None:
+        # Canonical deterministic asymmetry axis breaking Euclidean tie symmetry
+        d = x.shape[-1]
+        idx = torch.arange(d, device=x.device, dtype=torch.float32) + 1.0
+        pole = torch.cos(idx * PHI_RECIPROCAL * PI).unsqueeze(0)
+    else:
+        pole = north_pole.detach().float().to(x.device)
+        if pole.dim() == 1:
+            pole = pole.unsqueeze(0)
+        if pole.shape[-1] != x.shape[-1]:
+            pole = F.adaptive_avg_pool1d(pole.unsqueeze(1), x.shape[-1]).squeeze(1)
+
+    u = F.normalize(x, p=2, dim=-1)
+    u_s = F.normalize(pole, p=2, dim=-1)
+    z = torch.sum(u * u_s, dim=-1).clamp(-1.0, 1.0)  # [B]
+
+    v_g = -float(delta_floor) * z - (float(kappa_roll) / 3.0) * torch.pow(z - float(shelf_cos), 3)
+    slope_mag = float(delta_floor) + float(kappa_roll) * torch.pow(z - float(shelf_cos), 2)
+    tangent_dir = u_s - z.unsqueeze(-1) * u
+    force_g = slope_mag.unsqueeze(-1) * tangent_dir
+
+    # Pseudo-stable slow-roll dwell factor peaks near inflection z ~= shelf_cos
+    pseudo_stable_dwell = torch.exp(-8.0 * torch.pow(z - float(shelf_cos), 2))
+
+    multistable_count = 1
+    is_multistable_trap = False
+    if candidate_energies is not None and candidate_energies.numel() >= 2:
+        ce = candidate_energies.detach().float().flatten()
+        e_min = ce.min()
+        multistable_count = int((torch.abs(ce - e_min) <= float(tie_tol)).sum().item())
+        is_multistable_trap = multistable_count > 1
+
+    if squeezed:
+        force_g = force_g.squeeze(0)
+        v_g = v_g.squeeze(0)
+        z = z.squeeze(0)
+        pseudo_stable_dwell = pseudo_stable_dwell.squeeze(0)
+
+    return {
+        "potential_v_g": v_g,
+        "downhill_force": force_g,
+        "alignment_cos_z": z,
+        "downhill_slope_mag": slope_mag,
+        "pseudo_stable_dwell": pseudo_stable_dwell,
+        "monostatic_s": 1,
+        "monostatic_u": 1,
+        "multistable_trap_count": multistable_count,
+        "is_multistable_trap": is_multistable_trap,
+    }
+
+
+
 
 
 

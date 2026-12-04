@@ -308,16 +308,28 @@ class DiegeticPhysicsEngine(nn.Module):
         self.hardening = 0.5 # Default manifold state
         self.use_gyroid_probes = True
         
-        # Load or generate persistent node HMAC secret for anti-poisoning topology
-        # Supports sovereign node accounts and external flashdrives (Option D)
+        # Load domain-separated HKDF subkey from Option-D SaltEnvelopeV2 (never stored in state_dict)
         salt_path = self.config.get('security_salt_path') or os.environ.get('GYROID_SALT_PATH') or os.environ.get('GYROID_NODE_SECRET_PATH')
-        account = self.config.get('node_account') or os.environ.get('GYROID_ACCOUNT')
+        account = self.config.get('node_account') or os.environ.get('GYROID_ACCOUNT') or "default"
+        self.node_account = account
         try:
-            from src.safety.hardware_fingerprint import load_or_create_node_salt
-            _hmac_bytes = load_or_create_node_salt(salt_path=salt_path, account=account)
+            from src.safety.hardware_fingerprint import load_or_create_node_salt_envelope, resolve_profile_data_dir
+            from src.safety.pqc_crypto import DOMAIN_TEXT_PROJECTION
+
+            env = load_or_create_node_salt_envelope(salt_path=salt_path, account=account)
+            self._hmac_key: bytes = env.derive_subkey(DOMAIN_TEXT_PROJECTION)
+            self.salt_id: str = env.salt_id
+            self.previous_salt_id: Optional[str] = env.previous_salt_id
+            self.profile_dir: str = resolve_profile_data_dir(account)
         except Exception:
-            _hmac_bytes = b"gyroidic_canonical_node_secret_"
-        self.register_buffer('_hmac_key', torch.tensor(list(_hmac_bytes), dtype=torch.uint8))
+            import secrets
+            from src.safety.pqc_crypto import DOMAIN_TEXT_PROJECTION, compute_salt_id, derive_domain_subkey
+
+            ephemeral = secrets.token_bytes(32)
+            self._hmac_key = derive_domain_subkey(ephemeral, DOMAIN_TEXT_PROJECTION, account=account)
+            self.salt_id = compute_salt_id(ephemeral)
+            self.previous_salt_id = None
+            self.profile_dir = ENCODING_DIR
 
         
         # Advanced Extensions (Lazy Init)
@@ -960,7 +972,8 @@ class DiegeticPhysicsEngine(nn.Module):
         self.residue_feedback_proj = nn.Linear(self._residue_proj_dim, self.dim)
         nn.init.orthogonal_(self.residue_feedback_proj.weight)
         
-        self.encoding_manager = EncodingManager()
+        enc_dir = os.path.join(self.profile_dir, "encodings") if getattr(self, "node_account", "default") != "default" else ENCODING_DIR
+        self.encoding_manager = EncodingManager(base_dir=enc_dir)
         self.iteration = self.encoding_manager.get_latest_iteration()
         print(f"[ENGINE] Resuming from iteration: {self.iteration}")
         
@@ -1504,6 +1517,145 @@ class DiegeticPhysicsEngine(nn.Module):
             state[..., 1::2][..., :min_len] = new_s1
              
         return state
+
+    def list_learned_names(self) -> Dict[str, Any]:
+        """
+        Surfaces internally formed and learned names across the manifold so the
+        diegetic terminal and user can discover, address, or invoke them directly:
+        - `tags`: Learned semantic/topological coordinates in SuperposedTagStacker
+        - `archetypes`: Live BioArchetypalGovernor / NeuromodulatoryBus channels
+        - `cerumen_pots`: Isolated Meliponini substrate rooms (CerumenPotIsolation)
+        - `fossils`: Recent fossilized KnowledgeDyad labels
+        """
+        tags = []
+        stacker = getattr(self, "tag_stacker", None) or getattr(
+            getattr(self, "archetypal_governor", None), "tag_stacker", None
+        )
+        if stacker is not None and hasattr(stacker, "get_catalog_summary"):
+            try:
+                for name, meta in stacker.get_catalog_summary().items():
+                    tags.append({
+                        "name": name,
+                        "norm": float(meta.get("norm", 0.0)),
+                        "admissible": bool(meta.get("admissibility", True)),
+                    })
+            except Exception:
+                pass
+
+        archetypes = []
+        orch = getattr(self, "orchestrator", None)
+        gov = getattr(self, "bio_governor", None) or (
+            getattr(orch, "bio_governor", None) if orch is not None else None
+        )
+        bus = getattr(gov, "neuromodulatory_bus", None) if gov is not None else None
+        if bus is not None and hasattr(bus, "get_levels"):
+            try:
+                for k, v in bus.get_levels().items():
+                    val = float(v.item()) if hasattr(v, "item") else float(v)
+                    archetypes.append({"name": str(k), "level": val})
+            except Exception:
+                pass
+        if not archetypes:
+            for idx, name in enumerate(("Pomni", "Mandy", "Gangle", "Zooble", "Kinger", "Ragatha", "Billy", "Vanellope")):
+                archetypes.append({"name": name, "level": 0.5, "index": idx})
+
+        cerumen_pots = []
+        cerumen = getattr(self, "cerumen_isolation", None) or (
+            getattr(orch, "cerumen_isolation", None) if orch is not None else None
+        )
+        if cerumen is not None and hasattr(cerumen, "pots"):
+            try:
+                for pot_id in list(getattr(cerumen, "pots", {}).keys())[:32]:
+                    cerumen_pots.append({"name": str(pot_id)})
+            except Exception:
+                pass
+
+        fossils = []
+        foss = getattr(self, "fossilizer", None)
+        if foss is not None and hasattr(foss, "dyads"):
+            try:
+                for d in list(getattr(foss, "dyads", []))[-16:]:
+                    desc = getattr(d, "linguistic_description", "")
+                    if desc:
+                        fossils.append({"name": desc[:64]})
+            except Exception:
+                pass
+
+        return {
+            "tags": tags,
+            "archetypes": archetypes,
+            "cerumen_pots": cerumen_pots,
+            "fossils": fossils,
+        }
+
+    def invoke_learned_name(self, name_query: str, prompt: str = "") -> Dict[str, Any]:
+        """
+        Addresses and invokes an internally learned name (learned tag, archetype
+        channel, or cerumen pot), projecting its coordinate into `meta_state`
+        and generating a larynx response anchored to that basin.
+        """
+        clean_query = (name_query or "").strip()
+        if not clean_query:
+            return {"found": False, "name": "", "response": "INVOKE_NAME: empty name."}
+
+        seed = self.meta_state.detach().clone()
+        matched_kind = None
+        matched_name = clean_query
+
+        stacker = getattr(self, "tag_stacker", None) or getattr(
+            getattr(self, "archetypal_governor", None), "tag_stacker", None
+        )
+        if stacker is not None and hasattr(stacker, "sanitize_tag_name"):
+            safe = stacker.sanitize_tag_name(clean_query)
+            if safe in getattr(stacker, "catalog_vectors", {}):
+                vec = stacker.compute_composite_target(tag_weights={safe: 1.0})
+                if vec is not None and vec.numel() == seed.numel():
+                    seed = 0.65 * seed + 0.35 * vec.to(seed.device, seed.dtype).view_as(seed)
+                    matched_kind = "learned_tag"
+                    matched_name = safe
+
+        if matched_kind is None:
+            arch_names = ("pomni", "mandy", "gangle", "zooble", "kinger", "ragatha", "billy", "vanellope")
+            lower_q = clean_query.lower()
+            if lower_q in arch_names and hasattr(self, "archetypal_governor"):
+                idx = arch_names.index(lower_q)
+                gallery = getattr(self.archetypal_governor, "picture_gallery", None)
+                embs = getattr(gallery, "archetype_embeddings", None)
+                if embs is not None and idx < embs.shape[0]:
+                    vec = embs[idx].detach().to(seed.device, seed.dtype)
+                    if vec.numel() == seed.numel():
+                        seed = 0.65 * seed + 0.35 * vec.view_as(seed)
+                        matched_kind = "archetype"
+                        matched_name = clean_query
+
+        if matched_kind is None and hasattr(self, "encode_text_to_tensor"):
+            try:
+                q_vec = self.encode_text_to_tensor(f"{clean_query} {prompt}".strip()).to(seed.device, seed.dtype)
+                if q_vec.numel() == seed.numel():
+                    seed = 0.75 * seed + 0.25 * q_vec.view_as(seed)
+                    matched_kind = "resonant_probe"
+            except Exception:
+                matched_kind = "resonant_probe"
+
+        self.meta_state.data.copy_(seed.view_as(self.meta_state))
+
+        utterance = ""
+        larynx = getattr(self, "larynx", None)
+        if larynx is not None and hasattr(larynx, "decode_sequence"):
+            try:
+                flat_seed = seed.view(1, -1) if seed.dim() == 1 else seed[:1]
+                utterance = larynx.decode_sequence(flat_seed, max_len=32, mode="top_p")
+            except Exception:
+                utterance = ""
+
+        header = f"[INVOKE:{matched_name} ({matched_kind or 'unmatched'})]"
+        body = utterance.strip() if utterance else (prompt or "resonance anchored")
+        return {
+            "found": matched_kind in ("learned_tag", "archetype"),
+            "kind": matched_kind or "resonant_probe",
+            "name": matched_name,
+            "response": f"{header} {body}",
+        }
 
     def _generate_confabulated_dream(self, seed_state, archetype_out, affordance_gradients=None):
         """
@@ -3652,7 +3804,11 @@ class DiegeticPhysicsEngine(nn.Module):
         affordance_gradients = self._compute_affordance_gradients(text_input, input_tensor)
         
         # --- COMMAND PRIORITIZATION ---
-        ingest_cmds = ["INGEST_DYAD:", "ASSOCIATE:", "INGEST_AUDIO_DYAD:", "INGEST_VIDEO_DYAD:", "SOVEREIGN_FETCH:", "CLOUD_FETCH:", "EXPORT_AGENT_SMITH:", "IMPORT_AGENT_SMITH:"]
+        ingest_cmds = [
+            "INGEST_DYAD:", "ASSOCIATE:", "INGEST_AUDIO_DYAD:", "INGEST_VIDEO_DYAD:",
+            "SOVEREIGN_FETCH:", "CLOUD_FETCH:", "EXPORT_AGENT_SMITH:", "IMPORT_AGENT_SMITH:",
+            "LIST_NAMES:", "INVOKE_NAME:", "TALK_TO:",
+        ]
         if any(text_input.startswith(cmd) for cmd in ingest_cmds):
              print(f"[CMD] Command Prioritization: Bypassing pipeline for direct response...", flush=True)
              # Merciful Topological Reset: Clear historical trauma/dissonance for manual commands
@@ -3758,6 +3914,27 @@ class DiegeticPhysicsEngine(nn.Module):
                     audio_b64=audio_b64,
                     commutativity=commutativity
                 )
+             elif text_input.startswith("LIST_NAMES:"):
+                learned = self.list_learned_names()
+                metrics["learned_names"] = learned
+                tag_names = [item["name"] for item in learned.get("tags", [])]
+                arch_names = [item["name"] for item in learned.get("archetypes", [])]
+                pot_names = [item["name"] for item in learned.get("cerumen_pots", [])]
+                response_text = (
+                    f"LEARNED_NAMES: tags={tag_names[:16]} | "
+                    f"archetypes={arch_names} | cerumen_pots={pot_names[:16]}"
+                )
+             elif text_input.startswith("INVOKE_NAME:") or text_input.startswith("TALK_TO:"):
+                raw_cmd = text_input.split(":", 1)[1].strip()
+                if "|" in raw_cmd:
+                    target_name, prompt_msg = [p.strip() for p in raw_cmd.split("|", 1)]
+                elif " " in raw_cmd:
+                    target_name, prompt_msg = [p.strip() for p in raw_cmd.split(" ", 1)]
+                else:
+                    target_name, prompt_msg = raw_cmd, ""
+                invoked_res = self.invoke_learned_name(target_name, prompt=prompt_msg)
+                metrics["invoked_name"] = invoked_res
+                response_text = invoked_res.get("response", f"INVOKE_NAME: {target_name}")
              else:
                  # --- PRE-GENERATION DIAGNOSTICS & MISCHIEF UPDATE ---
                  # Update Mischief Probe with current regime and pressure
@@ -4321,8 +4498,9 @@ class DiegeticPhysicsEngine(nn.Module):
             if len(self.admr_support_buffer) > 0:
                 entropy_val = getattr(self, '_last_spectral_entropy', None)
                 for s_state, s_neighbors in self.admr_support_buffer:
+                    adj_w = torch.ones((s_state.shape[0] if s_state.dim() > 1 else 1, 1), device=s_state.device, dtype=s_state.dtype)
                     self.admr_solver = self.admr_solver.adapt_online(
-                        s_state, s_neighbors, steps=1, lr=0.01, entropy=entropy_val
+                        s_state, s_neighbors, adj_w, steps=1, lr=0.01, entropy=entropy_val
                     )
             self.admr_support_buffer.append((
                 self.meta_state.detach().clone(),
@@ -6576,10 +6754,10 @@ class DiegeticPhysicsEngine(nn.Module):
             magnitude = (char_idx / 128.0) * (1.0 / (math.log(i + 2)))
             vec[0, idx] += magnitude
             
-        # Add a global sentence variance 'salt' using secure hashing
+        # Add a global sentence variance 'salt' using domain-separated HMAC-SHA3-256
         if len(text) > 0:
-            key_bytes = bytes(self._hmac_key.cpu().numpy().tobytes())
-            digest = hmac.new(key_bytes, text.encode('utf-8'), hashlib.sha256).digest()
+            key_bytes = self._hmac_key if isinstance(self._hmac_key, (bytes, bytearray)) else bytes(self._hmac_key.cpu().numpy().tobytes())
+            digest = hmac.new(key_bytes, text.encode('utf-8'), hashlib.sha3_256).digest()
             # Use the first 4 bytes to determine salt index
             salt = int.from_bytes(digest[:4], byteorder='big') % self.dim
             vec[0, salt] *= 1.1
@@ -8825,31 +9003,51 @@ class DiegeticPhysicsEngine(nn.Module):
             
         return diagnostics
 
+    def _get_profile_state_path(self) -> str:
+        account = getattr(self, 'node_account', None) or os.environ.get('GYROID_ACCOUNT', 'default')
+        if account != 'default':
+            from src.safety.hardware_fingerprint import resolve_profile_data_dir
+            return os.path.join(resolve_profile_data_dir(account), STATE_PATH)
+        return STATE_PATH
+
     def save_state(self):
-        # Neural state
-        torch.save({k: v.detach().cpu() for k, v in self.state_dict().items()}, STATE_PATH)
+        from src.safety.pqc_crypto import scrub_secret_buffers_from_state_dict
+
+        state_file = self._get_profile_state_path()
+        # Neural state (strip any secret key buffers before serialization)
+        export_dict = {k: v.detach().cpu() for k, v in self.state_dict().items()}
+        scrub_secret_buffers_from_state_dict(export_dict)
+        torch.save(export_dict, state_file)
         # Artifact state
         if hasattr(self.encoding_manager, 'save_artifacts'):
             self.encoding_manager.save_artifacts()
 
-        # Save Python-native attributes like iteration
-        # Since iteration isn't a buffer, we can save it in a small sidecar dict
-        metadata = {'iteration': self.iteration}
-        torch.save(metadata, STATE_PATH + ".meta")
+        # Persist non-secret salt_id rotation metadata cleanly
+        metadata = {
+            'iteration': self.iteration,
+            'salt_id': getattr(self, 'salt_id', ''),
+            'previous_salt_id': getattr(self, 'previous_salt_id', None),
+        }
+        torch.save(metadata, state_file + ".meta")
 
         print(f" Full state & artifacts persisted.")
 
     def load_state(self):
         """Unified load: Neural Weights + Metadata + Encoding Context."""
-        if not os.path.exists(STATE_PATH):
+        state_file = self._get_profile_state_path()
+        if not os.path.exists(state_file):
             print(" No persistence file found. Starting fresh.")
             return False
 
         try:
-            # 1. Load Neural Weights (Non-Strict for flexibility)
+            # 1. Load Neural Weights safely (no arbitrary unguarded pickle execution)
             from src.core.zeitgeist_router import ZeitgeistState
-            torch.serialization.add_safe_globals([ZeitgeistState])
-            checkpoint = torch.load(STATE_PATH, map_location=self.device, weights_only=False)
+            from src.safety.pqc_crypto import scrub_secret_buffers_from_state_dict
+
+            with torch.serialization.safe_globals([ZeitgeistState]):
+                checkpoint = torch.load(state_file, map_location=self.device, weights_only=True)
+            if isinstance(checkpoint, dict):
+                scrub_secret_buffers_from_state_dict(checkpoint)
             load_result = self.load_state_dict(checkpoint, strict=False)
             
             # Log counts of missing/unexpected keys

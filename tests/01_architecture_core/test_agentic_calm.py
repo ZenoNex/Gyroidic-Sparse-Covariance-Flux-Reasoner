@@ -55,7 +55,7 @@ def test_agentic_calm():
         print("FAIL: Could not import Engine.")
         return
         
-    engine = DiegeticPhysicsEngine(dim=dim, device='cpu')
+    engine = DiegeticPhysicsEngine(dim=dim, device='cpu', lightweight=True)
     
     # Mock CALM to force a high gauge pressure
     class MockCALM(nn.Module):

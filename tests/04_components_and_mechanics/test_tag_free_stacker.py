@@ -287,10 +287,11 @@ class TestTagFreeStackerAndIngestion(unittest.TestCase):
             self.assertEqual(filename_smith, "soliton_smith.pt")
             self.assertTrue(os.path.exists(filepath_smith))
             
-            # Check agent smith payload tags
-            data_smith = torch.load(filepath_smith)
+            # Check agent smith structural honesty tags (verbatim text discarded)
+            data_smith = torch.load(filepath_smith, weights_only=False)
             self.assertIn("tags", data_smith)
-            self.assertIn("pomni", data_smith["tags"])
+            self.assertIn("agent_smith", data_smith["tags"])
+            self.assertIn("structural_soliton", data_smith["tags"])
             
             # Additional check for typographical character tagging
             dyad_b = KnowledgeDyad(
@@ -298,9 +299,9 @@ class TestTagFreeStackerAndIngestion(unittest.TestCase):
                 image_fingerprint=torch.zeros(96)
             )
             filepath_b = fossilizer.fossilize(dyad_b, text_emb, seed_state=torch.ones(self.state_dim))
-            data_b = torch.load(filepath_b)
+            data_b = torch.load(filepath_b, weights_only=False)
             self.assertIn("tags", data_b)
-            self.assertIn("B", data_b["tags"])
+            self.assertIn("fossil", data_b["tags"])
         finally:
             if os.path.exists(temp_dir):
                 shutil.rmtree(temp_dir)

@@ -318,3 +318,65 @@ class AlexanderWildEmbeddingOperator(nn.Module):
             reconstructed_state=reconstructed_state,
             diagnostics=diagnostics
         )
+
+    def evaluate_weierstrass_fractal_stress(
+        self,
+        state: torch.Tensor,
+        a: float = 0.5,
+        b: int = 7,
+        z_point: Tuple[float, float] = (0.35, 0.25),
+        eps: float = 1e-4,
+    ) -> Dict[str, Any]:
+        """
+        Couples Weierstrass nowhere-differentiable fractal stress (W_{a,b}) and
+        Weierstrass-Enneper Gyroid minimal-surface branch-cut diagnostics into
+        Alexander wild-embedding Bouligand projection and singularity checks.
+        """
+        from src.core.invariants import (
+            evaluate_weierstrass_fractal_fracture,
+            evaluate_weierstrass_enneper_gyroid,
+        )
+
+        fracture = evaluate_weierstrass_fractal_fracture(
+            state.detach().float().flatten()[:64],
+            a=a,
+            b=b,
+            num_terms=16,
+            eps=eps,
+        )
+        gyroid = evaluate_weierstrass_enneper_gyroid(
+            z_real=float(z_point[0]),
+            z_imag=float(z_point[1]),
+            dps=40,
+        )
+
+        # Feed non-smooth secant perturbation into Bouligand tangent cone projection
+        w_vec = fracture["w_values"]
+        if w_vec.numel() >= state.shape[-1]:
+            delta_vec = w_vec[: state.shape[-1]].to(device=state.device, dtype=state.dtype)
+        else:
+            pad_len = state.shape[-1] - w_vec.numel()
+            delta_vec = F.pad(w_vec, (0, pad_len)).to(device=state.device, dtype=state.dtype)
+        if state.dim() > 1:
+            delta_vec = delta_vec.unsqueeze(0).expand_as(state)
+
+        # Modulate shear amplitude by regularised L'Hopital damping factor
+        lhopital_damp = float(fracture["lhopital_regularization"]["damping_factor"])
+        update_vec = delta_vec * lhopital_damp * (0.25 if gyroid["branch_cut_instability"] else 1.0)
+        report = self.forward(
+            state=state,
+            spatial_gap=eps,
+            boundary_tension=fracture["mean_secant_slope"] * 1e-3,
+            update_vector=update_vec,
+        )
+        return {
+            "transversality_report": report,
+            "weierstrass_fractal": {
+                "holder_exponent": fracture["holder_exponent"],
+                "hausdorff_dim_estimate": fracture["hausdorff_dim_estimate"],
+                "nowhere_differentiable": fracture["nowhere_differentiable"],
+                "mean_secant_slope": fracture["mean_secant_slope"],
+                "lhopital_regularization": fracture["lhopital_regularization"],
+            },
+            "weierstrass_enneper_gyroid": gyroid,
+        }

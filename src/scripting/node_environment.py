@@ -1672,6 +1672,57 @@ class PhysicalNodeEditor:
             C_constant=C_constant
         )
 
+    def hook_isolated_weierstrass_eval(
+        self,
+        z_points: Optional[List[Tuple[float, float]]] = None,
+        fractal_a: float = 0.5,
+        fractal_b: int = 7,
+        dps: int = 40,
+        timeout_seconds: float = 5.0,
+    ) -> Dict[str, Any]:
+        """
+        Evaluates Weierstrass-Enneper minimal surface quadrature and Weierstrass
+        nowhere-differentiable curves across an out-of-process UnsafeIsolationSandbox,
+        coupled with PointerlessOctree fractal L'Hopital cutoff regularization.
+        """
+        from src.safety.unsafe_isolation_sandbox import UnsafeIsolationSandbox
+
+        sandbox = UnsafeIsolationSandbox(default_timeout_seconds=timeout_seconds)
+        iso_res = sandbox.evaluate_weierstrass_isolated(
+            z_points=z_points or [(0.25, 0.15)],
+            fractal_a=fractal_a,
+            fractal_b=fractal_b,
+            dps=dps,
+            timeout_seconds=timeout_seconds,
+        )
+        fractal_info = iso_res.get("weierstrass_fractal", {})
+        d_est = float(fractal_info.get("hausdorff_dim_estimate", 2.0))
+        reg_diag = self.hook_fractal_lhopital_regularization(fractal_dim_D=max(2.01, min(2.95, d_est + 1.0)))
+        return {
+            "isolated_weierstrass": iso_res,
+            "octree_lhopital": reg_diag,
+        }
+
+    def hook_compile_chiral_isolated(
+        self,
+        graph_spec: Dict[str, Any],
+        module_name: str = "node_script_flow",
+        payload: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Compiles node-graph workflows via ChiralGraphCompiler and runs the emitted
+        Python form inside UnsafeIsolationSandbox (zero shared CPython heap).
+        """
+        from src.core.chiral_graph_compiler import ChiralGraphCompiler
+
+        compiler = ChiralGraphCompiler(state_dim=32)
+        artifact = compiler.compile_and_execute_isolated(
+            graph_or_state=graph_spec,
+            module_name=module_name,
+            payload=payload or {},
+        )
+        return artifact.to_dict()
+
     def hook_valley_vorticity_sweep(
         self,
         curl_fields: torch.Tensor,

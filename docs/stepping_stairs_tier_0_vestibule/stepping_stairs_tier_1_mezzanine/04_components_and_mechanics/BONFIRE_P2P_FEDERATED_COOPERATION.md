@@ -165,4 +165,14 @@ When `DyadFossilizer` exports a `soliton_smith.pt` payload and `BonfireNomadicRi
    - Exported `soliton_smith.pt` files and P2P ring broadcasts package only **Betti topological invariants** (`betti_signature_8`), **CRT residue tuples** (`pot_identity_crt` modulo $(61, 67, 71)$), **prime-ladder frequencies** (`prime_frequencies`), and **punctured state tensors** (`meta_state_shielded`, where ~33% of dimensions are zeroed via `apply_selective_puncture` alongside one-way Poincaré/CRT projection).
    - Because verbatim source material is discarded and the remaining topological weights are non-invertible, the P2P payload cannot be reverse-engineered to regurgitate verbatim copyrighted works. Each exported payload carries a verified `structural_algebra_attestation` block confirming `verbatim_text_discarded: True`, `raw_euclidean_mesh_discarded: True`, and `memorization_regurgitation_risk: 0.0`.
 
+---
+
+## 8. Post-Quantum Federated Transport & Shamir VSS Target
+
+To protect cross-peer exchanges against "Harvest Now, Decrypt Later" and Shor/Grover attacks:
+- **Hybrid KEM Transport (FIPS 203)**: Encrypted peer envelopes and Shamir $\mathbb{F}_{M_{521}}$ share bundles establish session keys via hybrid `X25519 + ML-KEM-768` (`AES-256-GCM` authenticated payload encryption via `cryptography >= 50.0.1`).
+- **Post-Quantum Peer & Artifact Authentication (FIPS 204)**: Peer broadcasts, consensus messages, and `soliton_smith.pt` structural manifests are signed and verified using `ML-DSA-65` (`cryptography.hazmat.primitives.asymmetric.mldsa`).
+- **Hash-Based Shamir VSS**: `ShamirThresholdSharing` attaches per-share `SHA3-256` verification commitments so corrupted or adversarial shares are rejected prior to Lagrange reconstruction over $\mathbb{F}_{2^{521}-1}$.
+- **No Unverified Pairing SNARKs or Arbitrary Pickle**: Pairing-based `bn128` Groth16 is disallowed in production (Shor-vulnerable) in favor of hash/STARK commitments + Lean 4 verification certificates, and network `.pt` loading forbids `weights_only=False`.
+
 

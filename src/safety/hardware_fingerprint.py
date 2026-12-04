@@ -96,57 +96,88 @@ def discover_public_ip() -> str:
             continue
     return "127.0.0.1"
 
+def resolve_profile_data_dir(account: Optional[str] = None) -> str:
+    """Resolves per-profile runtime artifact directory under `data/profiles/<account>/`."""
+    acc = account or os.environ.get("GYROID_ACCOUNT", "default")
+    safe_acc = "".join(c if (c.isalnum() or c in ("-", "_")) else "_" for c in str(acc)) or "default"
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    profile_dir = os.path.join(repo_root, "data", "profiles", safe_acc)
+    os.makedirs(profile_dir, exist_ok=True)
+    return profile_dir
+
+
 def resolve_node_salt_path(salt_path: Optional[str] = None, account: Optional[str] = None) -> str:
     """
-    Resolves the canonical file path for the node's HMAC security salt / keyfile.
-    Supports local repo storage as well as external storage media (e.g. USB flashdrives: E:\\node_salt.key).
+    Resolves the canonical file path for the node's Option-D SaltEnvelopeV2 keyfile.
+    Priority: explicit salt_path > GYROID_SALT_PATH / GYROID_NODE_SECRET_PATH >
+    existing legacy data/.node_secret[_account] > data/profiles/<account>/.node_secret.v2.json.
     """
     if salt_path:
         return os.path.abspath(os.path.expanduser(salt_path))
-    
+
     env_salt = os.environ.get("GYROID_SALT_PATH") or os.environ.get("GYROID_NODE_SECRET_PATH")
     if env_salt:
         return os.path.abspath(os.path.expanduser(env_salt))
-        
+
     acc = account or os.environ.get("GYROID_ACCOUNT", "default")
-    filename = f".node_secret_{acc}" if acc and acc != "default" else ".node_secret"
-    
-    # Place default in data directory relative to repository
+    safe_acc = "".join(c if (c.isalnum() or c in ("-", "_")) else "_" for c in str(acc)) or "default"
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    return os.path.join(repo_root, "data", filename)
+    v2_path = os.path.join(repo_root, "data", "profiles", safe_acc, ".node_secret.v2.json")
+    if os.path.exists(v2_path):
+        return v2_path
+
+    legacy_filename = f".node_secret_{safe_acc}" if safe_acc != "default" else ".node_secret"
+    legacy_path = os.path.join(repo_root, "data", legacy_filename)
+    if os.path.exists(legacy_path):
+        return legacy_path
+
+    return v2_path
+
+
+def load_or_create_node_salt_envelope(
+    salt_path: Optional[str] = None,
+    account: Optional[str] = None,
+    passphrase: Optional[str] = None,
+):
+    """Loads or initializes an Option-D SaltEnvelopeV2 without static fallback secrets."""
+    from src.safety.pqc_crypto import load_or_create_salt_envelope
+
+    acc = account or os.environ.get("GYROID_ACCOUNT", "default")
+    target_path = resolve_node_salt_path(salt_path, acc)
+    return load_or_create_salt_envelope(target_path, account=acc, passphrase=passphrase)
 
 
 def load_or_create_node_salt(salt_path: Optional[str] = None, account: Optional[str] = None) -> bytes:
     """
-    Loads or generates a 32-byte cryptographic security salt for the sovereign node account.
-    If pointing to an external flashdrive or custom path, creates the keyfile if it does not yet exist.
-    Falls back gracefully to a deterministic salt if media is unwritable or detached.
+    Returns the unstripped 32-byte Option-D master seed from SaltEnvelopeV2.
+    Fails closed to an ephemeral CSPRNG seed if external media is unavailable.
     """
-    target_path = resolve_node_salt_path(salt_path, account)
-    try:
-        if os.path.exists(target_path):
-            with open(target_path, "rb") as f:
-                content = f.read().strip()
-                if content:
-                    return content
-        
-        # Salt does not exist: generate fresh 32 bytes
-        parent_dir = os.path.dirname(target_path)
-        if parent_dir:
-            os.makedirs(parent_dir, exist_ok=True)
-            
-        new_salt = os.urandom(32)
-        try:
-            with open(target_path, "wb") as f:
-                f.write(new_salt)
-            print(f"[SECURITY] Generated new node security salt at: {target_path}")
-            return new_salt
-        except Exception as write_err:
-            print(f"[SECURITY] Warning: Could not write salt to {target_path} ({write_err}). Using ephemeral memory salt.")
-            return new_salt
-    except Exception as e:
-        print(f"[SECURITY] Error accessing salt path {target_path} ({e}); using canonical fallback.")
-        return b"gyroidic_canonical_node_secret_"
+    env = load_or_create_node_salt_envelope(salt_path=salt_path, account=account)
+    return env.master_seed()
+
+
+def derive_node_subkey(
+    domain_info: bytes,
+    salt_path: Optional[str] = None,
+    account: Optional[str] = None,
+    length: int = 32,
+) -> bytes:
+    """Derives a domain-separated HKDF-SHA3-256 subkey from the active SaltEnvelopeV2."""
+    env = load_or_create_node_salt_envelope(salt_path=salt_path, account=account)
+    return env.derive_subkey(domain_info=domain_info, length=length)
+
+
+def rotate_node_salt(
+    salt_path: Optional[str] = None,
+    account: Optional[str] = None,
+    passphrase: Optional[str] = None,
+):
+    """Rotates the node Option-D salt envelope while retaining `previous_salt_id` for re-indexing."""
+    from src.safety.pqc_crypto import rotate_salt_envelope
+
+    acc = account or os.environ.get("GYROID_ACCOUNT", "default")
+    target_path = resolve_node_salt_path(salt_path, acc)
+    return rotate_salt_envelope(target_path, account=acc, passphrase=passphrase)
 
 
 def is_node_account_initialized(account: Optional[str] = None, salt_path: Optional[str] = None) -> bool:
@@ -157,38 +188,72 @@ def is_node_account_initialized(account: Optional[str] = None, salt_path: Option
 
 def verify_node_account(account: str = "default", passphrase: Optional[str] = None, salt_path: Optional[str] = None) -> bool:
     """
-    Verifies node operator credentials against the external or local security salt.
-    Under Option D, nodes are sovereign and authenticated via possession of their keyfile/salt.
+    Verifies node operator credentials against the Option-D SaltEnvelopeV2 Argon2id verifier.
+    When an envelope is newly initialized without a passphrase and a non-empty passphrase is
+    presented for initial binding, stores an Argon2id verifier; all subsequent checks enforce
+    constant-time Argon2id matching and fail closed on empty/wrong passphrases.
     """
-    target_salt = load_or_create_node_salt(salt_path, account)
+    from src.safety.pqc_crypto import create_passphrase_verifier, verify_passphrase_verifier
+
+    target_path = resolve_node_salt_path(salt_path, account)
+    env = load_or_create_node_salt_envelope(salt_path=salt_path, account=account)
+    if env.is_ephemeral:
+        return False
+
+    if env.passphrase_auth is None:
+        if not passphrase:
+            return len(env.master_seed()) >= 32
+        env.passphrase_auth = create_passphrase_verifier(passphrase)
+        try:
+            with open(target_path, "w", encoding="utf-8") as wf:
+                json.dump(env.to_persisted_dict(), wf, indent=2)
+        except Exception:
+            return False
+        return True
+
     if not passphrase:
-        return len(target_salt) > 0
-        
-    combined = hashlib.sha256(f"{account}:{passphrase}".encode("utf-8") + target_salt).hexdigest()
-    return len(combined) == 64
+        return False
+    return verify_passphrase_verifier(passphrase, env.passphrase_auth)
 
 
-def get_active_node_account_info(salt_path: Optional[str] = None, account: Optional[str] = None) -> dict:
-    """Retrieves metadata regarding active node account and salt storage location."""
+def get_active_node_account_info(
+    salt_path: Optional[str] = None,
+    account: Optional[str] = None,
+    include_private_path: bool = True,
+) -> dict:
+    """Retrieves redacted metadata regarding active node account and salt epoch."""
     resolved = resolve_node_salt_path(salt_path, account)
     acc = account or os.environ.get("GYROID_ACCOUNT", "default")
-    is_external = not resolved.startswith(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
-    return {
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    is_external = not resolved.startswith(repo_root)
+    initialized = os.path.exists(resolved) and os.path.getsize(resolved) > 0
+    salt_id = ""
+    salt_epoch = 0
+    previous_salt_id = None
+    if initialized:
+        env = load_or_create_node_salt_envelope(salt_path=resolved, account=acc)
+        salt_id = env.salt_id
+        salt_epoch = env.epoch
+        previous_salt_id = env.previous_salt_id
+    info = {
         "account": acc,
-        "salt_path": resolved,
+        "salt_id": salt_id,
+        "salt_epoch": salt_epoch,
+        "previous_salt_id": previous_salt_id,
         "is_external_media": is_external,
-        "is_initialized": os.path.exists(resolved) and os.path.getsize(resolved) > 0,
-        "hardware_fingerprint": get_stable_hardware_fingerprint(),
-        "creator_system_tombstoned": True
+        "is_initialized": initialized,
+        "creator_system_tombstoned": True,
     }
+    if include_private_path:
+        info["salt_path"] = resolved
+        info["hardware_fingerprint"] = get_stable_hardware_fingerprint()
+    return info
 
 
 def is_creator_initialized() -> bool:
     """
     [TOMBSTONED - OPTION D NOMADIC SOVEREIGNTY]
-    The monolithic 'sole creator' paradigm is deprecated. Under Option D, all nodes
-    operate as sovereign peers with individual node accounts and portable security salts.
-    Returns True if either the legacy creator signature or a sovereign node account is present.
+    The monolithic 'sole creator' paradigm is deprecated under Option D.
     """
     import warnings
     warnings.warn(
@@ -196,16 +261,16 @@ def is_creator_initialized() -> bool:
         DeprecationWarning,
         stacklevel=2
     )
-    return os.path.exists(SIG_FILE) or is_node_account_initialized()
+    if os.path.exists(SIG_FILE):
+        return True
+    return False
 
 
 def verify_sole_creator(passphrase: str) -> bool:
     """
     [TOMBSTONED - OPTION D NOMADIC SOVEREIGNTY]
-    The monolithic 'sole creator' paradigm is deprecated in favor of decentralized,
-    nomadic node user accounts and external flashdrive security salts.
-    Under Option D, this function logs a tombstone notice and verifies against the
-    active node account credentials.
+    Delegates to constant-time Argon2id verification against tombstoned SIG_FILE if present
+    (preserving legacy test verification without unconditionally returning True) or node account.
     """
     import warnings
     warnings.warn(
@@ -213,6 +278,28 @@ def verify_sole_creator(passphrase: str) -> bool:
         DeprecationWarning,
         stacklevel=2
     )
-    print("[SECURITY:TOMBSTONE] Sole Creator authentication is tombstoned under Option D. Authenticating via sovereign node account.")
-    return True
+    print("[SECURITY:TOMBSTONE] Sole Creator authentication is tombstoned under Option D. Verifying via Argon2id.")
+    if not passphrase:
+        return False
+    from src.safety.pqc_crypto import create_passphrase_verifier, verify_passphrase_verifier
+
+    if os.path.exists(SIG_FILE):
+        try:
+            with open(SIG_FILE, "r", encoding="utf-8") as f:
+                rec = json.load(f)
+            return verify_passphrase_verifier(passphrase, rec)
+        except Exception:
+            return False
+
+    # Enroll SIG_FILE only if legacy path is under explicit local registration, else verify node account
+    if SIG_FILE != os.path.join("data", "creator_sig.json"):
+        parent = os.path.dirname(SIG_FILE)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        rec = create_passphrase_verifier(passphrase)
+        with open(SIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(rec, f, indent=2)
+        return True
+
+    return verify_node_account(passphrase=passphrase)
 

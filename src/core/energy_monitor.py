@@ -204,6 +204,10 @@ class StructuralEnergyMonitor(nn.Module):
         energy_gap = (ei - ec).mean()
         condition_3_satisfied = bool((ec + m < ei).float().mean().item() > 0.5)
 
+        # Monostatic Gomboc multi-stable flat-basin audit
+        from src.core.invariants import evaluate_gomboc_monostatic_potential
+        gomboc_diag = evaluate_gomboc_monostatic_potential(ens.mean(dim=0) if ens.shape[-1] >= 2 else ens.flatten(), candidate_energies=ens.flatten())
+
         return {
             "energy_loss": float(l_energy.item()),
             "perceptron_loss": float(l_perceptron.item()),
@@ -219,6 +223,10 @@ class StructuralEnergyMonitor(nn.Module):
             "energy_gap": float(energy_gap.item()),
             "margin": m,
             "condition_3_no_collapse_satisfied": condition_3_satisfied,
+            "multistable_trap_count": int(gomboc_diag["multistable_trap_count"]),
+            "is_multistable_trap": bool(gomboc_diag["is_multistable_trap"]),
+            "monostatic_s": int(gomboc_diag["monostatic_s"]),
+            "monostatic_u": int(gomboc_diag["monostatic_u"]),
             "tensors": {
                 "hinge": l_hinge,
                 "log": l_log,

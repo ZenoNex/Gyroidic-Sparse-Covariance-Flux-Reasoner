@@ -119,8 +119,80 @@ class ShamirThresholdSharing:
             val = self.reconstruct_int(pts)
             remaining = byte_len - len(out)
             block_len = min(chunk_size, remaining)
+            if val < 0 or val.bit_length() > block_len * 8:
+                raise ValueError("Shamir share integrity failure: reconstructed block exceeds expected width")
             out.extend(val.to_bytes(block_len, "big"))
         return bytes(out)
+
+    @staticmethod
+    def compute_share_commitment(share: Dict[str, Any]) -> str:
+        """Computes a Grover-safe SHA3-256 VSS commitment for an individual F_{M_521} share."""
+        import hashlib
+        import json
+        canonical = json.dumps(
+            {
+                "x": int(share["x"]),
+                "y_blocks": list(share["y_blocks"]),
+                "threshold": int(share["threshold"]),
+                "byte_len": int(share["byte_len"]),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha3_256(b"gyroid/shamir/vss|" + canonical).hexdigest()
+
+    def split_bytes_vss(
+        self,
+        secret: bytes,
+        threshold: int,
+        num_shares: int,
+        signer: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """
+        Splits bytes over F_{M_521} and attaches hash-based VSS commitments (SHA3-256)
+        plus optional ML-DSA-65 manifest signature for post-quantum integrity.
+        """
+        shares = self.split_bytes(secret, threshold, num_shares)
+        commitments = {}
+        for sh in shares:
+            comm = self.compute_share_commitment(sh)
+            sh["vss_commitment_sha3_256"] = comm
+            commitments[str(sh["x"])] = comm
+        manifest: Dict[str, Any] = {
+            "scheme": "Shamir-F_M521-VSS-SHA3-256",
+            "threshold": int(threshold),
+            "num_shares": int(num_shares),
+            "share_commitments": commitments,
+        }
+        if signer is not None:
+            manifest["pqc_signature"] = signer.sign_json(
+                {k: v for k, v in manifest.items() if k != "pqc_signature"}
+            )
+        return {"shares": shares, "vss_manifest": manifest}
+
+    def reconstruct_bytes_vss(
+        self,
+        shares: List[Dict[str, Any]],
+        vss_manifest: Dict[str, Any],
+    ) -> bytes:
+        """Verifies ML-DSA-65 manifest (if signed) and SHA3-256 share commitments before reconstruction."""
+        import hmac as _hmac
+        if "pqc_signature" in vss_manifest:
+            from src.safety.pqc_crypto import PQCSignatureIdentity
+            signed_body = {k: v for k, v in vss_manifest.items() if k != "pqc_signature"}
+            if not PQCSignatureIdentity.verify_json(signed_body, vss_manifest["pqc_signature"]):
+                raise ValueError("ML-DSA-65 VSS manifest signature invalid")
+
+        expected_map = vss_manifest.get("share_commitments", {})
+        verified_shares: List[Dict[str, Any]] = []
+        for sh in shares:
+            x_key = str(sh.get("x"))
+            expected = expected_map.get(x_key)
+            actual = self.compute_share_commitment(sh)
+            if not expected or not _hmac.compare_digest(actual, str(expected)):
+                raise ValueError(f"Shamir VSS commitment mismatch for share x={x_key}")
+            verified_shares.append(sh)
+        return self.reconstruct_bytes(verified_shares)
 
 
 class NonEulerShamirTopologySharing:
@@ -221,6 +293,52 @@ class NonEulerShamirTopologySharing:
         closure = self._verify_non_trivial_closure(data["coords"])
         data["closure"] = closure
         return data
+
+    def distribute_pqc_shares(
+        self,
+        cycle_coords: List[List[float]],
+        recipient_bundles: List[Dict[str, str]],
+        threshold: int = 2,
+        signer: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """
+        Encodes a selectively punctured closed-topology sequence over F_{M_521},
+        attaches SHA3-256 VSS + ML-DSA-65 commitments, and wraps each share inside
+        an independent hybrid X25519 + ML-KEM-768 + AES-256-GCM envelope.
+        """
+        import json
+        from src.safety.pqc_crypto import HybridPQCKEM, PQCSignatureIdentity
+
+        closure = self._verify_non_trivial_closure(cycle_coords)
+        if not closure["is_nontrivial"]:
+            raise ValueError("Require non-trivial closed cycle for PQC Shamir distribution")
+
+        raw = json.dumps({"coords": [[round(float(c), 6) for c in pt] for pt in cycle_coords], "closure": closure}).encode("utf-8")
+        vss_signer = signer or PQCSignatureIdentity()
+        vss_bundle = self.shamir.split_bytes_vss(raw, threshold=threshold, num_shares=len(recipient_bundles), signer=vss_signer)
+        sealed_shares = []
+        for sh, bundle in zip(vss_bundle["shares"], recipient_bundles):
+            sh_bytes = json.dumps(sh, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            sealed_shares.append(HybridPQCKEM.encrypt_for_recipient(sh_bytes, bundle))
+        return {
+            "sealed_shares": sealed_shares,
+            "vss_manifest": vss_bundle["vss_manifest"],
+        }
+
+    def reconstruct_pqc_shares(
+        self,
+        sealed_shares: List[Dict[str, str]],
+        recipient_kems: List[Any],
+        vss_manifest: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Decrypts >= t PQC Shamir envelopes, verifies SHA3-256/ML-DSA-65 VSS, and reconstructs topology."""
+        import json
+        opened_shares = []
+        for env, kem in zip(sealed_shares, recipient_kems):
+            raw_sh = kem.decrypt_envelope(env)
+            opened_shares.append(json.loads(raw_sh.decode("utf-8")))
+        raw_payload = self.shamir.reconstruct_bytes_vss(opened_shares, vss_manifest)
+        return json.loads(raw_payload.decode("utf-8"))
 
 class FractalDiscontinuityEmbedding:
     """
@@ -509,12 +627,23 @@ class BonfireNomadicRing:
                 logger.warning(f"[BONFIRE] Rejected corrupted CRT Channel {channel_id} from {peer_id}")
 
     def _handle_agent_smith_update(self, state_update: Dict):
-        """Callback for incoming Agent Smith payloads (Base64 encoded)."""
+        """Callback for incoming Agent Smith payloads (Base64 encoded, PQC-verified, weights_only=True)."""
         peer_id = state_update.get("peer_id", "unknown")
         payload_b64 = state_update.get("payload_b64")
         if not payload_b64:
             return
-            
+
+        if "pqc_signature" in state_update:
+            from src.safety.pqc_crypto import PQCSignatureIdentity
+            signed_body = {
+                "peer_id": peer_id,
+                "payload_b64": payload_b64,
+                "pot_identity_crt": state_update.get("pot_identity_crt", [0, 0, 0]),
+            }
+            if not PQCSignatureIdentity.verify_json(signed_body, state_update["pqc_signature"]):
+                logger.warning(f"[BONFIRE] Rejected Agent Smith payload from {peer_id}: ML-DSA-65 signature invalid")
+                return
+
         logger.info(f"[BONFIRE] Received Foreign Agent Smith payload from {peer_id}")
         if self.on_agent_smith_received:
             import base64
@@ -524,7 +653,7 @@ class BonfireNomadicRing:
             from src.core.agent_substrate_bridge import AgentSubstrateBridge
             try:
                 raw_bytes = base64.b64decode(payload_b64)
-                loaded_payload = torch.load(io.BytesIO(raw_bytes), map_location="cpu", weights_only=False)
+                loaded_payload = torch.load(io.BytesIO(raw_bytes), map_location="cpu", weights_only=True)
                 if isinstance(loaded_payload, dict):
                     bridge = AgentSubstrateBridge(device="cpu")
                     loaded_payload = bridge.sanitize_and_verify_non_memorization(loaded_payload)
@@ -546,14 +675,13 @@ class BonfireNomadicRing:
     def broadcast_agent_smith(self, local_peer_id: str, filepath: str) -> Optional[Dict]:
         """
         Broadcasts a local Agent Smith .pt file over the Freenet after enforcing
-        Idea-Expression Dichotomy & Non-Memorization sanitization (stripping any
-        verbatim text or raw Euclidean meshes and verifying structural algebra).
+        Idea-Expression Dichotomy & Non-Memorization sanitization and ML-DSA-65 signing.
         """
         import base64
         import io
         from src.core.agent_substrate_bridge import AgentSubstrateBridge
         try:
-            loaded_payload = torch.load(filepath, map_location="cpu", weights_only=False)
+            loaded_payload = torch.load(filepath, map_location="cpu", weights_only=True)
             attestation = {}
             pot_id = (0, 0, 0)
             betti_sig = {}
@@ -569,15 +697,22 @@ class BonfireNomadicRing:
             else:
                 with open(filepath, "rb") as f:
                     payload_b64 = base64.b64encode(f.read()).decode("utf-8")
-                
+
+            pot_list = list(pot_id) if isinstance(pot_id, (tuple, list)) else [0, 0, 0]
             payload = {
                 "peer_id": local_peer_id,
                 "payload_b64": payload_b64,
                 "voynich_exemption": True, # Allows foreign tensors to bypass strict local vetoes initially
-                "pot_identity_crt": list(pot_id) if isinstance(pot_id, (tuple, list)) else [0, 0, 0],
+                "pot_identity_crt": pot_list,
                 "betti_signature_8": betti_sig,
                 "structural_algebra_attestation": attestation,
             }
+            if getattr(self.freenet, "pqc_signer", None) is not None:
+                payload["pqc_signature"] = self.freenet.pqc_signer.sign_json({
+                    "peer_id": local_peer_id,
+                    "payload_b64": payload_b64,
+                    "pot_identity_crt": pot_list,
+                })
             self.freenet.publish("agent_smith_ring", payload)
             logger.info(f"[BONFIRE] Broadcasted Agent Smith payload ({len(payload_b64)} bytes)")
             return payload
@@ -587,15 +722,18 @@ class BonfireNomadicRing:
 
     def broadcast_crt_residues(self, local_peer_id: str, channels: Dict[int, torch.Tensor]):
         """
-        Distribute CRT polynomial tasks to peers based on available Kelly Allocation.
+        Distribute CRT polynomial tasks to peers with STARK-SHA3-256 commitment proofs.
         """
         for channel_id, tensor_data in channels.items():
+            proof = self.zk_aggregator.generate_proof(
+                f"crt_channel_{channel_id}",
+                {"channel_id": int(channel_id), "norm": float(torch.norm(tensor_data).item()), "is_valid": True},
+            )
             payload = {
                 "peer_id": local_peer_id,
                 "channel_id": channel_id,
                 "crt_residue": tensor_data.tolist(),
-                # In a full system, we generate actual proofs here
-                "zk_proof": {"publicSignals": ["1"]}
+                "zk_proof": proof,
             }
             self.freenet.publish("crt_federation_ring", payload)
             logger.debug(f"[BONFIRE] Broadcasted CRT task for channel {channel_id}")
