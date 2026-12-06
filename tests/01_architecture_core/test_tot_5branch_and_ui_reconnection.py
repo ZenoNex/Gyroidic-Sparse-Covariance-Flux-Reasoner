@@ -696,7 +696,7 @@ def test_voxelboxter_worldgen_presets_boot_and_mindmap_ui_contracts():
     expected_presets = {
         "gyroidic_minimal_surface",
         "mangosteen_fl0w_life",
-        "non_dual_cerumen_ecology",
+        "limit_world_coxeter_fractal",
         "dmet_qsci_rbm_lattice",
         "conformal_escher_logpolar",
     }

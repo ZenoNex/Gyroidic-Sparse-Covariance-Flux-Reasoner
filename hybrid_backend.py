@@ -238,6 +238,85 @@ def ensure_ffmpeg_binary() -> str:
     return target_ffmpeg
 
 
+def _parse_pkg_version(ver_str: str) -> tuple:
+    """Parse PEP 440-like version strings into comparable tuples when packaging is absent."""
+    import re
+    s = str(ver_str or "0").strip()
+    m = re.match(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:(a|alpha|b|beta|rc)(\d+))?", s, re.IGNORECASE)
+    if not m:
+        return (0, 0, 0, 0, 0)
+    major = int(m.group(1) or 0)
+    minor = int(m.group(2) or 0)
+    patch = int(m.group(3) or 0)
+    pre_tag = (m.group(4) or "").lower()
+    pre_num = int(m.group(5) or 0)
+    # Final release ranks higher than rc > beta > alpha
+    tag_rank = {"a": 1, "alpha": 1, "b": 2, "beta": 2, "rc": 3, "": 4}.get(pre_tag, 0)
+    return (major, minor, patch, tag_rank, pre_num)
+
+
+def ensure_pybevy_updated(min_version: str = "0.3.0rc1", check_remote: bool = False) -> dict:
+    """
+    Ensure the host environment has at least `min_version` of `pybevy` installed.
+    If `pybevy` is missing or older than `min_version` (or `check_remote=True`),
+    automatically runs `pip install --upgrade --pre pybevy>=<min_version>` unless
+    `Sovereign_Disable_Background=1` or `PYBEVY_NO_AUTO_UPGRADE=1`.
+    """
+    import importlib.metadata
+
+    try:
+        current_ver = importlib.metadata.version("pybevy")
+    except importlib.metadata.PackageNotFoundError:
+        current_ver = None
+    except Exception:
+        current_ver = None
+
+    def _is_outdated(cur: str | None, req: str) -> bool:
+        if not cur:
+            return True
+        try:
+            from packaging.version import Version
+            return Version(cur) < Version(req)
+        except Exception:
+            return _parse_pkg_version(cur) < _parse_pkg_version(req)
+
+    outdated = _is_outdated(current_ver, min_version)
+    if not outdated and not check_remote:
+        return {"status": "ok", "version": current_ver, "upgraded": False}
+
+    if (
+        os.environ.get("Sovereign_Disable_Background") == "1"
+        or os.environ.get("PYBEVY_NO_AUTO_UPGRADE") == "1"
+    ):
+        print(
+            f"[PYBEVY] Installed={current_ver or 'none'} (target>={min_version}); "
+            "auto-upgrade skipped by environment guard.",
+            flush=True,
+        )
+        return {"status": "skipped", "version": current_ver, "upgraded": False}
+
+    reason = f"missing or older than {min_version} (found {current_ver or 'none'})" if outdated else "remote check requested"
+    print(f"[PYBEVY] Auto-upgrading pybevy ({reason})...", flush=True)
+    cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--pre", f"pybevy>={min_version}"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        if proc.returncode == 0:
+            try:
+                importlib.invalidate_caches()
+                new_ver = importlib.metadata.version("pybevy")
+            except Exception:
+                new_ver = current_ver
+            upgraded = new_ver != current_ver
+            print(f"[PYBEVY] [OK] pybevy ready: {new_ver} (upgraded={upgraded})", flush=True)
+            return {"status": "ok", "version": new_ver, "upgraded": upgraded}
+        err_tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-1:] or ["unknown pip error"]
+        print(f"[PYBEVY] [WARN] Auto-upgrade failed (rc={proc.returncode}): {err_tail[0]}", flush=True)
+        return {"status": "failed", "version": current_ver, "upgraded": False, "returncode": proc.returncode}
+    except Exception as e:
+        print(f"[PYBEVY] [WARN] Auto-upgrade skipped/failed ({e}); continuing with {current_ver or 'none'}.", flush=True)
+        return {"status": "failed", "version": current_ver, "upgraded": False, "error": str(e)}
+
+
 class GovernanceManager:
     """Manages Gyroidic process identification, port selection, and lifecycle."""
     _searxng_proc = None
@@ -1558,6 +1637,29 @@ class HybridAI:
         self.hidden_state_scarred = initial_seed.clone()
         print("[INIT] Manifold soul initialized with harmonic seed (Norm 3.127).")
 
+    def compute_calabi_yau_kahler_diagnostics(self, state_tensor: torch.Tensor = None) -> dict:
+        """
+        Evaluates Kahler Hermitian J-pairing (g + i*omega) and Ricci-flat
+        Monge-Ampere volume residual |det_proxy(g) - |Omega|^2| over hidden_state.
+        """
+        st = state_tensor if state_tensor is not None else getattr(self, "hidden_state", None)
+        if st is None or not torch.is_tensor(st) or st.numel() < 2:
+            return {"kahler_omega_norm": 0.0, "ricci_flat_residual": 0.0}
+        flat = st.detach().float().reshape(-1)
+        if flat.numel() % 2 == 1:
+            flat = flat[:-1]
+        even, odd = flat[0::2], flat[1::2]
+        j_flat = torch.stack((-odd, even), dim=-1).reshape_as(flat)
+        g_norm = float(torch.dot(flat, flat).item()) / max(1, flat.numel())
+        omega_norm = float(torch.dot(j_flat, flat.roll(1)).abs().item()) / max(1, flat.numel())
+        holo_vol_sq = float((even.pow(2) + odd.pow(2)).mean().item())
+        ricci_flat_res = abs(g_norm - holo_vol_sq)
+        return {
+            "kahler_metric_g": g_norm,
+            "kahler_omega_norm": omega_norm,
+            "ricci_flat_residual": ricci_flat_res,
+        }
+
 
     def save_model_state(self, state_path: str = None) -> str:
         """Implements Thorium Fossilization Protocol: Serializes the manifold soul."""
@@ -1713,8 +1815,12 @@ class HybridAI:
             torch.serialization.add_safe_globals([BoundaryState])
             torch.serialization.add_safe_globals([ZeitgeistState])
             
-            # Load with map_location='cpu' for cross-hardware soul-transfer
-            checkpoint = torch.load(state_path, map_location='cpu', weights_only=False)
+            # Load with map_location='cpu' and weights_only=True via allowlisted safe globals
+            from src.safety.pqc_crypto import scrub_secret_buffers_from_state_dict
+            with torch.serialization.safe_globals([BoundaryState, ZeitgeistState]):
+                checkpoint = torch.load(state_path, map_location='cpu', weights_only=True)
+            if isinstance(checkpoint, dict):
+                scrub_secret_buffers_from_state_dict(checkpoint)
             
             self.iteration_count = checkpoint.get('iteration', 0)
             if 'hidden_state' in checkpoint:
@@ -5056,6 +5162,15 @@ def main():
         ensure_ffmpeg_binary()
     except Exception as ffmpeg_err:
         print(f"[FFMPEG] Startup check non-fatal notice: {ffmpeg_err}", flush=True)
+
+    # Ensure pybevy meets minimum version across host machines
+    try:
+        ensure_pybevy_updated(
+            min_version="0.3.0rc1",
+            check_remote=(os.environ.get("GYROID_CHECK_UPDATES", "0") == "1"),
+        )
+    except Exception as pybevy_err:
+        print(f"[PYBEVY] Startup check non-fatal notice: {pybevy_err}", flush=True)
 
     # 0. Check for Remote Updates (Assume unversioned downloads by default)
     if os.environ.get('GYROID_CHECK_UPDATES', '0') == '1':

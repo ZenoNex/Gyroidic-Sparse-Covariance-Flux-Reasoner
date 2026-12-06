@@ -2400,7 +2400,7 @@ WORLDGEN_PRESETS: Dict[str, Dict[str, Any]] = {
         "tags": ["gyroid", "minimal_surface", "tpms", "high_betti_1"],
         "default_params": {
             "world_radius": 10,
-            "frequency": 0.42,
+            "frequency": 0.19,
             "amplitude": 1.0,
             "density_threshold": 0.28,
             "vein_abundance": 0.35,
@@ -2425,25 +2425,6 @@ WORLDGEN_PRESETS: Dict[str, Dict[str, Any]] = {
             "vein_abundance": 0.25,
             "life_activity": 0.85,
             "bone_ratio": 0.72,
-        },
-    },
-    "non_dual_cerumen_ecology": {
-        "id": "non_dual_cerumen_ecology",
-        "name": "Non-Dual Cerumen Ecology",
-        "tagline": "Meliponini discrete S2 cerumen pots bounded below 2D percolation criticality (p_c = 0.592746)",
-        "description": (
-            "Forms isolated spherical cerumen chambers suspended in a permeable non-dual matrix "
-            "with 80/20 fossilized bone shells protecting plastic inner chambers."
-        ),
-        "tags": ["meliponini", "cerumen_pot", "percolation", "non_dual"],
-        "default_params": {
-            "world_radius": 10,
-            "frequency": 0.48,
-            "amplitude": 0.95,
-            "density_threshold": 0.44,
-            "vein_abundance": 0.20,
-            "life_activity": 0.70,
-            "bone_ratio": 0.80,
         },
     },
     "dmet_qsci_rbm_lattice": {
@@ -2517,7 +2498,7 @@ class WorldGenConfig:
     preset: str = "gyroidic_minimal_surface"
     seed: int = 1337
     world_radius: int = 10
-    frequency: float = 0.42
+    frequency: float = 0.19
     amplitude: float = 1.0
     density_threshold: float = 0.28
     vein_abundance: float = 0.35
@@ -2528,7 +2509,7 @@ class WorldGenConfig:
         if self.preset not in WORLDGEN_PRESETS:
             self.preset = "gyroidic_minimal_surface"
         self.seed = int(self.seed) & 0x7FFFFFFF
-        self.world_radius = max(4, min(20, int(self.world_radius)))
+        self.world_radius = max(4, min(32, int(self.world_radius)))
         self.frequency = max(0.05, min(2.5, float(self.frequency)))
         self.amplitude = max(0.1, min(4.0, float(self.amplitude)))
         self.density_threshold = max(0.05, min(0.95, float(self.density_threshold)))
@@ -2600,10 +2581,17 @@ class VoxelboxterWorldGenerator:
         sx, sy, sz = (x * f) + px, (y * f) + py, (z * f) + pz
 
         if preset == "gyroidic_minimal_surface":
-            g = math.sin(sx) * math.cos(sy) + math.sin(sy) * math.cos(sz) + math.sin(sz) * math.cos(sx)
-            solid = abs(g) <= (cfg.density_threshold * amp)
-            mat_id = 1 if abs(g) < (cfg.density_threshold * 0.4) else 2
-            return solid, mat_id, ["gyroid", "minimal_surface"]
+            # True 3D Schoen Gyroid TPMS + multi-octave chaotic-fractal pore modulation
+            g_base = math.sin(sx) * math.cos(sy) + math.sin(sy) * math.cos(sz) + math.sin(sz) * math.cos(sx)
+            chaos_oct1 = 0.28 * (math.sin(sx * 2.13 + py) * math.cos(sy * 2.13 - pz) + math.cos(sz * 2.13 + px))
+            chaos_oct2 = 0.14 * math.sin(sx * 4.31 - sz * 3.77 + px) * math.cos(sy * 3.91 + pz)
+            r_norm = math.sqrt(x * x + y * y + z * z) / max(1.0, float(cfg.world_radius))
+            tripsody_mod = 1.0 + 0.30 * math.cos(math.pi * r_norm * 1.5)
+            g = g_base + chaos_oct1 + chaos_oct2
+            eff_thresh = cfg.density_threshold * amp * tripsody_mod
+            solid = abs(g) <= eff_thresh
+            mat_id = 1 if abs(g) < (eff_thresh * 0.4) else 2
+            return solid, mat_id, ["gyroid", "minimal_surface", "chaotic_fractal"]
 
         if preset == "mangosteen_fl0w_life":
             r = math.sqrt(x * x + y * y + z * z) + 1e-6
@@ -2617,18 +2605,6 @@ class VoxelboxterWorldGenerator:
             )
             mat_id = 5 if fl0w_wave > 0.3 else 3
             return solid, mat_id, ["mangosteen", "fl0w_life", "botanical"]
-
-        if preset == "non_dual_cerumen_ecology":
-            # Discrete S2 cerumen pot shells bounded below percolation criticality p_c = 0.592746
-            cx = math.sin(sx * 1.2)
-            cy = math.sin(sy * 1.2)
-            cz = math.sin(sz * 1.2)
-            pot_dist = math.sqrt(cx * cx + cy * cy + cz * cz)
-            # Hollow chambers: shell around pot_dist in [0.65, 0.65 + threshold]
-            p_eff = min(0.58, cfg.density_threshold + 0.15)
-            solid = (0.62 <= pot_dist <= (0.62 + p_eff * 0.65 * amp))
-            mat_id = 4 if pot_dist < 0.85 else 6
-            return solid, mat_id, ["meliponini", "cerumen_pot", "non_dual"]
 
         if preset == "dmet_qsci_rbm_lattice":
             # Fragment-bath periodic supercell with sparse covariance waveguides
@@ -2764,6 +2740,7 @@ class VoxelboxterWorldGenerator:
                         target_octree.insert_voxel(dx + r, y_half, dz + r, 1)
 
         fossil_info = target_graph.fossilize_core(bone_ratio=cfg.bone_ratio)
+        road_report = ensure_patch_roads_and_clearance(target_graph, target_octree, r=r, y_half=y_half, road_y=0, seed=cfg.seed)
         betti = target_graph.compute_betti_numbers()
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
@@ -2777,11 +2754,443 @@ class VoxelboxterWorldGenerator:
             "vein_blocks": vein_blocks,
             "octree_voxels": len(getattr(target_octree, "morton_grid", {})),
             "betti_numbers": betti,
+            "road_clearance": road_report,
             "generation_time_ms": round(elapsed_ms, 2),
             "params": cfg.to_dict(),
             "tags": list(preset_meta["tags"]),
         }
         return target_graph, target_octree, summary
+
+    def generate_cubic_chunk(
+        self,
+        cx_chunk: int,
+        cy_chunk: int,
+        cz_chunk: int,
+        cfg: WorldGenConfig,
+        graph: "StructuralGraph",
+        octree: Optional["PointerlessOctree"] = None,
+        chunk_size: int = 32,
+    ) -> int:
+        """
+        Deterministically stream a true 3D cubic chunk (cx_chunk, cy_chunk, cz_chunk)
+        into `graph` and `octree`, using 3D CRT coprime residues (3, 5, 7),
+        quadratic_surd_polytope_sandwich + PERCOLATION_2D_SQUARE modulation,
+        and coarse 4x4x4 generation-head culling before looping all 32^3 cells.
+        """
+        from src.core.invariants import PERCOLATION_2D_SQUARE, quadratic_surd_polytope_sandwich
+
+        rng_phase = (
+            ((cfg.seed * 2654435761) % 6283) / 1000.0,
+            (((cfg.seed ^ 0x5A5A5A) * 2246822519) % 6283) / 1000.0,
+            (((cfg.seed ^ 0xA5A5A5) * 3266489917) % 6283) / 1000.0,
+        )
+        chunk_preset = cfg.preset if cfg.preset in WORLDGEN_PRESETS else "gyroidic_minimal_surface"
+        preset_meta = WORLDGEN_PRESETS[chunk_preset]
+
+        # Modulate chunk density using quadratic_surd_polytope_sandwich & percolation criticality
+        surd_res = quadratic_surd_polytope_sandwich(
+            torch.tensor([float((cx_chunk % 3) + 1), float((cy_chunk % 5) + 1), float((cz_chunk % 7) + 1)], dtype=torch.float32)
+        )
+        perc_margin = float(surd_res.get("percolation_threshold_pc", PERCOLATION_2D_SQUARE)) - 0.592746
+        eff_density = max(0.18, min(0.42, cfg.density_threshold + 0.08 * perc_margin))
+
+        x0, y0, z0 = cx_chunk * chunk_size, cy_chunk * chunk_size, cz_chunk * chunk_size
+        on_road_chunk = (cy_chunk == 0) and (cx_chunk in (-1, 0) or cz_chunk in (-1, 0))
+
+        # Evaluate at 0.5x fine-voxel scale (2x resolution per world unit)
+        fine_cfg = WorldGenConfig(
+            preset=chunk_preset,
+            seed=cfg.seed,
+            world_radius=cfg.world_radius,
+            frequency=cfg.frequency * 0.5,
+            amplitude=cfg.amplitude,
+            density_threshold=eff_density,
+            vein_abundance=cfg.vein_abundance,
+            life_activity=cfg.life_activity,
+            bone_ratio=cfg.bone_ratio,
+        )
+
+        # Generation-head culling: coarse 4x4x4 probe (step=8) to skip empty outer sky/abyss chunks
+        if not on_road_chunk and abs(cy_chunk) >= 2:
+            any_coarse_hit = False
+            for cx_s in range(0, chunk_size, 8):
+                for cy_s in range(0, chunk_size, 8):
+                    for cz_s in range(0, chunk_size, 8):
+                        hit, _, _ = self._evaluate_field(chunk_preset, x0 + cx_s, y0 + cy_s, z0 + cz_s, fine_cfg, rng_phase)
+                        if hit:
+                            any_coarse_hit = True
+                            break
+                    if any_coarse_hit:
+                        break
+                if any_coarse_hit:
+                    break
+            if not any_coarse_hit:
+                return 0
+
+        added = 0
+        if chunk_preset in (
+            "gyroidic_minimal_surface",
+            "mangosteen_fl0w_life",
+            "dmet_qsci_rbm_lattice",
+            "conformal_escher_logpolar",
+        ):
+            import numpy as np
+            px, py, pz = rng_phase
+            f = float(fine_cfg.frequency)
+            amp = float(fine_cfg.amplitude)
+            gx_a = (np.arange(cs := chunk_size, dtype=np.float32) + float(x0))[:, None, None]
+            gy_a = (np.arange(cs, dtype=np.float32) + float(y0))[None, :, None]
+            gz_a = (np.arange(cs, dtype=np.float32) + float(z0))[None, None, :]
+            sx_a = gx_a * f + px
+            sy_a = gy_a * f + py
+            sz_a = gz_a * f + pz
+
+            if chunk_preset == "gyroidic_minimal_surface":
+                g_base = np.sin(sx_a) * np.cos(sy_a) + np.sin(sy_a) * np.cos(sz_a) + np.sin(sz_a) * np.cos(sx_a)
+                chaos_oct1 = 0.28 * (np.sin(sx_a * 2.13 + py) * np.cos(sy_a * 2.13 - pz) + np.cos(sz_a * 2.13 + px))
+                chaos_oct2 = 0.14 * np.sin(sx_a * 4.31 - sz_a * 3.77 + px) * np.cos(sy_a * 3.91 + pz)
+                r_norm = np.sqrt(gx_a * gx_a + gy_a * gy_a + gz_a * gz_a) / max(1.0, float(fine_cfg.world_radius))
+                tripsody_mod = 1.0 + 0.30 * np.cos(math.pi * r_norm * 1.5)
+                g_val = g_base + chaos_oct1 + chaos_oct2
+                eff_thresh = fine_cfg.density_threshold * amp * tripsody_mod
+                solid_mask = np.abs(g_val) <= eff_thresh
+                mat_arr = np.where(np.abs(g_val) < (eff_thresh * 0.4), 1, 2)
+                cell_tags = ["gyroid", "minimal_surface", "chaotic_fractal"]
+            elif chunk_preset == "mangosteen_fl0w_life":
+                r_a = np.sqrt(gx_a * gx_a + gy_a * gy_a + gz_a * gz_a) + 1e-6
+                theta_a = np.arctan2(gz_a, gx_a)
+                lobe_a = np.cos(6.0 * theta_a + px) * 0.5 + 0.5
+                fl0w_a = np.sin(r_a * f * 1.4 + py) * np.cos(gy_a * f + pz)
+                shell_a = np.abs((r_a / max(1.0, float(fine_cfg.world_radius))) - (0.45 + 0.35 * lobe_a))
+                solid_mask = (shell_a < fine_cfg.density_threshold * 0.55) | (
+                    (fl0w_a > (1.0 - fine_cfg.life_activity * 0.65)) & (np.abs(gy_a) <= max(2, fine_cfg.world_radius // 3))
+                )
+                mat_arr = np.where(fl0w_a > 0.3, 5, 3)
+                cell_tags = ["mangosteen", "fl0w_life", "botanical"]
+            elif chunk_preset == "dmet_qsci_rbm_lattice":
+                cell_period = max(3, int(round(4.0 / max(0.25, f))))
+                mx = np.abs(gx_a.astype(np.int32)) % cell_period
+                my = np.abs(gy_a.astype(np.int32)) % cell_period
+                mz = np.abs(gz_a.astype(np.int32)) % cell_period
+                on_frame = ((mx == 0) & (my == 0)) | ((my == 0) & (mz == 0)) | ((mx == 0) & (mz == 0))
+                rbm_e = 0.5 * (np.cos(sx_a * 2.0) + np.cos(sy_a * 2.0) + np.cos(sz_a * 2.0)) / 1.5
+                solid_mask = on_frame | (rbm_e > (1.0 - fine_cfg.density_threshold * 1.4 * amp))
+                mat_arr = np.where(on_frame, 7, 8)
+                cell_tags = ["dmet", "qsci", "rbm_lattice"]
+            else:
+                r_xz = np.sqrt(gx_a * gx_a + gz_a * gz_a) + 0.5
+                log_r = np.log(r_xz)
+                theta_a = np.arctan2(gz_a, gx_a)
+                spiral_a = np.sin(log_r * (3.5 * f * amp) + 3.0 * theta_a + px)
+                terrace_a = np.cos(gy_a * f * 1.6 + log_r * 1.2 + py)
+                solid_mask = np.abs(spiral_a + 0.5 * terrace_a) <= (fine_cfg.density_threshold * 1.35)
+                mat_arr = np.where(spiral_a >= 0.0, 9, 10)
+                cell_tags = ["conformal", "escher", "log_polar"]
+
+            nz_x, nz_y, nz_z = np.nonzero(solid_mask)
+            parent_str = f"chunk_{cx_chunk}_{cy_chunk}_{cz_chunk}_{chunk_preset}"
+            pub_tags = list(preset_meta["tags"])
+            vein_cut = cfg.vein_abundance * 0.14 if cfg.vein_abundance > 0.0 else -1.0
+            for lx, ly, lz in zip(nz_x.tolist(), nz_y.tolist(), nz_z.tolist()):
+                gx, gy, gz = x0 + lx, y0 + ly, z0 + lz
+                cell = (gx, gy, gz)
+                if cell in graph.blocks:
+                    continue
+                mat_id = int(mat_arr[lx if mat_arr.shape[0] > 1 else 0, ly if mat_arr.shape[1] > 1 else 0, lz if mat_arr.shape[2] > 1 else 0])
+                if vein_cut > 0.0:
+                    h_val = ((gx * 73856093) ^ (gy * 19349663) ^ (gz * 83492791) ^ cfg.seed) & 0xFFFF
+                    if (h_val / 65535.0) < vein_cut:
+                        mat_id = 11
+                graph.add_block(
+                    Block(
+                        local_cell=cell,
+                        rotation=(0, 0, 0, 1),
+                        material_id=mat_id,
+                        health=100.0,
+                        parent_id=parent_str,
+                        tags=cell_tags,
+                        public_domain_tags=pub_tags,
+                    )
+                )
+                if octree is not None and hasattr(octree, "insert_voxel"):
+                    octree.insert_voxel(gx + cs * 4, gy + cs * 4, gz + cs * 4, mat_id)
+                added += 1
+            # Keep continuous B-spline P2P N/S/E/W transit roads paved & cleared across all streamed chunks
+        if on_road_chunk:
+            added += self._apply_bspline_corridor_to_chunk(
+                cx_chunk, cy_chunk, cz_chunk, graph, octree=octree, chunk_size=chunk_size, seed=cfg.seed, min_clearance=5
+            )
+        return added
+
+        for lx in range(chunk_size):
+            gx = x0 + lx
+            for ly in range(chunk_size):
+                gy = y0 + ly
+                for lz in range(chunk_size):
+                    gz = z0 + lz
+                    cell = (gx, gy, gz)
+                    if cell in graph.blocks:
+                        continue
+                    solid, mat_id, cell_tags = self._evaluate_field(chunk_preset, gx, gy, gz, fine_cfg, rng_phase)
+                    if not solid:
+                        continue
+                    if cfg.vein_abundance > 0.0:
+                        h_val = ((gx * 73856093) ^ (gy * 19349663) ^ (gz * 83492791) ^ cfg.seed) & 0xFFFF
+                        if (h_val / 65535.0) < (cfg.vein_abundance * 0.14):
+                            mat_id = 11
+                    blk = Block(
+                        local_cell=cell,
+                        rotation=(0, 0, 0, 1),
+                        material_id=mat_id,
+                        health=100.0,
+                        parent_id=f"chunk_{cx_chunk}_{cy_chunk}_{cz_chunk}_{chunk_preset}",
+                        tags=list(cell_tags),
+                        public_domain_tags=list(preset_meta["tags"]),
+                    )
+                    graph.add_block(blk)
+                    if octree is not None and hasattr(octree, "insert_voxel"):
+                        octree.insert_voxel(gx + chunk_size * 4, gy + chunk_size * 4, gz + chunk_size * 4, mat_id)
+                    added += 1
+
+        # Keep P2P N/S/E/W transit roads paved and cleared in chunks intersecting y in [0..5]
+        if on_road_chunk:
+            for lx in range(chunk_size):
+                gx = x0 + lx
+                for lz in range(chunk_size):
+                    gz = z0 + lz
+                    on_ew = (abs(gz) <= 2)
+                    on_ns = (abs(gx) <= 2)
+                    if on_ew or on_ns:
+                        road_cell = (gx, 0, gz)
+                        if road_cell not in graph.blocks:
+                            graph.add_block(
+                                Block(
+                                    local_cell=road_cell,
+                                    rotation=(0, 0, 0, 1),
+                                    material_id=3,
+                                    health=150.0,
+                                    parent_id="p2p_patch_road",
+                                    tags=["p2p_road", "transit_corridor"],
+                                    public_domain_tags=["voxelboxter", "p2p_road"],
+                                )
+                            )
+                            added += 1
+                        for dy in (1, 2, 3, 4, 5):
+                            graph.blocks.pop((gx, dy, gz), None)
+        # Keep continuous B-spline P2P N/S/E/W transit roads paved & cleared across all streamed chunks
+        if on_road_chunk:
+            added += self._apply_bspline_corridor_to_chunk(
+                cx_chunk, cy_chunk, cz_chunk, graph, octree=octree, chunk_size=chunk_size, seed=cfg.seed, min_clearance=5
+            )
+        return added
+
+    def _apply_bspline_corridor_to_chunk(
+        self,
+        cx_chunk: int,
+        cy_chunk: int,
+        cz_chunk: int,
+        graph: "StructuralGraph",
+        octree: Optional["PointerlessOctree"] = None,
+        chunk_size: int = 32,
+        seed: int = 1337,
+        min_clearance: int = 5,
+    ) -> int:
+        """
+        Paves and clears continuous topology-aware B-spline P2P transit corridors
+        across infinite chunk coordinates, seamlessly pinned at 64-voxel patch portals.
+        """
+        x0, y0, z0 = cx_chunk * chunk_size, cy_chunk * chunk_size, cz_chunk * chunk_size
+        with torch.random.fork_rng():
+            torch.manual_seed(int(seed) & 0x7FFFFFFF)
+            spline_mod = BSplineCompiledMod(name="p2p_road_spline", latent_dim=2, resolution=32, spline_degree=3)
+
+        added = 0
+        def _carve_arch_and_step(gx: int, cz: int, ry: int, w: int):
+            nonlocal added
+            # Hug terrain: only pave if missing AND either supported nearby or bridging a small gap
+            if y0 <= ry < y0 + chunk_size and (gx, ry, cz) not in graph.blocks:
+                has_support = any((gx + dx, ry - 1, cz + dz) in graph.blocks for dx in (-1, 0, 1) for dz in (-1, 0, 1))
+                if has_support or abs(w) == 0:
+                    graph.add_block(
+                        Block(
+                            local_cell=(gx, ry, cz),
+                            rotation=(0, 0, 0, 1),
+                            material_id=3 if abs(w) == 0 else 1,
+                            health=150.0,
+                            parent_id="p2p_patch_road",
+                            tags=["p2p_road", "transit_corridor", "bspline_road"],
+                            public_domain_tags=["voxelboxter", "p2p_road"],
+                        )
+                    )
+                    added += 1
+            # Arched/chamfered clearance: 4 blocks at center, 3 blocks on shoulders
+            arch_h = max(3, min_clearance - (1 if abs(w) > 0 else 0))
+            for dy in range(1, arch_h + 1):
+                graph.blocks.pop((gx, ry + dy, cz), None)
+
+        def _local_surface_y(gx: int, gz: int, base_ry: int) -> int:
+            for sy in range(base_ry + 4, base_ry - 5, -1):
+                if (gx, sy, gz) in graph.blocks and (gx, sy + 1, gz) not in graph.blocks and (gx, sy + 2, gz) not in graph.blocks:
+                    return max(-3, min(6, (base_ry + sy) // 2))
+            return base_ry
+
+        # Evaluate E/W corridor (along X) when chunk overlaps Z in [-6, 6]
+        if cz_chunk in (-1, 0):
+            t_vals = list(range(x0, x0 + chunk_size))
+            u_t = torch.tensor([((t % 64) / 64.0) for t in t_vals], dtype=torch.float32)
+            with torch.no_grad():
+                sp_t = spline_mod.evaluate_curve(u_t).detach().cpu()
+            prev_ry = 0
+            for idx, gx in enumerate(t_vals):
+                u_norm = float(u_t[idx].item())
+                pin_env = math.sin(math.pi * u_norm)
+                sp_val = sp_t[idx].view(-1)
+                lat_off = int(round(float(sp_val[0].item()) * 2.2 * pin_env + 2.0 * math.sin(2.0 * math.pi * u_norm) * pin_env))
+                elev_off = int(round(max(0.0, float(sp_val[1 % len(sp_val)].item())) * 1.5 * pin_env))
+                target_ry = _local_surface_y(gx, lat_off, elev_off)
+                ry = max(prev_ry - 1, min(prev_ry + 1, target_ry))
+                prev_ry = ry
+                for w in (-1, 0, 1):
+                    gz = lat_off + w
+                    if not (z0 <= gz < z0 + chunk_size):
+                        continue
+                    _carve_arch_and_step(gx, gz, ry, w)
+
+        # Evaluate N/S corridor (along Z) when chunk overlaps X in [-6, 6]
+        if cx_chunk in (-1, 0):
+            t_vals = list(range(z0, z0 + chunk_size))
+            u_t = torch.tensor([((t % 64) / 64.0) for t in t_vals], dtype=torch.float32)
+            with torch.no_grad():
+                sp_t = spline_mod.evaluate_curve(u_t).detach().cpu()
+            prev_ry = 0
+            for idx, gz in enumerate(t_vals):
+                u_norm = float(u_t[idx].item())
+                pin_env = math.sin(math.pi * u_norm)
+                sp_val = sp_t[idx].view(-1)
+                lat_off = int(round(float(sp_val[0].item()) * 2.2 * pin_env + 2.0 * math.sin(2.0 * math.pi * u_norm) * pin_env))
+                elev_off = int(round(max(0.0, float(sp_val[1 % len(sp_val)].item())) * 1.5 * pin_env))
+                target_ry = _local_surface_y(lat_off, gz, elev_off)
+                ry = max(prev_ry - 1, min(prev_ry + 1, target_ry))
+                prev_ry = ry
+                for w in (-1, 0, 1):
+                    gx = lat_off + w
+                    if not (x0 <= gx < x0 + chunk_size):
+                        continue
+                    _carve_arch_and_step(gx, gz, ry, w)
+        return added
+
+
+def ensure_patch_roads_and_clearance(
+    graph: "StructuralGraph",
+    octree: Optional["PointerlessOctree"] = None,
+    r: int = 14,
+    y_half: int = 7,
+    road_y: int = 0,
+    min_clearance: int = 3,
+    seed: int = 1337,
+) -> Dict[str, Any]:
+    """
+    Carves and verifies unblocked topology-aware B-spline P2P transit roads
+    connecting N/S/E/W patch boundary portals ((-r, y, 0)<->(r, y, 0) and
+    (0, y, -r)<->(0, y, r)) with at least `min_clearance` vertical air blocks
+    across all cubic chunk batches. Uses BSplineCompiledMod for smooth lateral
+    curves & elevation swells pinned to exact portal endpoints, and Martinova
+    bounded correlation to score structural wall coherence along the corridor.
+    """
+    from collections import deque
+    from src.core.martinova_correlation import compute_bounded_correlation
+
+    with torch.random.fork_rng():
+        torch.manual_seed(int(seed) & 0x7FFFFFFF)
+        spline_mod = BSplineCompiledMod(name="p2p_road_spline", latent_dim=2, resolution=32, spline_degree=3)
+    road_cells = set()
+    u_all = torch.linspace(0.0, 1.0, 2 * r + 1, dtype=torch.float32)
+    with torch.no_grad():
+        sp_all = spline_mod.evaluate_curve(u_all).detach().cpu()
+    # Pin exact portal endpoints at t = -r and t = +r via sin(pi * u) envelope
+    for idx_t, t in enumerate(range(-r, r + 1)):
+        u_norm = float(u_all[idx_t].item())
+        pin_env = math.sin(math.pi * u_norm)
+        sp_val = sp_all[idx_t].view(-1)
+        lat_off = int(round(float(sp_val[0].item()) * 2.2 * pin_env + 2.0 * math.sin(2.0 * math.pi * u_norm) * pin_env))
+        elev_off = int(round(max(0.0, float(sp_val[1 % len(sp_val)].item())) * 1.5 * pin_env))
+        ry_ew = road_y + elev_off
+        ry_ns = road_y + elev_off
+        for w in (-1, 0, 1):
+            road_cells.add((t, ry_ew, lat_off + w))
+            road_cells.add((lat_off + w, ry_ns, t))
+            # Step-ramp continuity if elevation changes by 1
+            if elev_off > 0:
+                road_cells.add((t, ry_ew - 1, lat_off + w))
+                road_cells.add((lat_off + w, ry_ns - 1, t))
+
+    carved_air = 0
+    paved_blocks = 0
+    for (rx, ry, rz) in road_cells:
+        if (rx, ry, rz) not in graph.blocks:
+            blk = Block(
+                local_cell=(rx, ry, rz),
+                rotation=(0, 0, 0, 1),
+                material_id=3,
+                health=150.0,
+                parent_id="p2p_patch_road",
+                tags=["p2p_road", "transit_corridor", "bspline_road"],
+                public_domain_tags=["voxelboxter", "p2p_road"],
+            )
+            graph.add_block(blk)
+            if octree is not None and hasattr(octree, "insert_voxel"):
+                octree.insert_voxel(rx + r, ry + y_half, rz + r, 3)
+            paved_blocks += 1
+
+        for dy in range(1, min_clearance + 1):
+            air_cell = (rx, ry + dy, rz)
+            if air_cell in graph.blocks:
+                graph.blocks.pop(air_cell, None)
+                if octree is not None and hasattr(octree, "remove_voxel"):
+                    octree.remove_voxel(rx + r, ry + dy + y_half, rz + r)
+                carved_air += 1
+
+    # Verify passability across cubic chunk batches from West(-r,0)->East(+r,0) & North(0,-r)->South(0,+r)
+    occ = graph.blocks
+    portals = [(-r, road_y + 1, 0), (r, road_y + 1, 0), (0, road_y + 1, -r), (0, road_y + 1, r)]
+
+    def _cell_clear(cx: int, cy: int, cz: int) -> bool:
+        if (cx, cy - 1, cz) not in occ:
+            return False
+        return all((cx, cy + dy, cz) not in occ for dy in range(min_clearance))
+
+    visited = set()
+    if _cell_clear(*portals[0]):
+        q = deque([portals[0]])
+        visited.add(portals[0])
+        while q:
+            cx, cy, cz = q.popleft()
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, nz = cx + dx, cz + dz
+                if -r <= nx <= r and -r <= nz <= r:
+                    for dy in (0, -1, 1):
+                        nxt = (nx, cy + dy, nz)
+                        if nxt not in visited and _cell_clear(*nxt):
+                            visited.add(nxt)
+                            q.append(nxt)
+
+    connected = sum(1 for p in portals if p in visited)
+    # Martinova bounded correlation over sampled road cells to quantify structural coherence
+    sample_pts = sorted(road_cells)[:48]
+    if len(sample_pts) >= 4:
+        m_corr = float(compute_bounded_correlation(torch.tensor(sample_pts, dtype=torch.float32)).item())
+    else:
+        m_corr = 0.0
+    return {
+        "passable": connected == len(portals),
+        "portals_connected": connected,
+        "total_portals": len(portals),
+        "min_clearance_height": min_clearance,
+        "paved_blocks": paved_blocks,
+        "carved_air": carved_air,
+        "chunks_checked": len({(x // 16, ry // 16, z // 16) for (x, ry, z) in road_cells}),
+        "martinova_corridor_corr": round(m_corr, 4),
+    }
 
 
 class VoxelboxterEngine:

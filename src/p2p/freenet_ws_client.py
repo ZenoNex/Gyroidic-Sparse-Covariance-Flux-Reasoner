@@ -268,9 +268,13 @@ class FreenetClient:
             self.pqc_signer = None
 
     async def _connect_and_listen(self):
+        is_loopback = any(h in self.uri for h in ("127.0.0.1", "localhost", "::1"))
+        connect_kwargs = {"open_timeout": 2.0}
+        if is_loopback:
+            connect_kwargs["proxy"] = None
         while self.running:
             try:
-                async with websockets.connect(self.uri, open_timeout=2.0) as ws:
+                async with websockets.connect(self.uri, **connect_kwargs) as ws:
                     self.ws = ws
                     logger.debug(f"[FREENET] Connected to local daemon at {self.uri}")
                     while self.running:

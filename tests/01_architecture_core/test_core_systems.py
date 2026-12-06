@@ -76,7 +76,8 @@ def _test_meta_polytope_matrioshka():
     nan_res = mp(nan_x, alpha=1, start_level=1)
     if not isinstance(nan_res, BoundaryState):
         nan_out, _, _ = nan_res
-        # Either NaN is preserved or cleaned - just check no crash
+        assert nan_out.shape == nan_x.shape, f"NaN shape mismatch: {nan_out.shape}"
+        assert torch.isfinite(nan_out).all(), "NaN input propagated unchecked through MetaPolytopeMatrioshka"
 
     crt = mp.crt_system
     assert "moduli" in crt and len(crt["moduli"]) > 0, "CRT moduli missing"
@@ -271,8 +272,8 @@ def _test_temporal_association_trainer_train_step():
 
     assert isinstance(metrics["arrow_of_time_asymmetry"], float), \
         "arrow_of_time_asymmetry must be float"
-    assert 0.0 <= metrics["association_accuracy"] <= 1.0 or True, \
-        "association_accuracy out of range"  # Allow > 1 from cosine similarity
+    assert isinstance(metrics["association_accuracy"], float) and math.isfinite(metrics["association_accuracy"]), \
+        f"association_accuracy must be finite float, got {metrics['association_accuracy']}"
 
     print(
         f"  assoc_acc={metrics['association_accuracy']:.4f}, "
@@ -307,7 +308,7 @@ def _test_noncommutativity_curvature_arrow_of_time():
     B = torch.randn(16, 16)
 
     result, score = engine.arrow_of_time_inflection(F, B)
-    assert torch.is_tensor(score) or isinstance(score, (float, torch.Tensor)), \
+    assert isinstance(score, (float, torch.Tensor)), \
         "Score must be tensor or float"
     score_val = score.item() if torch.is_tensor(score) else float(score)
     assert score_val >= 0.0, f"Asymmetry score should be non-negative, got {score_val}"

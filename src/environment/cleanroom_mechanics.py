@@ -6028,12 +6028,16 @@ class CarryOnOperator:
     - Enforces configurable blacklist tags (e.g. spawners, bedrock anchors).
     """
 
-    def __init__(self, blacklist: Optional[set] = None):
+    _CARDINAL_ROTATIONS = ("north", "east", "south", "west")
+
+    def __init__(self, blacklist: Optional[set] = None, allow_hostile_entities: bool = False):
         self.blacklist = set(blacklist or {"spawner", "bedrock_anchor", "void_monolith"})
+        self.allow_hostile_entities = bool(allow_hostile_entities)
         self.carried_by_holder: Dict[str, CarryOnPayload] = {}
+        self.carried_entities_by_holder: Dict[str, Dict[str, Any]] = {}
 
     def is_carrying(self, holder_id: str) -> bool:
-        return holder_id in self.carried_by_holder
+        return holder_id in self.carried_by_holder or holder_id in self.carried_entities_by_holder
 
     def can_use_item_or_gui(self, holder_id: str) -> bool:
         """Hands-occupied lock: blocks GUI opening and item use while carrying."""
@@ -6042,10 +6046,14 @@ class CarryOnOperator:
     def compute_slowness_factor(self, holder_id: str) -> float:
         """Returns speed multiplier in [0.25, 1.0] scaled by mass and fill ratio."""
         payload = self.carried_by_holder.get(holder_id)
-        if payload is None:
-            return 1.0
-        penalty = min(0.75, 0.12 * max(0.0, payload.mass_kg) + 0.25 * max(0.0, min(1.0, payload.inventory_fill_ratio)))
-        return max(0.25, 1.0 - penalty)
+        if payload is not None:
+            penalty = min(0.75, 0.12 * max(0.0, payload.mass_kg) + 0.25 * max(0.0, min(1.0, payload.inventory_fill_ratio)))
+            return max(0.25, 1.0 - penalty)
+        ent = self.carried_entities_by_holder.get(holder_id)
+        if ent is not None:
+            penalty = min(0.75, 0.10 * max(0.0, float(ent.get("mass_kg", 2.0))))
+            return max(0.25, 1.0 - penalty)
+        return 1.0
 
     def pickup_block_entity(
         self,
@@ -6092,21 +6100,80 @@ class CarryOnOperator:
         holder_id: str,
         target_coord: Tuple[int, int, int],
         valid_surface: bool = True,
+        holder_facing: Optional[str] = None,
     ) -> Dict[str, Any]:
-        if not self.is_carrying(holder_id):
+        if holder_id not in self.carried_by_holder:
             return {"status": "NO_PAYLOAD", "reason": "NOT_CARRYING"}
         if not valid_surface:
             return {"status": "DENIED", "reason": "INVALID_SURFACE"}
         payload = self.carried_by_holder.pop(holder_id)
+        out_orient = payload.orientation
+        if holder_facing in self._CARDINAL_ROTATIONS and payload.orientation in self._CARDINAL_ROTATIONS:
+            idx = (self._CARDINAL_ROTATIONS.index(payload.orientation) + self._CARDINAL_ROTATIONS.index(holder_facing)) % 4
+            out_orient = self._CARDINAL_ROTATIONS[idx]
         return {
             "status": "PLACED",
             "coord": tuple(target_coord),
             "block_type": payload.block_type,
             "nbt_state": payload.nbt_state,
-            "orientation": payload.orientation,
+            "orientation": out_orient,
             "slowness_factor": 1.0,
             "hands_locked": False,
         }
+
+    def pickup_entity(
+        self,
+        holder_id: str,
+        entity_id: str,
+        entity_type: str,
+        is_hostile: bool = False,
+        main_hand: Optional[str] = None,
+        off_hand: Optional[str] = None,
+        is_sneaking: bool = False,
+        mass_kg: float = 2.5,
+    ) -> Dict[str, Any]:
+        """Tschipp/CarryOn parity: bare-hand sneak pickup for living entities/mobs."""
+        if self.is_carrying(holder_id):
+            return {"status": "DENIED", "reason": "HANDS_OCCUPIED"}
+        if main_hand is not None or off_hand is not None:
+            return {"status": "DENIED", "reason": "HANDS_NOT_EMPTY"}
+        if not is_sneaking:
+            return {"status": "DENIED", "reason": "SNEAK_REQUIRED"}
+        if entity_type in self.blacklist or (is_hostile and not self.allow_hostile_entities):
+            return {"status": "BLACKLISTED", "reason": f"ENTITY_DISALLOWED:{entity_type}"}
+        self.carried_entities_by_holder[holder_id] = {
+            "entity_id": entity_id,
+            "entity_type": entity_type,
+            "mass_kg": float(mass_kg),
+        }
+        return {
+            "status": "CARRYING_ENTITY",
+            "holder_id": holder_id,
+            "entity_id": entity_id,
+            "slowness_factor": self.compute_slowness_factor(holder_id),
+            "hands_locked": True,
+        }
+
+    def place_entity(self, holder_id: str, target_coord: Tuple[int, int, int]) -> Dict[str, Any]:
+        ent = self.carried_entities_by_holder.pop(holder_id, None)
+        if ent is None:
+            return {"status": "NO_PAYLOAD", "reason": "NOT_CARRYING_ENTITY"}
+        return {
+            "status": "PLACED_ENTITY",
+            "coord": tuple(target_coord),
+            "entity_id": ent["entity_id"],
+            "entity_type": ent["entity_type"],
+            "slowness_factor": 1.0,
+            "hands_locked": False,
+        }
+
+    def drop_on_damage_or_slot_change(self, holder_id: str, drop_coord: Tuple[int, int, int]) -> Dict[str, Any]:
+        """Safety hook: forces immediate drop if holder takes heavy damage or swaps hotbar slot."""
+        if holder_id in self.carried_by_holder:
+            return self.place_block_entity(holder_id, drop_coord, valid_surface=True)
+        if holder_id in self.carried_entities_by_holder:
+            return self.place_entity(holder_id, drop_coord)
+        return {"status": "NO_PAYLOAD", "reason": "NOT_CARRYING"}
 
 
 class CarryMeConsentGovernor:
@@ -6115,13 +6182,32 @@ class CarryMeConsentGovernor:
     - Enforces Meliponini alter-boundary consent before one entity/player can
       pick up or shoulder-carry another entity/player.
     - Supports per-entity `allow_carry` toggles, explicit `[Accept]`/`[Deny]`
-      request handshakes, and immediate dismount on sneak/shift.
+      request handshakes with TTL expiration, carry-cycle / stack-depth guards,
+      carrier-side eject, distance-break, and immediate dismount on sneak/shift.
     """
 
-    def __init__(self):
+    def __init__(self, request_ttl_s: float = 30.0, max_stack_depth: int = 2, max_carry_distance: float = 6.0):
         self.allow_carry: Dict[str, bool] = {}
-        self.pending_requests: Dict[str, str] = {}  # target_id -> carrier_id
-        self.active_carries: Dict[str, str] = {}    # target_id -> carrier_id
+        self.pending_requests: Dict[str, Tuple[str, float]] = {}  # target_id -> (carrier_id, expires_at)
+        self.active_carries: Dict[str, str] = {}                  # target_id -> carrier_id
+        self.request_ttl_s = float(request_ttl_s)
+        self.max_stack_depth = int(max_stack_depth)
+        self.max_carry_distance = float(max_carry_distance)
+
+    def _prune_expired(self, now: float) -> None:
+        expired = [tid for tid, (_, exp) in self.pending_requests.items() if now > exp]
+        for tid in expired:
+            self.pending_requests.pop(tid, None)
+
+    def _stack_depth_of(self, entity_id: str) -> int:
+        depth = 0
+        cur = entity_id
+        seen = set()
+        while cur in self.active_carries and cur not in seen:
+            seen.add(cur)
+            cur = self.active_carries[cur]
+            depth += 1
+        return depth
 
     def set_consent(self, entity_id: str, allowed: bool) -> Dict[str, Any]:
         self.allow_carry[entity_id] = bool(allowed)
@@ -6129,18 +6215,30 @@ class CarryMeConsentGovernor:
             self.dismount(entity_id)
         return {"entity_id": entity_id, "allow_carry": self.allow_carry[entity_id]}
 
-    def request_carry(self, carrier_id: str, target_id: str, auto_if_opted_in: bool = True) -> Dict[str, Any]:
+    def request_carry(
+        self,
+        carrier_id: str,
+        target_id: str,
+        auto_if_opted_in: bool = True,
+        now: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        import time as _time
+        t_now = _time.monotonic() if now is None else float(now)
+        self._prune_expired(t_now)
         if carrier_id == target_id:
             return {"status": "DENIED", "reason": "SELF_CARRY_INVALID"}
         if target_id in self.active_carries:
             return {"status": "DENIED", "reason": "TARGET_ALREADY_CARRIED"}
-        consented = self.allow_carry.get(target_id, False)
-        if consented and auto_if_opted_in:
+        if self.active_carries.get(carrier_id) == target_id or self._stack_depth_of(carrier_id) + 1 > self.max_stack_depth:
+            return {"status": "DENIED", "reason": "CARRY_CYCLE_OR_STACK_LIMIT"}
+        # Explicit opt-out check (None = undecided -> prompt; False = vetoed; True = opted in)
+        explicit = self.allow_carry.get(target_id, None)
+        if explicit is False:
+            return {"status": "VETOED", "reason": "CARRY_ME_CONSENT_DISABLED"}
+        if explicit is True and auto_if_opted_in:
             self.active_carries[target_id] = carrier_id
             return {"status": "CARRYING", "carrier_id": carrier_id, "target_id": target_id}
-        if not self.allow_carry.get(target_id, True):
-            return {"status": "VETOED", "reason": "CARRY_ME_CONSENT_DISABLED"}
-        self.pending_requests[target_id] = carrier_id
+        self.pending_requests[target_id] = (carrier_id, t_now + self.request_ttl_s)
         return {
             "status": "PENDING_CONSENT",
             "carrier_id": carrier_id,
@@ -6148,10 +6246,14 @@ class CarryMeConsentGovernor:
             "prompt_options": ["Accept", "Deny"],
         }
 
-    def respond_carry(self, target_id: str, accepted: bool) -> Dict[str, Any]:
-        carrier_id = self.pending_requests.pop(target_id, None)
-        if carrier_id is None:
+    def respond_carry(self, target_id: str, accepted: bool, now: Optional[float] = None) -> Dict[str, Any]:
+        import time as _time
+        t_now = _time.monotonic() if now is None else float(now)
+        self._prune_expired(t_now)
+        entry = self.pending_requests.pop(target_id, None)
+        if entry is None:
             return {"status": "NO_PENDING_REQUEST"}
+        carrier_id, _ = entry
         if not accepted:
             return {"status": "DENIED", "carrier_id": carrier_id, "target_id": target_id}
         self.active_carries[target_id] = carrier_id
@@ -6160,3 +6262,14 @@ class CarryMeConsentGovernor:
     def dismount(self, target_id: str) -> Dict[str, Any]:
         carrier_id = self.active_carries.pop(target_id, None)
         return {"status": "DISMOUNTED" if carrier_id else "NOT_CARRIED", "target_id": target_id, "carrier_id": carrier_id}
+
+    def eject_carried(self, carrier_id: str) -> Dict[str, Any]:
+        targets = [tid for tid, cid in self.active_carries.items() if cid == carrier_id]
+        for tid in targets:
+            self.active_carries.pop(tid, None)
+        return {"status": "EJECTED" if targets else "NOT_CARRYING", "carrier_id": carrier_id, "ejected_targets": targets}
+
+    def check_distance_break(self, target_id: str, distance: float) -> Dict[str, Any]:
+        if target_id in self.active_carries and float(distance) > self.max_carry_distance:
+            return self.dismount(target_id)
+        return {"status": "INTACT", "target_id": target_id}

@@ -72,21 +72,45 @@ class CyclotomicTDACompressor(nn.Module):
         return lifetime
     def get_phi_n(self, n: int) -> torch.Tensor:
         """
-        Generate modular cyclotomic polynomial Phi_n(x) coefficients.
-        Simplification: Returns base residues for given ring_size.
+        Generate modular cyclotomic polynomial Phi_n(x) coefficients via exact
+        recursive polynomial division of (x^n - 1) by prod_{d|n, d<n} Phi_d(x) mod p.
         """
-        # Phi_n(x) for small n (Example: Phi_4 = x^2 + 1)
         phi = torch.zeros(self.ring_size, device=torch.device('cpu')).long()
-        if n == 1: # x - 1
-            phi[0] = -1; phi[1] = 1
-        elif n == 2: # x + 1
-            phi[0] = 1; phi[1] = 1
-        elif n == 4: # x^2 + 1
-            phi[0] = 1; phi[2] = 1
-        else:
-            # Fallback to sparse unit
+        if n <= 0:
             phi[0] = 1
-            
+            return torch.remainder(phi, self.p)
+
+        def _poly_div_exact(num: list[int], den: list[int]) -> list[int]:
+            rem = list(num)
+            d_deg = len(den) - 1
+            lead = den[-1]
+            q_len = max(1, len(rem) - d_deg)
+            quot = [0] * q_len
+            for k in range(len(rem) - 1, d_deg - 1, -1):
+                coeff = rem[k] // lead
+                if coeff != 0:
+                    quot[k - d_deg] = coeff
+                    for j in range(d_deg + 1):
+                        rem[k - d_deg + j] -= coeff * den[j]
+            return quot
+
+        cache: dict[int, list[int]] = {}
+
+        def _cyclotomic(m: int) -> list[int]:
+            if m in cache:
+                return cache[m]
+            poly = [0] * (m + 1)
+            poly[0] = -1
+            poly[m] = 1
+            for d in range(1, m):
+                if m % d == 0:
+                    poly = _poly_div_exact(poly, _cyclotomic(d))
+            cache[m] = poly
+            return poly
+
+        coeffs = _cyclotomic(int(n))
+        for idx, c in enumerate(coeffs[: self.ring_size]):
+            phi[idx] = int(c)
         return torch.remainder(phi, self.p)
 
     def cyclotomic_quantization(self, x: torch.Tensor) -> torch.Tensor:
