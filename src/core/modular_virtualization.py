@@ -136,10 +136,15 @@ class ModularVirtualizationLayer(nn.Module):
 
     def rns_to_float(self, residues: torch.Tensor) -> torch.Tensor:
         """
-        Inverse projection from hybrid finite field back to float.
+        Inverse projection from hybrid finite field back to float using signed
+        modular centering against the hybrid modulus (p * R_p) and scale factor.
         """
-        # De-scale
         scale_factor = 1e4
+        modulus = self.get_hybrid_modulus().to(residues.device)
+        if residues.shape[-1] == modulus.shape[0]:
+            half_m = modulus * 0.5
+            centered = torch.where(residues > half_m, residues - modulus, residues)
+            return centered / scale_factor
         return residues / scale_factor
 
     def fast_congruence_check(self, state_a: torch.Tensor, state_b: torch.Tensor, tolerance: float = 0.10) -> bool:

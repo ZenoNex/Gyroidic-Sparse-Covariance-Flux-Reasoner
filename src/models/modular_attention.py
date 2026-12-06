@@ -7,7 +7,9 @@ Author: William Matthew Bryant
 Created: January 2026
 """
 
+import logging
 import torch
+import logging
 import torch.nn as nn
 from typing import List, Optional, Union, Dict, Any, Tuple
 import math
@@ -243,15 +245,15 @@ class ModularAttention(nn.Module):
         try:
             from src.core.hardware_monitor import HardwareMonitor, ComputeAffordanceType
             hw = HardwareMonitor.get_instance()
-            silicon_aff = hw.get_compute_affordance(ComputeAffordanceType.SILICON)
-            thermal_aff = hw.get_compute_affordance(ComputeAffordanceType.THERMAL)
+            silicon_aff = hw.get_typed_affordance(ComputeAffordanceType.SILICON)
+            thermal_aff = hw.get_typed_affordance(ComputeAffordanceType.THERMAL)
             sensed_load = max(0.0, min(1.0, max(1.0 - silicon_aff.gauge, 1.0 - thermal_aff.gauge)))
             if getattr(hw, 'thermal_runaway', False):
                 sensed_load = max(sensed_load, 0.85)
             effective_load = max(effective_load, sensed_load)
             hw_flux_factor = max(0.2, 1.0 - 0.7 * effective_load)
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger(__name__).debug("[ModularAttention] HardwareMonitor sense fallback: %s", e)
 
         # Dynamic Gyroid Attention Masking:
         # If mask is omitted and dynamic gating or high load is triggered, gate sparse/dense via gyroid probe
@@ -295,8 +297,15 @@ class ModularAttention(nn.Module):
             V_k = V_k.view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
             # Now: [batch, num_heads, seq_len, head_dim]
             
-            # Compute attention scores
+            # Compute attention scores with Kahler Hermitian J-pairing (g + i*omega)
             scores = torch.matmul(Q_k, K_k.transpose(-2, -1)) / self.scale
+            if self.head_dim >= 2 and self.head_dim % 2 == 0:
+                q_even, q_odd = Q_k[..., 0::2], Q_k[..., 1::2]
+                J_Q = torch.stack((-q_odd, q_even), dim=-1).reshape_as(Q_k)
+                symplectic_omega = torch.matmul(J_Q, K_k.transpose(-2, -1)) / self.scale
+                # Ricci-flat Calabi-Yau volume stabilization: |Omega|^2 ~ det(g) balancing
+                omega_norm = symplectic_omega.abs().mean(dim=(-2, -1), keepdim=True).clamp(min=1e-4)
+                scores = scores + 0.12 * torch.tanh(symplectic_omega / omega_norm)
             # [batch, num_heads, seq_len, seq_len]
             
             # Inverted Hypersphere Cosmology (IHC) RP4 Projective Attention in VOID regime:

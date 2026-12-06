@@ -238,7 +238,7 @@ class ResonanceLarynx(nn.Module):
         compute affordance gating. Falls back to normalized cosine distance in honeybee mode.
         """
         from src.core.hardware_monitor import HardwareMonitor, ComputeAffordanceType
-        hw = HardwareMonitor()
+        hw = HardwareMonitor.get_instance()
         if not hw.has_compute_affordance(ComputeAffordanceType.ALGORITHMIC):
             norm_curr = torch.nn.functional.normalize(current_state, p=2, dim=-1)
             norm_tgt = torch.nn.functional.normalize(target_state, p=2, dim=-1)
@@ -251,13 +251,22 @@ class ResonanceLarynx(nn.Module):
         # Hard-project context state to Cayley Cubic surface
         if hasattr(moment_transport, 'project_to_cayley_surface'):
             current_state = moment_transport.project_to_cayley_surface(current_state, is_honeybee_mode=False)
-            
-        pas_anisotropy = torch.ones(current_state.shape[0], 1, device=current_state.device)
+
+        # Kahler J-symplectic anisotropy & dynamic shell depth instead of constant ones/0
+        d_feat = current_state.shape[-1]
+        if d_feat >= 2 and d_feat % 2 == 0:
+            c_even, c_odd = current_state[..., 0::2], current_state[..., 1::2]
+            j_curr = torch.stack((-c_odd, c_even), dim=-1).reshape_as(current_state)
+            symp_mag = (j_curr * target_state).sum(dim=-1, keepdim=True).abs()
+            pas_anisotropy = 1.0 + 0.25 * torch.tanh(symp_mag)
+        else:
+            pas_anisotropy = torch.ones(current_state.shape[0], 1, device=current_state.device)
+        shell_depth = min(3, max(0, int((current_state - target_state).norm(dim=-1).mean().item())))
         return moment_transport.compute_context_adaptive_monge_ampere_loss(
             source=current_state,
             target=target_state,
             pas_anisotropy=pas_anisotropy,
-            shell_depth=0
+            shell_depth=shell_depth,
         )
 
     @staticmethod
