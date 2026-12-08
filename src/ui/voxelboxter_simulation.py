@@ -2977,10 +2977,10 @@ class VoxelboxterWorldGenerator:
                             added += 1
                         for dy in (1, 2, 3, 4, 5):
                             graph.blocks.pop((gx, dy, gz), None)
-        # Keep continuous B-spline P2P N/S/E/W transit roads paved & cleared across all streamed chunks
+        # Carve continuous arched B-spline P2P cave corridors across streamed chunks (non-block spline ribbon renders the deck)
         if on_road_chunk:
             added += self._apply_bspline_corridor_to_chunk(
-                cx_chunk, cy_chunk, cz_chunk, graph, octree=octree, chunk_size=chunk_size, seed=cfg.seed, min_clearance=5
+                cx_chunk, cy_chunk, cz_chunk, graph, octree=octree, chunk_size=chunk_size, seed=cfg.seed, min_clearance=5, pave_blocks=False
             )
         return added
 
@@ -2994,10 +2994,11 @@ class VoxelboxterWorldGenerator:
         chunk_size: int = 32,
         seed: int = 1337,
         min_clearance: int = 5,
+        pave_blocks: bool = False,
     ) -> int:
         """
-        Paves and clears continuous topology-aware B-spline P2P transit corridors
-        across infinite chunk coordinates, seamlessly pinned at 64-voxel patch portals.
+        Carves arched topology-aware B-spline P2P cave corridors across infinite
+        chunk coordinates, seamlessly pinned at 64-voxel (32m) patch portals.
         """
         x0, y0, z0 = cx_chunk * chunk_size, cy_chunk * chunk_size, cz_chunk * chunk_size
         with torch.random.fork_rng():
@@ -3007,8 +3008,7 @@ class VoxelboxterWorldGenerator:
         added = 0
         def _carve_arch_and_step(gx: int, cz: int, ry: int, w: int):
             nonlocal added
-            # Hug terrain: only pave if missing AND either supported nearby or bridging a small gap
-            if y0 <= ry < y0 + chunk_size and (gx, ry, cz) not in graph.blocks:
+            if pave_blocks and y0 <= ry < y0 + chunk_size and (gx, ry, cz) not in graph.blocks:
                 has_support = any((gx + dx, ry - 1, cz + dz) in graph.blocks for dx in (-1, 0, 1) for dz in (-1, 0, 1))
                 if has_support or abs(w) == 0:
                     graph.add_block(
@@ -3023,61 +3023,79 @@ class VoxelboxterWorldGenerator:
                         )
                     )
                     added += 1
-            # Arched/chamfered clearance: 4 blocks at center, 3 blocks on shoulders
+            # Arched/chamfered cave clearance (center 5 blocks high, shoulders 4)
             arch_h = max(3, min_clearance - (1 if abs(w) > 0 else 0))
-            for dy in range(1, arch_h + 1):
+            for dy in range(0 if not pave_blocks else 1, arch_h + 1):
                 graph.blocks.pop((gx, ry + dy, cz), None)
 
-        def _local_surface_y(gx: int, gz: int, base_ry: int) -> int:
-            for sy in range(base_ry + 4, base_ry - 5, -1):
-                if (gx, sy, gz) in graph.blocks and (gx, sy + 1, gz) not in graph.blocks and (gx, sy + 2, gz) not in graph.blocks:
-                    return max(-3, min(6, (base_ry + sy) // 2))
-            return base_ry
-
-        # Evaluate E/W corridor (along X) when chunk overlaps Z in [-6, 6]
+        # Evaluate E/W corridor (along X) when chunk overlaps Z in [-8, 8]
         if cz_chunk in (-1, 0):
             t_vals = list(range(x0, x0 + chunk_size))
             u_t = torch.tensor([((t % 64) / 64.0) for t in t_vals], dtype=torch.float32)
             with torch.no_grad():
                 sp_t = spline_mod.evaluate_curve(u_t).detach().cpu()
-            prev_ry = 0
             for idx, gx in enumerate(t_vals):
                 u_norm = float(u_t[idx].item())
                 pin_env = math.sin(math.pi * u_norm)
                 sp_val = sp_t[idx].view(-1)
-                lat_off = int(round(float(sp_val[0].item()) * 2.2 * pin_env + 2.0 * math.sin(2.0 * math.pi * u_norm) * pin_env))
-                elev_off = int(round(max(0.0, float(sp_val[1 % len(sp_val)].item())) * 1.5 * pin_env))
-                target_ry = _local_surface_y(gx, lat_off, elev_off)
-                ry = max(prev_ry - 1, min(prev_ry + 1, target_ry))
-                prev_ry = ry
-                for w in (-1, 0, 1):
+                lat_off = int(round(float(sp_val[0].item()) * 3.0 * pin_env + 2.5 * math.sin(2.0 * math.pi * u_norm) * pin_env))
+                elev_off = int(round(float(sp_val[1 % len(sp_val)].item()) * 2.0 * pin_env))
+                for w in (-2, -1, 0, 1, 2):
                     gz = lat_off + w
                     if not (z0 <= gz < z0 + chunk_size):
                         continue
-                    _carve_arch_and_step(gx, gz, ry, w)
+                    _carve_arch_and_step(gx, gz, elev_off, w)
 
-        # Evaluate N/S corridor (along Z) when chunk overlaps X in [-6, 6]
+        # Evaluate N/S corridor (along Z) when chunk overlaps X in [-8, 8]
         if cx_chunk in (-1, 0):
             t_vals = list(range(z0, z0 + chunk_size))
             u_t = torch.tensor([((t % 64) / 64.0) for t in t_vals], dtype=torch.float32)
             with torch.no_grad():
                 sp_t = spline_mod.evaluate_curve(u_t).detach().cpu()
-            prev_ry = 0
             for idx, gz in enumerate(t_vals):
                 u_norm = float(u_t[idx].item())
                 pin_env = math.sin(math.pi * u_norm)
                 sp_val = sp_t[idx].view(-1)
-                lat_off = int(round(float(sp_val[0].item()) * 2.2 * pin_env + 2.0 * math.sin(2.0 * math.pi * u_norm) * pin_env))
-                elev_off = int(round(max(0.0, float(sp_val[1 % len(sp_val)].item())) * 1.5 * pin_env))
-                target_ry = _local_surface_y(lat_off, gz, elev_off)
-                ry = max(prev_ry - 1, min(prev_ry + 1, target_ry))
-                prev_ry = ry
-                for w in (-1, 0, 1):
+                lat_off = int(round(float(sp_val[0].item()) * 3.0 * pin_env + 2.5 * math.sin(2.0 * math.pi * u_norm) * pin_env))
+                elev_off = int(round(float(sp_val[1 % len(sp_val)].item()) * 2.0 * pin_env))
+                for w in (-2, -1, 0, 1, 2):
                     gx = lat_off + w
                     if not (x0 <= gx < x0 + chunk_size):
                         continue
-                    _carve_arch_and_step(gx, gz, ry, w)
+                    _carve_arch_and_step(gx, gz, elev_off, w)
         return added
+
+
+def evaluate_bspline_corridor_points(
+    seed: int = 1337,
+    t_start: float = -32.0,
+    t_end: float = 32.0,
+    step: float = 0.5,
+) -> Tuple[List[Tuple[float, float, float]], List[Tuple[float, float, float]]]:
+    """
+    Evaluates smooth continuous E/W and N/S B-spline road centerlines in world meters
+    using BSplineCompiledMod pinned at 32m patch boundaries for non-block ribbon meshing.
+    """
+    with torch.random.fork_rng():
+        torch.manual_seed(int(seed) & 0x7FFFFFFF)
+        spline_mod = BSplineCompiledMod(name="p2p_road_spline", latent_dim=2, resolution=32, spline_degree=3)
+    n_pts = max(2, int(round((t_end - t_start) / max(0.1, step))) + 1)
+    ts = [t_start + i * step for i in range(n_pts)]
+    # 32m period matches 64-voxel period at 0.5m/voxel
+    u_t = torch.tensor([((t / 32.0) % 1.0) for t in ts], dtype=torch.float32)
+    with torch.no_grad():
+        sp_t = spline_mod.evaluate_curve(u_t).detach().cpu()
+    ew_pts: List[Tuple[float, float, float]] = []
+    ns_pts: List[Tuple[float, float, float]] = []
+    for idx, tw in enumerate(ts):
+        u_norm = float(u_t[idx].item())
+        pin_env = math.sin(math.pi * u_norm)
+        sp_val = sp_t[idx].view(-1)
+        lat_m = 0.5 * (float(sp_val[0].item()) * 3.0 * pin_env + 2.5 * math.sin(2.0 * math.pi * u_norm) * pin_env)
+        elev_m = 0.5 * (float(sp_val[1 % len(sp_val)].item()) * 2.0 * pin_env) + 0.28
+        ew_pts.append((tw, elev_m, lat_m))
+        ns_pts.append((lat_m, elev_m, tw))
+    return ew_pts, ns_pts
 
 
 def ensure_patch_roads_and_clearance(
@@ -3088,6 +3106,7 @@ def ensure_patch_roads_and_clearance(
     road_y: int = 0,
     min_clearance: int = 3,
     seed: int = 1337,
+    pave_blocks: bool = True,
 ) -> Dict[str, Any]:
     """
     Carves and verifies unblocked topology-aware B-spline P2P transit roads
@@ -3127,7 +3146,7 @@ def ensure_patch_roads_and_clearance(
     carved_air = 0
     paved_blocks = 0
     for (rx, ry, rz) in road_cells:
-        if (rx, ry, rz) not in graph.blocks:
+        if pave_blocks and (rx, ry, rz) not in graph.blocks:
             blk = Block(
                 local_cell=(rx, ry, rz),
                 rotation=(0, 0, 0, 1),
@@ -3142,7 +3161,7 @@ def ensure_patch_roads_and_clearance(
                 octree.insert_voxel(rx + r, ry + y_half, rz + r, 3)
             paved_blocks += 1
 
-        for dy in range(1, min_clearance + 1):
+        for dy in range(0 if not pave_blocks else 1, min_clearance + 1):
             air_cell = (rx, ry + dy, rz)
             if air_cell in graph.blocks:
                 graph.blocks.pop(air_cell, None)
@@ -4034,11 +4053,20 @@ class VoxelboxterEngine:
                 "angular_velocity": rb.angular_velocity
             }
             track_state = self.compute_terrain_betti(cid)
+            c_vec = torch.tensor(
+                [controller.throttle, controller.yaw, controller.pitch, controller.roll],
+                dtype=torch.float32,
+            )
+            try:
+                qp_cmd, _, _ = self.probe_actuation_feasibility(c_vec)
+                c_vals = qp_cmd.reshape(-1).tolist()
+            except Exception:
+                c_vals = [controller.throttle, controller.yaw, controller.pitch, controller.roll]
             c_input = {
-                "throttle": controller.throttle,
-                "yaw": controller.yaw,
-                "pitch": controller.pitch,
-                "roll": controller.roll
+                "throttle": float(c_vals[0]),
+                "yaw": float(c_vals[1]),
+                "pitch": float(c_vals[2]),
+                "roll": float(c_vals[3]),
             }
             
             out_state = self.physics.process_input(v_state, track_state, c_input)

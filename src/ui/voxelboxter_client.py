@@ -63,7 +63,8 @@ try:
     )
     from pybevy.camera import ClearColor, VisibilityRange
     from pybevy.image import Image
-    from pybevy.input import AccumulatedMouseMotion
+    from pybevy.input import AccumulatedMouseMotion, AccumulatedMouseScroll
+    from pybevy.ui import Node, BackgroundColor, BorderColor, UiRect, Val, PositionType
     from pybevy.window import WindowResolution, CursorOptions, CursorGrabMode
     _pybevy_resource_decorator = getattr(pybevy, "resource", lambda cls: cls)
     _PyBevyResourceBase = Resource
@@ -381,7 +382,7 @@ class PatchStateResource(_PyBevyResourceBase):
             self._generated_cubic_chunks = preloaded_chunks
             self._dirty_cubic_chunks = None
             road_rep = ensure_patch_roads_and_clearance(
-                self.graph, self.terrain_octree, r=32, y_half=16, road_y=0, min_clearance=5
+                self.graph, self.terrain_octree, r=32, y_half=16, road_y=0, min_clearance=5, pave_blocks=False
             )
             summary["block_count"] = len(self.graph.blocks)
             summary["road_clearance"] = road_rep
@@ -686,21 +687,94 @@ def render_dirty_chunks(state: 'ResMut[PatchStateResource]'):
                 if not hasattr(state, "_hessian_ledger"):
                     from src.core.hessian_8x8_curvature_ledger import Hessian8x8CurvatureLedger
                     state._hessian_ledger = Hessian8x8CurvatureLedger()
-                h_res = state._hessian_ledger.compute_boundary_curvature_ledger(fractal_state.reshape(-1)[:16])
+                flat_meta = fractal_state.reshape(-1)
+                h_res = state._hessian_ledger.compute_boundary_curvature_ledger(flat_meta[:16])
                 admr_norm = 0.0
                 if hasattr(state.engine, "physics") and hasattr(state.engine.physics, "admr"):
                     with torch.no_grad():
-                        s_probe = fractal_state.reshape(1, -1)[:, : getattr(state.engine.physics.admr, "state_dim", 16)]
-                        if s_probe.shape[-1] < getattr(state.engine.physics.admr, "state_dim", 16):
-                            pad_n = getattr(state.engine.physics.admr, "state_dim", 16) - s_probe.shape[-1]
-                            s_probe = torch.nn.functional.pad(s_probe, (0, pad_n))
+                        admr_dim = getattr(state.engine.physics.admr, "state_dim", 16)
+                        s_probe = flat_meta[:admr_dim].unsqueeze(0)
+                        if s_probe.shape[-1] < admr_dim:
+                            s_probe = torch.nn.functional.pad(s_probe, (0, admr_dim - s_probe.shape[-1]))
                         admr_out = state.engine.physics.admr(s_probe)
                         admr_norm = float(admr_out.norm().item()) if isinstance(admr_out, torch.Tensor) else 0.0
+
+                # JEPA transition energy via ResonanceLarynx
+                jepa_energy = 0.0
+                if getattr(state.engine, "larynx", None) is not None and hasattr(state.engine.larynx, "compute_jepa_transition_energy"):
+                    with torch.no_grad():
+                        l_dim = getattr(state.engine.larynx, "hidden_dim", 32)
+                        cur_j = flat_meta[:l_dim].unsqueeze(0)
+                        if cur_j.shape[-1] < l_dim:
+                            cur_j = torch.nn.functional.pad(cur_j, (0, l_dim - cur_j.shape[-1]))
+                        prev_j = getattr(state, "_prev_jepa_state", cur_j)
+                        jepa_t = state.engine.larynx.compute_jepa_transition_energy(prev_j, cur_j)
+                        jepa_energy = float(jepa_t.item()) if isinstance(jepa_t, torch.Tensor) else float(jepa_t)
+                        state._prev_jepa_state = cur_j.detach()
+
+                # 4D 600-cell polytope quantization via Polychoron600Quantizer
+                poly600_norm = 0.0
+                try:
+                    if not hasattr(state, "_polychoron_600"):
+                        from src.core.polychoron_quantization import Polychoron600Quantizer
+                        state._polychoron_600 = Polychoron600Quantizer()
+                    with torch.no_grad():
+                        q600_in = flat_meta[:4].unsqueeze(0)
+                        if q600_in.shape[-1] < 4:
+                            q600_in = torch.nn.functional.pad(q600_in, (0, 4 - q600_in.shape[-1]))
+                        q600_out = state._polychoron_600(q600_in)
+                        q600_t = q600_out[0] if isinstance(q600_out, tuple) else q600_out
+                        poly600_norm = float(q600_t.norm().item()) if isinstance(q600_t, torch.Tensor) else 0.0
+                except Exception:
+                    pass
+
+                # Collatz carry-cascade & Baker Diophantine near-miss audit
+                collatz_near_miss = False
+                try:
+                    if not hasattr(state, "_mod_virt"):
+                        from src.core.modular_virtualization import ModularVirtualizationLayer
+                        state._mod_virt = ModularVirtualizationLayer(dim=16)
+                    c_in = flat_meta[:16]
+                    if c_in.numel() < 16:
+                        c_in = torch.nn.functional.pad(c_in, (0, 16 - c_in.numel()))
+                    c_audit = state._mod_virt.audit_collatz_carry_and_diophantine_near_miss(c_in)
+                    collatz_near_miss = bool(c_audit.get("diophantine_near_miss", False))
+                except Exception:
+                    pass
+
+                # Kinger Ombre Effect (50-slot FIFO consolidation & admin lucidity)
+                kinger_lucid = False
+                try:
+                    bio_gov = getattr(state.engine, "bio_governor", None)
+                    kinger = getattr(bio_gov, "kinger", None) if bio_gov is not None else None
+                    if kinger is not None:
+                        if not hasattr(state, "_neuromod_bus"):
+                            from src.core.neuromodulatory_bus import NeuromodulatoryBus
+                            state._neuromod_bus = NeuromodulatoryBus()
+                        from src.core.hardware_monitor import ComputeAffordanceType
+                        k_dim = getattr(kinger, "state_dim", 32)
+                        k_in = flat_meta[:k_dim].unsqueeze(0)
+                        if k_in.shape[-1] < k_dim:
+                            k_in = torch.nn.functional.pad(k_in, (0, k_dim - k_in.shape[-1]))
+                        with torch.no_grad():
+                            _, kinger_lucid = kinger(
+                                k_in,
+                                state._neuromod_bus,
+                                environmental_rendering_pressure=max(0.0, 1.0 - float(hm.thermal_margin)),
+                                thermal_affordance=hm.get_typed_affordance(ComputeAffordanceType.THERMAL),
+                            )
+                except Exception:
+                    pass
+
                 state._ai_manifold_telemetry = {
                     "regime": str(getattr(h_res, "regime", "minimal_surface")),
                     "trace": float(getattr(h_res, "trace", 0.0)),
                     "morse_index": int(getattr(h_res, "morse_index", 0)),
                     "admr_norm": round(admr_norm, 4),
+                    "jepa_energy": round(jepa_energy, 4),
+                    "poly600_norm": round(poly600_norm, 4),
+                    "collatz_near_miss": collatz_near_miss,
+                    "kinger_lucid": bool(kinger_lucid),
                     "lca_depth_nodes": len(getattr(getattr(state, "_chunk_lca", None), "node_depth", {})),
                 }
             except Exception:
@@ -715,8 +789,8 @@ def render_dirty_chunks(state: 'ResMut[PatchStateResource]'):
                 state.mesh_dirty = False
 
 
-def _make_procedural_voxel_png(mat_id: int, size: int = 64) -> bytes:
-    """Generate a crisp procedural 64x64 PNG texture for a Voxelboxter material ID."""
+def _make_procedural_voxel_png(mat_id: int, size: int = 64, texture_dsp=None) -> bytes:
+    """Generate a crisp procedural 64x64 PNG texture for a Voxelboxter material ID, optionally modulated by TextureDSPEngine."""
     import numpy as np
     import cv2
 
@@ -731,11 +805,28 @@ def _make_procedural_voxel_png(mat_id: int, size: int = 64) -> bytes:
     yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
     u = xx / float(size)
     v = yy / float(size)
-    # Gyroidal / crystalline micro-pattern + subtle edge bevel
+    # Gyroidal / crystalline micro-pattern + optional TextureDSPEngine cyclotomic taper
     wave = 0.5 + 0.5 * np.sin(u * np.pi * 6.0 + 0.7 * np.cos(v * np.pi * 6.0) + float(mat_id))
+    if texture_dsp is not None:
+        try:
+            with torch.no_grad():
+                if hasattr(texture_dsp, "apply_cyclotomic_taper_window"):
+                    w_t = torch.from_numpy(wave).unsqueeze(0).unsqueeze(0).float()
+                    tapered, _ = texture_dsp.apply_cyclotomic_taper_window(w_t, window_type="cyclotomic", prime_p=17)
+                    wave = np.clip(0.75 * wave + 0.25 * tapered.squeeze().cpu().numpy(), 0.0, 1.0)
+        except Exception:
+            pass
     grain = (((xx.astype(np.int32) * 73856093) ^ (yy.astype(np.int32) * 19349663) ^ (int(mat_id) * 83492791)) & 15) / 15.0
     blend = np.clip(0.65 * wave + 0.35 * grain, 0.0, 1.0)[..., None]
     rgb = np.array(c0, dtype=np.float32) * (1.0 - blend) + np.array(c1, dtype=np.float32) * blend
+    if texture_dsp is not None and hasattr(texture_dsp, "apply_conjugate_color_filter"):
+        try:
+            with torch.no_grad():
+                rgb_t = torch.from_numpy(rgb / 255.0).unsqueeze(0).float()
+                cc_t = texture_dsp.apply_conjugate_color_filter(rgb_t, kappa=0.08)
+                rgb = np.clip(cc_t.squeeze(0).cpu().numpy() * 255.0, 0.0, 255.0)
+        except Exception:
+            pass
     border = (xx < 1) | (xx >= size - 1) | (yy < 1) | (yy >= size - 1)
     rgb[border] *= 0.86
     rgba = np.zeros((size, size, 4), dtype=np.uint8)
@@ -1109,6 +1200,100 @@ def _build_binary_greedy_cubic_chunk_meshes(
     return results
 
 
+_HOTBAR_SPECS = [
+    (1, "Basalt", (0.35, 0.41, 0.46)),
+    (2, "Moss", (0.26, 0.46, 0.33)),
+    (3, "Sandstone", (0.64, 0.52, 0.36)),
+    (4, "Canopy", (0.30, 0.50, 0.24)),
+    (11, "Mineral", (0.76, 0.60, 0.26)),
+]
+
+
+def _build_bspline_ribbon_mesh(pts: list, half_width: float = 1.15, thickness: float = 0.16):
+    """
+    Sweeps a continuous non-block curved B-spline road ribbon using a Bishop/Frenet
+    frame (tangent T, lateral R = T x Y, surface normal U = R x T) with beveled curbs.
+    Returns (pos_arr, nrm_arr, uv_arr, col_arr, idx_arr) or None.
+    """
+    import numpy as np
+    if len(pts) < 2:
+        return None
+    pos_l, nrm_l, uv_l, col_l, idx_l = [], [], [], [], []
+    n_pts = len(pts)
+    cum_len = 0.0
+    rings = []
+    for i in range(n_pts):
+        px, py, pz = pts[i]
+        p_prev = pts[max(0, i - 1)]
+        p_next = pts[min(n_pts - 1, i + 1)]
+        tx, ty, tz = p_next[0] - p_prev[0], p_next[1] - p_prev[1], p_next[2] - p_prev[2]
+        t_len = max(1e-6, (tx * tx + ty * ty + tz * tz) ** 0.5)
+        tx, ty, tz = tx / t_len, ty / t_len, tz / t_len
+        # Lateral right vector R = normalize(T x Y)
+        rx, ry, rz = -tz, 0.0, tx
+        r_len = max(1e-6, (rx * rx + rz * rz) ** 0.5)
+        rx, rz = rx / r_len, rz / r_len
+        # Surface normal U = R x T
+        ux = ry * tz - rz * ty
+        uy = rz * tx - rx * tz
+        uz = rx * ty - ry * tx
+        u_len = max(1e-6, (ux * ux + uy * uy + uz * uz) ** 0.5)
+        ux, uy, uz = ux / u_len, uy / u_len, uz / u_len
+        if i > 0:
+            dx, dy, dz = px - pts[i - 1][0], py - pts[i - 1][1], pz - pts[i - 1][2]
+            cum_len += (dx * dx + dy * dy + dz * dz) ** 0.5
+        rings.append(((px, py, pz), (rx, 0.0, rz), (ux, uy, uz), cum_len))
+
+    for i in range(n_pts - 1):
+        (p0, r0, u0, s0) = rings[i]
+        (p1, r1, u1, s1) = rings[i + 1]
+        # Top deck quad (CCW upward +Y normal: c_l0 -> c_r0 -> c_r1 -> c_l1)
+        v_base = len(pos_l)
+        c_l0 = (p0[0] - r0[0] * half_width, p0[1], p0[2] - r0[2] * half_width)
+        c_r0 = (p0[0] + r0[0] * half_width, p0[1], p0[2] + r0[2] * half_width)
+        c_r1 = (p1[0] + r1[0] * half_width, p1[1], p1[2] + r1[2] * half_width)
+        c_l1 = (p1[0] - r1[0] * half_width, p1[1], p1[2] - r1[2] * half_width)
+        pos_l.extend([c_l0, c_r0, c_r1, c_l1])
+        nrm_l.extend([u0, u0, u1, u1])
+        uv_l.extend([(0.0, s0), (1.0, s0), (1.0, s1), (0.0, s1)])
+        col_l.extend([(0.95, 0.90, 0.82, 1.0)] * 4)
+        idx_l.extend([v_base, v_base + 1, v_base + 2, v_base, v_base + 2, v_base + 3])
+
+        # Underside deck quad (CCW downward -Y normal so ribbon is solid from underneath too)
+        vb_bot = len(pos_l)
+        b_l0 = (c_l0[0], c_l0[1] - thickness, c_l0[2])
+        b_r0 = (c_r0[0], c_r0[1] - thickness, c_r0[2])
+        b_r1 = (c_r1[0], c_r1[1] - thickness, c_r1[2])
+        b_l1 = (c_l1[0], c_l1[1] - thickness, c_l1[2])
+        pos_l.extend([b_l0, b_r0, b_r1, b_l1])
+        nrm_l.extend([(-u0[0], -u0[1], -u0[2]), (-u0[0], -u0[1], -u0[2]), (-u1[0], -u1[1], -u1[2]), (-u1[0], -u1[1], -u1[2])])
+        uv_l.extend([(0.0, s0), (1.0, s0), (1.0, s1), (0.0, s1)])
+        col_l.extend([(0.65, 0.60, 0.52, 1.0)] * 4)
+        idx_l.extend([vb_bot, vb_bot + 2, vb_bot + 1, vb_bot, vb_bot + 3, vb_bot + 2])
+
+        # Left & right vertical curbs so ribbon has solid 3D thickness
+        for side_sign, a0, a1, sn0, sn1 in (
+            (-1.0, c_l0, c_l1, (-r0[0], 0.0, -r0[2]), (-r1[0], 0.0, -r1[2])),
+            (1.0, c_r1, c_r0, r1, r0),
+        ):
+            vb = len(pos_l)
+            b0 = (a0[0], a0[1] - thickness, a0[2])
+            b1 = (a1[0], a1[1] - thickness, a1[2])
+            pos_l.extend([a0, a1, b1, b0])
+            nrm_l.extend([sn0, sn1, sn1, sn0])
+            uv_l.extend([(0.0, s0), (0.0, s1), (0.2, s1), (0.2, s0)])
+            col_l.extend([(0.72, 0.65, 0.56, 1.0)] * 4)
+            idx_l.extend([vb, vb + 1, vb + 2, vb, vb + 2, vb + 3])
+
+    return (
+        np.array(pos_l, dtype=np.float32),
+        np.array(nrm_l, dtype=np.float32),
+        np.array(uv_l, dtype=np.float32),
+        np.array(col_l, dtype=np.float32),
+        np.array(idx_l, dtype=np.uint32),
+    )
+
+
 def sync_pybevy_voxel_meshes(
     state: 'ResMut[PatchStateResource]',
     commands: 'Commands',
@@ -1218,7 +1403,8 @@ def sync_pybevy_voxel_meshes(
                     )
                 )
                 try:
-                    tex_bytes = _make_procedural_voxel_png(mid, size=64)
+                    dsp_eng = getattr(state.engine, "texture_dsp", None) if state.engine is not None else None
+                    tex_bytes = _make_procedural_voxel_png(mid, size=64, texture_dsp=dsp_eng)
                     img_obj = PyBevyImage.from_buffer(tex_bytes, is_srgb=True)
                     desc = ImageSamplerDescriptor.linear()
                     desc.address_mode_u = ImageAddressMode.Repeat
@@ -1366,6 +1552,77 @@ def sync_pybevy_voxel_meshes(
         if dirty_chunks is None:
             state._dirty_cubic_chunks = set()
 
+        # Spawn / update continuous non-block B-spline curved cave road ribbons
+        last_spline_cx_cz = getattr(state, "_last_spline_center_xz", None)
+        if last_spline_cx_cz is None or max(abs(cur_pcx - last_spline_cx_cz[0]), abs(cur_pcz - last_spline_cx_cz[1])) >= 2:
+            for old_r_ent in getattr(state, "_spline_road_entities", []):
+                try:
+                    commands.entity(old_r_ent).despawn()
+                except Exception:
+                    pass
+            try:
+                from src.ui.voxelboxter_simulation import evaluate_bspline_corridor_points
+                cx_m = float(cur_pcx) * 16.0
+                cz_m = float(cur_pcz) * 16.0
+                ew_pts, _ = evaluate_bspline_corridor_points(
+                    seed=int(state.worldgen_config.seed), t_start=cx_m - 48.0, t_end=cx_m + 48.0, step=0.5
+                )
+                _, ns_pts = evaluate_bspline_corridor_points(
+                    seed=int(state.worldgen_config.seed), t_start=cz_m - 48.0, t_end=cz_m + 48.0, step=0.5
+                )
+                state._bspline_ew_pts = ew_pts
+                state._bspline_ns_pts = ns_pts
+                road_mat = palette.get(3, default_mat)
+                new_road_ents = []
+                for r_pts in (ew_pts, ns_pts):
+                    rib = _build_bspline_ribbon_mesh(r_pts, half_width=1.15, thickness=0.16)
+                    if rib is not None:
+                        rp, rn, ru, rc, ri = rib
+                        r_mesh = Mesh(PrimitiveTopology.TriangleList)
+                        r_mesh.insert_attribute(Mesh.ATTRIBUTE_POSITION, rp)
+                        r_mesh.insert_attribute(Mesh.ATTRIBUTE_NORMAL, rn)
+                        r_mesh.insert_attribute(Mesh.ATTRIBUTE_UV_0, ru)
+                        r_mesh.insert_attribute(Mesh.ATTRIBUTE_COLOR, rc)
+                        r_mesh.insert_indices(ri)
+                        new_road_ents.append(
+                            commands.spawn(
+                                Mesh3d(meshes.add(r_mesh)),
+                                MeshMaterial3d(road_mat),
+                                VisibilityRange.abrupt(0.0, 112.0),
+                            ).id()
+                        )
+                state._spline_road_entities = new_road_ents
+                state._last_spline_center_xz = (cur_pcx, cur_pcz)
+            except Exception:
+                pass
+
+        # Spawn zero-texture-asset Inventory Hotbar HUD (5 material slots)
+        if not getattr(state, "_hotbar_spawned", False):
+            state._selected_hotbar_slot = int(getattr(state, "_selected_hotbar_slot", 2))
+            hotbar_ents = []
+            slot_w = 46.0
+            gap = 8.0
+            total_w = len(_HOTBAR_SPECS) * slot_w + (len(_HOTBAR_SPECS) - 1) * gap
+            for idx_s, (_mid_s, _lbl_s, (sr, sg, sb)) in enumerate(_HOTBAR_SPECS):
+                node = Node()
+                node.position_type = PositionType.Absolute
+                node.bottom = Val.Px(18.0)
+                node.left = Val.Percent(50.0)
+                node.margin = UiRect.left(Val.Px(-total_w * 0.5 + idx_s * (slot_w + gap)))
+                node.width = Val.Px(slot_w)
+                node.height = Val.Px(slot_w)
+                node.border = UiRect.all(Val.Px(3.0))
+                is_sel = (idx_s == state._selected_hotbar_slot)
+                b_col = Color.srgb(0.98, 0.92, 0.42) if is_sel else Color.srgb(0.18, 0.22, 0.28)
+                ent_h = commands.spawn(
+                    node,
+                    BackgroundColor(Color.srgb(sr, sg, sb)),
+                    BorderColor.all(b_col),
+                ).id()
+                hotbar_ents.append(ent_h)
+            state._hotbar_entities = hotbar_ents
+            state._hotbar_spawned = True
+
         if not getattr(state, "_agent_entity_spawned", False):
             bounds = (-16, 16, -8, 12, -16, 16)
             state._patch_center = (0.0, 0.0, 0.0, 24.0)
@@ -1412,9 +1669,11 @@ def animate_pybevy_world_system(
     keys: 'Res[ButtonInput[KeyCode]]',
     mouse_btns: 'Res[ButtonInput[MouseButton]]',
     mouse_motion: 'Res[AccumulatedMouseMotion]',
+    mouse_scroll: 'Res[AccumulatedMouseScroll]',
     q_cursor: 'Query[Mut[CursorOptions]]',
     q_cam: 'Query[tuple[Entity, Mut[Transform]], With[Camera3d]]',
     q_transforms: 'Query[tuple[Entity, Mut[Transform]], Without[Camera3d]]',
+    q_borders: 'Query[tuple[Entity, Mut[BorderColor]], Without[Camera3d]]',
 ):
     """
     ECS System: First-Person (FPS) player controller (WASD move, Space jump,
@@ -1431,16 +1690,44 @@ def animate_pybevy_world_system(
     vs = 0.5
     if not hasattr(state, "_fps_pos"):
         state._fps_pos = [-14.0, 1.05, 0.0]
+        state._fps_vel_x = 0.0
         state._fps_vel_y = 0.0
+        state._fps_vel_z = 0.0
         state._fps_yaw = -math.pi * 0.5  # Looking +X (East down the cleared P2P road)
         state._fps_pitch = -0.08
         state._fps_noclip = False
         state._fps_on_ground = True
         state._cursor_locked = False
+        state._selected_hotbar_slot = int(getattr(state, "_selected_hotbar_slot", 2))
         state._generated_cubic_chunks = {
             (int(math.floor(bx / 32.0)), int(math.floor(by / 32.0)), int(math.floor(bz / 32.0)))
             for (bx, by, bz) in state.graph.blocks.keys()
         }
+
+    # Inventory hotbar selection via mouse scroll wheel & keys 1-5 (zero texture assets)
+    slot_changed = False
+    n_slots = len(_HOTBAR_SPECS)
+    cur_slot = int(getattr(state, "_selected_hotbar_slot", 2))
+    scroll_y = float(getattr(mouse_scroll.delta, "y", 0.0))
+    if abs(scroll_y) > 1e-4:
+        step_dir = -1 if scroll_y > 0.0 else 1
+        cur_slot = (cur_slot + step_dir) % n_slots
+        slot_changed = True
+    for k_idx, k_code in enumerate((KeyCode.Digit1, KeyCode.Digit2, KeyCode.Digit3, KeyCode.Digit4, KeyCode.Digit5)):
+        if keys.just_pressed(k_code):
+            cur_slot = k_idx
+            slot_changed = True
+    if slot_changed:
+        state._selected_hotbar_slot = cur_slot
+        hb_ents = getattr(state, "_hotbar_entities", [])
+        if hb_ents:
+            hb_bits = {e.to_bits(): i for i, e in enumerate(hb_ents)}
+            sel_col = Color.srgb(0.98, 0.92, 0.42)
+            idle_col = Color.srgb(0.18, 0.22, 0.28)
+            for b_ent, b_col in q_borders:
+                eb = b_ent.to_bits()
+                if eb in hb_bits:
+                    b_col.set_all(sel_col if hb_bits[eb] == cur_slot else idle_col)
 
     # Cursor lock / hide on Left-click; Escape key unlocks & shows cursor
     if mouse_btns.just_pressed(MouseButton.Left()):
@@ -1495,11 +1782,36 @@ def animate_pybevy_world_system(
     px, py, pz = state._fps_pos
     occ = state.graph.blocks
 
+    def _spline_road_height_at(wx: float, wz: float):
+        # Continuous linearly-interpolated non-block B-spline road surface check (half-width 1.25m)
+        best_y = None
+        for pts, axis_idx in ((getattr(state, "_bspline_ew_pts", None), 0), (getattr(state, "_bspline_ns_pts", None), 2)):
+            if not pts or len(pts) < 2:
+                continue
+            coord = wx if axis_idx == 0 else wz
+            t0 = pts[0][axis_idx]
+            f_idx = (coord - t0) / 0.5
+            idx = int(math.floor(f_idx))
+            if 0 <= idx < len(pts) - 1:
+                frac = max(0.0, min(1.0, f_idx - idx))
+                p_a, p_b = pts[idx], pts[idx + 1]
+                rx = p_a[0] + (p_b[0] - p_a[0]) * frac
+                ry = p_a[1] + (p_b[1] - p_a[1]) * frac
+                rz = p_a[2] + (p_b[2] - p_a[2]) * frac
+                lat_d = abs(wz - rz) if axis_idx == 0 else abs(wx - rx)
+                if lat_d <= 1.25:
+                    if best_y is None or ry > best_y:
+                        best_y = ry
+        return best_y
+
     def _is_solid_at(wx: float, wy: float, wz: float) -> bool:
         return (int(round(wx / vs)), int(round(wy / vs)), int(round(wz / vs))) in occ
 
     def _body_collides(wx: float, eye_y: float, wz: float) -> bool:
         feet_y = eye_y - 0.78
+        s_y = _spline_road_height_at(wx, wz)
+        if s_y is not None and (s_y - 0.55) <= feet_y <= (s_y + 0.02):
+            return True
         for dx in (-0.14, 0.14):
             for dz in (-0.14, 0.14):
                 for dy in (0.04, 0.28, 0.52, 0.78):
@@ -1509,6 +1821,14 @@ def animate_pybevy_world_system(
 
     def _has_ground_support(wx: float, eye_y: float, wz: float) -> bool:
         feet_y = eye_y - 0.78
+        s_y = _spline_road_height_at(wx, wz)
+        if s_y is not None and (s_y - 0.55) <= feet_y <= (s_y + 0.26):
+            return True
+        for dx in (-0.14, 0.14):
+            for dz in (-0.14, 0.14):
+                if _is_solid_at(wx + dx, feet_y - 0.22, wz + dz):
+                    return True
+        return False
         for dx in (-0.14, 0.14):
             for dz in (-0.14, 0.14):
                 if _is_solid_at(wx + dx, feet_y - 0.22, wz + dz):
@@ -1587,8 +1907,44 @@ def animate_pybevy_world_system(
         state._forward_hedonic_gain = hedonic_gain
         hedonic_mult = 1.0 + 0.45 * math.tanh(1.6 * hedonic_gain)
 
-        eff_vx = vx * frontier_scale * hedonic_mult
-        eff_vz = vz * frontier_scale * hedonic_mult
+        # Source-Engine PM_Accelerate / PM_AirAccelerate + PM_ClipVelocity wall-riding
+        svx = float(getattr(state, "_fps_vel_x", 0.0))
+        svz = float(getattr(state, "_fps_vel_z", 0.0))
+        wish_len = math.hypot(vx, vz)
+        if wish_len > 1e-5:
+            wx_u, wz_u = vx / wish_len, vz / wish_len
+            wish_spd = wish_len * frontier_scale * hedonic_mult
+        else:
+            wx_u, wz_u, wish_spd = 0.0, 0.0, 0.0
+
+        if state._fps_on_ground:
+            # Ground friction + PM_Accelerate
+            cur_spd = math.hypot(svx, svz)
+            if cur_spd > 1e-4:
+                drop = max(cur_spd, 1.5) * 6.5 * dt
+                new_spd = max(0.0, cur_spd - drop) / cur_spd
+                svx *= new_spd
+                svz *= new_spd
+            if wish_spd > 0.0:
+                proj = svx * wx_u + svz * wz_u
+                add_spd = wish_spd - proj
+                if add_spd > 0.0:
+                    acc = min(10.0 * dt * wish_spd, add_spd)
+                    svx += acc * wx_u
+                    svz += acc * wz_u
+        else:
+            # Source PM_AirAccelerate (air-strafe momentum preservation)
+            if wish_spd > 0.0:
+                air_cap = min(wish_spd, 3.6)
+                proj = svx * wx_u + svz * wz_u
+                add_spd = air_cap - proj
+                if add_spd > 0.0:
+                    acc = min(14.0 * dt * wish_spd, add_spd)
+                    svx += acc * wx_u
+                    svz += acc * wz_u
+
+        eff_vx = svx * frontier_scale
+        eff_vz = svz * frontier_scale
 
         nx = px + eff_vx * dt
         if _chunk_ready(nx, py, pz):
@@ -1614,14 +1970,41 @@ def animate_pybevy_world_system(
                 wall_contact = True
                 wall_nz = -1.0 if eff_vz > 0.0 else 1.0
 
-        # Gyroid normal wall-riding & strafing traction (Martinova-gated coherent walls)
+        # Source PM_ClipVelocity + TopologicalGyrocompass laminar wall-riding
         wall_riding = False
-        if wall_contact and not state._fps_on_ground and not sneaking and v_len > 1e-3:
-            wall_riding = True
-            # Tangential Gyroid flow boost + reduced gravity along coherent wall surface
-            state._fps_vel_y = max(-1.35, float(state._fps_vel_y) - 4.0 * dt)
+        if wall_contact and not sneaking and wish_len > 1e-3:
+            w_nlen = max(1e-6, math.hypot(wall_nx, wall_nz))
+            wnx_u, wnz_u = wall_nx / w_nlen, wall_nz / w_nlen
+            backoff = svx * wnx_u + svz * wnz_u
+            if backoff < 0.0:
+                svx -= wnx_u * backoff
+                svz -= wnz_u * backoff
+            if not state._fps_on_ground:
+                wall_riding = True
+                try:
+                    if not hasattr(state, "_gyrocompass"):
+                        from src.core.topological_gyrocompass import TopologicalGyrocompass
+                        state._gyrocompass = TopologicalGyrocompass(state_dim=3)
+                    with torch.no_grad():
+                        dx_t = torch.tensor([[svx * dt, float(state._fps_vel_y) * dt, svz * dt]], dtype=torch.float32)
+                        n_t = torch.tensor([[wnx_u, 0.0, wnz_u]], dtype=torch.float32)
+                        spin_t = torch.tensor([[0.0, 1.0, 0.0]], dtype=torch.float32)
+                        prec = state._gyrocompass.precess_torque(dx_t, n_t, spin_t)
+                        px_p = px + float(prec[0, 0].item()) * 0.45
+                        pz_p = pz + float(prec[0, 2].item()) * 0.45
+                        if _chunk_ready(px_p, py, pz_p) and not _body_collides(px_p, py, pz_p):
+                            px, pz = px_p, pz_p
+                except Exception:
+                    pass
+                # Reduced gravity along coherent wall surface while riding
+                state._fps_vel_y = max(-1.1, float(state._fps_vel_y) - 3.5 * dt)
+            else:
+                state._fps_vel_y = max(-20.0, float(state._fps_vel_y) - 16.0 * dt)
         else:
             state._fps_vel_y = max(-20.0, float(state._fps_vel_y) - 16.0 * dt)
+
+        state._fps_vel_x = svx
+        state._fps_vel_z = svz
 
         if (state._fps_on_ground or wall_riding) and keys.just_pressed(KeyCode.Space):
             state._fps_vel_y = 5.8
@@ -1687,11 +2070,13 @@ def animate_pybevy_world_system(
                 and (p_y0 <= prev_cell[1] <= p_y1)
             )
             if not overlaps_self:
+                sel_idx = int(getattr(state, "_selected_hotbar_slot", 2)) % len(_HOTBAR_SPECS)
+                sel_mid = _HOTBAR_SPECS[sel_idx][0]
                 state.graph.add_block(
                     Block(
                         local_cell=prev_cell,
                         rotation=(0, 0, 0, 1),
-                        material_id=3,
+                        material_id=sel_mid,
                         health=150.0,
                         parent_id="player_bridge",
                         tags=["bridge", "cantilever"],
