@@ -1039,3 +1039,23 @@ where $H(X) = -\sum_{s} p(s) \log_2 p(s)$ is the empirical Shannon entropy in bi
 4. **Universal Topology Ingestion Entropy Metric (`UniversalTopologyConverter`)**:
    - Directly links the raw byte histogram to empirical Shannon entropy $H(X)$ via [`HuffmanEntropyCodec.compute_shannon_entropy()`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/huffman_entropy.py).
    - Ingested documents and media files receive an intrinsic entropy rating that informs the [`NonErgodicEntropyEstimator`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/non_ergodic_entropy.py) and governs phase alignment scoring ($PAS_h$).
+
+---
+
+## 24. Cubic-Chunk Binary Greedy VBOs, Non-Block B-Spline Ribbons, & Rehybridized AI Telemetry
+
+In [`voxelboxter_client.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_client.py) and [`voxelboxter_simulation.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py), the live PyBevy 0.3+ viewport unifies high-throughput voxel meshing with the non-dual AI manifold:
+
+1. **Vectorized $32^3$ Cubic Chunks & Off-Thread Binary Greedy Meshing**:
+   - `VoxelboxterWorldGenerator.generate_cubic_chunk` evaluates `gyroidic_minimal_surface` and sibling presets in vectorized NumPy arrays at $0.5\text{ m}$ fine-voxel resolution ($16\text{ m}^3$ cubic chunks), modulated by `quadratic_surd_polytope_sandwich` and `PERCOLATION_2D_SQUARE = 0.592746` with coarse $4\times 4\times 4$ generation-head culling.
+   - `_build_binary_greedy_cubic_chunk_meshes` runs off-thread in `_background_chunk_streamer_loop`, applying `np.uint64` bitwise face culling, Matrioshka shell Ambient Occlusion (`ao_chunks`), and dynamic player-centered LOD material swapping (`_pybevy_palette` vs `_pybevy_distant_palette`).
+   - `TextureDSPEngine` ([`texture_dsp.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/texture_dsp.py)) modulates procedural voxel and road textures via `apply_cyclotomic_taper_window` (using Carlstrom Wheel Algebra division) and `apply_conjugate_color_filter`.
+
+2. **Non-Block Curved B-Spline Cave Road Ribbons & Source-Style Wall-Riding**:
+   - `evaluate_bspline_corridor_points` and `_build_bspline_ribbon_mesh` sweep continuous double-sided 3D road ribbons (with Bishop/Frenet tangent frames and vertical curbs) through arched gyroid cave corridors carved by `_apply_bspline_corridor_to_chunk(..., pave_blocks=False)`.
+   - `animate_pybevy_world_system` pairs linear-interpolated swept spline deck collision (`_spline_road_height_at`) with Source-style `PM_Accelerate` / `PM_AirAccelerate` / `PM_ClipVelocity` momentum clipping, `TopologicalGyrocompass.precess_torque`, unloaded-frontier velocity damping, and a hedonic saturating forward-shell speed curve.
+   - A 5-slot zero-texture-asset `pybevy.ui` inventory hotbar (`Node`, `BackgroundColor`, `BorderColor`) responds to `AccumulatedMouseScroll` and keys `1`–`5`.
+
+3. **Hardware Sovereignty & Cross-Cluster AI Rehybridization**:
+   - `HardwareMonitor` ([`hardware_monitor.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/hardware_monitor.py)) and `get_stable_hardware_fingerprint` ([`hardware_fingerprint.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/safety/hardware_fingerprint.py)) gate chunk streaming, PyOpenCL TailSlayer deformation, and `enforce_500ms_restless_thermal_guard`.
+   - `compute_prove_self_play_drgrpo_advantage` scores outer chunk garbage cleanup; `EulerTourSparseTableLCA` indexes the cubic-chunk hierarchy; `LocalActuationQPOperator` (`probe_actuation_feasibility`) gates vehicle actuation in `VoxelboxterEngine.tick()`; and `render_dirty_chunks` evaluates `Hessian8x8CurvatureLedger`, `PolynomialADMRSolver`, `ResonanceLarynx.compute_jepa_transition_energy`, `Polychoron600Quantizer`, `ModularVirtualizationLayer.audit_collatz_carry_and_diophantine_near_miss`, and `KingerConsolidation` (`kinger_lucid`) into `state._ai_manifold_telemetry`.

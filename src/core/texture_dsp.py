@@ -61,6 +61,8 @@ class TextureDSPEngine:
         dev = tensor_2d.device
         
         if window_type == "cyclotomic":
+            if H <= 0 or W <= 0:
+                return image_tensor
             try:
                 from src.topology.modular_homology_fft import CyclotomicTDACompressor
                 compressor = CyclotomicTDACompressor(p=prime_p, ring_size=min(64, H * W))
@@ -106,6 +108,8 @@ class TextureDSPEngine:
             dev = image_tensor.device
             
             # 1. Native PyTorch implementation on device for Parseval Invariance & speed
+            if H <= 0 or W <= 0:
+                return image_tensor
             try:
                 # Apply 2D window tapering to suppress boundary switching artifacts
                 if window_type in ("hann", "blackman", "cyclotomic"):
@@ -145,10 +149,14 @@ class TextureDSPEngine:
                 F_unshifted = torch.fft.ifftshift(F_filtered, dim=(-2, -1))
                 reconstructed = torch.fft.ifft2(F_unshifted, dim=(-2, -1), norm=fft_norm).real
                 
-                # Normalize by window envelope if non-zero to restore unattenuated baseline
+                # Normalize by window envelope via Carlstrom Wheel Algebra / safe floor
                 if window_type in ("hann", "blackman", "cyclotomic"):
-                    safe_win = torch.clamp(window_broadcast, min=0.15)
-                    return reconstructed / safe_win
+                    try:
+                        from src.core.invariants import compute_wheel_algebra_division
+                        return compute_wheel_algebra_division(reconstructed, torch.clamp(window_broadcast, min=0.15))
+                    except Exception:
+                        safe_win = torch.clamp(window_broadcast, min=0.15)
+                        return reconstructed / safe_win
                 return reconstructed
             except Exception:
                 pass
@@ -252,6 +260,8 @@ class AdaptiveGaborWindowController:
         prob = power / power_sum
         h_spec = -torch.sum(prob * torch.log(prob + 1e-12)).item()
         max_ent = math.log(max(2, prob.shape[0]))
+        if max_ent <= 1e-12:
+            return 0.0
         return float(min(1.0, max(0.0, h_spec / max_ent)))
 
     def determine_adaptive_window_size(self, signal_or_frame: torch.Tensor) -> int:
