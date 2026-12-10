@@ -102,7 +102,8 @@ class SpectralStructuralTrainer:
         # ------------------------------------------------------------------ #
         # Forward pass — zero_grad happens per-probe below
         self.optimizer.zero_grad()
-        output = self.model(input_data)
+        raw_out = self.model(input_data)
+        output = raw_out["output"] if isinstance(raw_out, dict) else raw_out
 
         # ------------------------------------------------------------------ #
         # 2. Spectral Speculative Check (Wager #4, EFFICIENCY doc)            #
@@ -192,7 +193,8 @@ class SpectralStructuralTrainer:
         
         # Fresh forward pass on updated parameters to avoid in-place graph conflict
         with torch.enable_grad():
-            new_proposal = self.model(input_data)
+            raw_prop = self.model(input_data)
+            new_proposal = raw_prop["output"] if isinstance(raw_prop, dict) else raw_prop
             
         resonance_data_live = self.ric.query(new_proposal)
         coherence_live = resonance_data_live['resonance_scores'].mean()
@@ -211,3 +213,11 @@ class SpectralStructuralTrainer:
             for p in self.model.parameters():
                 if p.dim() == 2 and p.shape[0] == p.shape[1]:
                     p.copy_(project_to_birkhoff(p.data))
+
+        self.prev_output = output.detach()
+        probe_log['coherence_pressure'] = float(coherence_probe_pressure.item())
+        probe_log['coherence_scalar'] = float(coherence_scalar)
+        probe_log['pas_h'] = float(pas_h)
+        probe_log['spectral_entropy'] = float(spectral_entropy.item())
+        probe_log['mischief_tolerance'] = float(mischief_tolerance)
+        return probe_log

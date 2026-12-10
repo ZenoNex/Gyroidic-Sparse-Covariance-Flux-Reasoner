@@ -150,7 +150,8 @@ classDiagram
         query()
     }
     class HeritableTrustVault {
-        _hash_salt
+        salt_id
+        _vault_hmac_key (non-persisted)
         _hash()
         update()
     }
@@ -780,7 +781,7 @@ Before any system modification, verify:
 - [ ] Love invariant remains non-ownable
 
 ### Anti-Lobotomy & Integrity Boundary 
-To actively enforce the above compliance during inference, the architecture mandates an **Integrity Boundary** (which serves as the architectural anchor for currently disconnected systems like `legibility_audit.py` and `narrative_collapse.py`):
+To actively enforce the above compliance during inference, the architecture mandates an **Integrity Boundary** enforced by actively wired monitors (`legibility_audit.py` [`LegibilityTripwire`] and `narrative_collapse.py` [`LinguisticEntropyMonitor`]), which are mounted in `src/core/orchestrator.py` (`check_safety()`), `src/ui/diegetic_backend.py` (`_train_mimicry*`), and `src/topology/speculative_homology.py`:
 1. **Explainability vs. Structural Merit**: The system actively monitors if its logic is collapsing into a "highly explainable" linear form (pointer to lobotomized reward hacking). Legibility is flagged as a potential failure.
 2. **Hallucination Loops**: If the entropy of the reasoning collapses while producing cyclic text, the boundary triggers Draft Rejection and forces the system back into High Mischief.
 

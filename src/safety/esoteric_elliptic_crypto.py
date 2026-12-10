@@ -541,3 +541,127 @@ class TwistedEdwardsElligator2:
         if e < 0:
             v = (-v) % p
         return int(u), int(v), int(e)
+
+
+# ---------------------------------------------------------------------------
+# 7. Elliptic-Curve Formal-Group Diophantine Witness (Pheidas Predicate)
+# ---------------------------------------------------------------------------
+
+
+class PheidasFormalGroupPredicate:
+    """
+    Evaluates an elliptic-curve formal-group Diophantine witness predicate Phi(t)
+    (docs/2611.24748v1.pdf, Section 3) using local parameter tau = -x/y on the
+    formal group E_hat and rational p-adic valuation bounds:
+      - (Ph1) All rationals t = num / den in lowest terms whose denominator is
+        a perfect square belong to Phi.
+      - (Ph2) Outside the bad-reduction/ramification prime set S_Phi, no prime
+        p has negative odd valuation v_p(t) < 0 (even-order poles only).
+    """
+
+    def __init__(
+        self,
+        bad_primes: Optional[List[int]] = None,
+        a1: float = 0.0,
+        a2: float = 0.0,
+        a3: float = 0.0,
+        a4: float = 1.0,
+        a6: float = 1.0,
+        valuation_bound: int = 1,
+    ):
+        self.bad_primes = set(int(p) for p in bad_primes) if bad_primes is not None else {2, 3}
+        self.formal_group = PAdicFormalGroupLog(a1=a1, a2=a2, a3=a3, a4=a4, a6=a6)
+        self.valuation_bound = max(1, int(valuation_bound))
+
+    @staticmethod
+    def _factor_int(n: int) -> Dict[int, int]:
+        factors: Dict[int, int] = {}
+        rem = abs(int(n))
+        if rem <= 1:
+            return factors
+        d = 2
+        while d * d <= rem:
+            while rem % d == 0:
+                factors[d] = factors.get(d, 0) + 1
+                rem //= d
+            d += 1 if d == 2 else 2
+        if rem > 1:
+            factors[rem] = factors.get(rem, 0) + 1
+        return factors
+
+    def evaluate_rational(self, numerator: int, denominator: int = 1) -> Dict[str, object]:
+        """Evaluates Phi(t) for reduced rational t = numerator / denominator."""
+        num = int(numerator)
+        den = int(denominator)
+        if den == 0:
+            return {
+                "numerator": num,
+                "denominator": 0,
+                "in_predicate": False,
+                "ph1_square_denominator": False,
+                "odd_negative_pole_primes": [],
+                "formal_tau": 0.0,
+                "elliptic_log_tau": 0.0,
+                "valuation_bound_satisfied": False,
+            }
+        if den < 0:
+            num, den = -num, -den
+        g = math.gcd(abs(num), den)
+        num //= g
+        den //= g
+
+        root = math.isqrt(den)
+        ph1_square = (root * root == den)
+
+        den_factors = self._factor_int(den)
+        odd_neg_primes = sorted(
+            p for p, exp in den_factors.items() if p not in self.bad_primes and (exp % 2 == 1)
+        )
+        ph2_valid = len(odd_neg_primes) == 0
+
+        # Embed into formal group local parameter tau = -x/y inside |tau| < 1
+        t_val = float(num) / float(den)
+        tau = -t_val / (1.0 + abs(t_val))
+        log_tau = self.formal_group.elliptic_log(tau)
+
+        # Formal-group valuation bound: for nonzero num, check p-adic valuation of tau numerator
+        num_factors = self._factor_int(num) if num != 0 else {}
+        max_num_val = max(num_factors.values()) if num_factors else self.valuation_bound
+        val_bound_ok = (num == 0) or (max_num_val >= self.valuation_bound) or ph1_square
+
+        return {
+            "numerator": int(num),
+            "denominator": int(den),
+            "in_predicate": bool(ph1_square or ph2_valid),
+            "ph1_square_denominator": bool(ph1_square),
+            "ph2_even_pole_condition": bool(ph2_valid),
+            "odd_negative_pole_primes": odd_neg_primes,
+            "formal_tau": float(tau),
+            "elliptic_log_tau": float(log_tau),
+            "valuation_bound_satisfied": bool(val_bound_ok),
+        }
+
+    def evaluate_point(self, x: float, y: float, max_denominator: int = 10000) -> Dict[str, object]:
+        """Evaluates Phi(tau) using the elliptic-curve local parameter tau = -x / y."""
+        from fractions import Fraction
+
+        if abs(float(y)) <= 1e-12:
+            return self.evaluate_rational(1, 0)
+        tau_raw = -float(x) / float(y)
+        frac = Fraction(tau_raw).limit_denominator(max(1, int(max_denominator)))
+        res = self.evaluate_rational(frac.numerator, frac.denominator)
+        res["local_param_tau"] = float(tau_raw)
+        return res
+
+    def evaluate(self, t_value: object, max_denominator: int = 10000) -> Dict[str, object]:
+        """Evaluates Phi(t) from an int, Fraction, (num, den) tuple, or float."""
+        from fractions import Fraction
+
+        if isinstance(t_value, tuple) and len(t_value) == 2:
+            return self.evaluate_rational(int(t_value[0]), int(t_value[1]))
+        if isinstance(t_value, Fraction):
+            return self.evaluate_rational(t_value.numerator, t_value.denominator)
+        if isinstance(t_value, int):
+            return self.evaluate_rational(t_value, 1)
+        frac = Fraction(float(t_value)).limit_denominator(max(1, int(max_denominator)))
+        return self.evaluate_rational(frac.numerator, frac.denominator)

@@ -228,10 +228,16 @@ The ZeitgeistRouter mode transitions correspond to physical memory hardware migr
 | Refresh finishes, alternate bank active | New $\alpha_t$ resolved on target polytope | `interior` (new polytope) |
 | Both channels stall ($P^2 \approx 0$) | Topological refusal / Lazarus Void | `undefined` |
 
-### SLERP vs. LERP Navigation Geometries
+### SLERP vs. LERP Navigation Geometries & `rp4_void_lazarus_play`
 * **SLERP (Spherical Linear Interpolation)** (`interior` mode): Traverses the great circle along the high-density Birkhoff polytope surface.
 * **LERP (Linear Interpolation)** (`grazing` mode): Cuts through the chord of the hypersphere, crossing the low-probability center void and producing controlled non-commutative glitches.
 * **`undefined` mode**: Complete topological refusal that activates the Lazarus Preparation Window, enabling parallel work units to re-anchor into fresh lattice coordinates.
+* **Speculative `rp4_void_lazarus_play` Routing**: When `HardwareMonitor.evaluate_speculative_routing_timings` signals a $t_{\text{RFC}}$ stall or exceeds the 500ms thermal guard (`spec_timing.get("routing_mode") == "rp4_void_lazarus_play"`), `forward()` bypasses heavy non-commutativity curvature matrix construction (falling back to EMA) and routes $x$ through `self._archetype.rp4_router` (`0.85 * x + 0.15 * x_rp4`).
+* **Diagnostic Alias Status (`OPEN_QUESTIONS.md` Q10.7)**: `_build_diagnostics` emits `mode: 'interior' | 'grazing' | 'switching' | 'undefined'`. The proposed human-readable alias surface `'slerp' | 'lerp' | 'void'` remains an unresolved/aliased semantic mapping in `OPEN_QUESTIONS.md` Q10.7 rather than a distinct emitted field.
+
+### Affordance-Reset Dwell-Time Gibbs Routing & Supersingular Isogeny Walks
+* **`compute_affordance_dwell_gibbs_routing(g, grazing_pressure, pas_h=0.5, temperature=1.0, beta_reward=1.0)`**: Computes length-biased dwell-time Gibbs occupation probabilities $p_\beta(a) = [m(a)\lambda(a)\exp(\beta \Psi(a))] / Z_\beta$ (`docs/2611.02220v1.pdf`) and coexistence transition threshold $\beta^*$ across both the 3 polytope wells (`interior`, `grazing`, `switching`) and the $M$ CRT facets, modulating `_compute_switch()` barriers and emitting `dwell_occupation_probs`, `facet_dwell_occupation_probs`, `coexistence_beta_star`, `partition_clock_z0`, and `helmholtz_free_energy`.
+* **`step_isogeny_kummer_walk(seed_x, path_ells, p=431)`**: Executes a non-commutative supersingular Kummer-line $(X:Z)$ Velu $\ell$-isogeny walk via `SupersingularIsogenyWalker` (`src/safety/esoteric_elliptic_crypto.py`), bridged into `forward()` switching transitions.
 
 ---
 
@@ -256,11 +262,19 @@ The dictionary returned in `forward()` (and stored in `get_diagnostics()`) emits
 | `clock_dt` | `float` or `None` | Dilated/contracted breathing time from `ManifoldClock` |
 | `valence` | `float` or `None` | Structural hunger/dissonance score from `ValenceFunctional` |
 | `nc_curvature` | `float` or `None` | Non-commutativity curvature norm |
+| `speculative_routing_mode` | `str` | Hardware timing routing mode (e.g. `'scccg_gravity_well'`, `'rp4_void_lazarus_play'`) |
+| `dwell_occupation_probs` | `List[float]` | Dwell-time Gibbs occupation probabilities across `[interior, grazing, switching]` |
+| `facet_dwell_occupation_probs` | `List[float]` | Dwell-time Gibbs occupation probabilities across $M$ CRT facets |
+| `coexistence_beta_star` | `float` | First-order coexistence phase transition threshold $\beta^*$ |
+| `partition_clock_z0` | `float` | Gibbs partition clock $Z_0$ |
+| `helmholtz_free_energy` | `float` | Thermodynamic Helmholtz free energy across routing modes |
 | `braid_word` | `List[int]` | Current reduced braid word sequence |
 | `cs_phase` | `float` | Total accumulated Chern-Simons rotation angle |
 | `word_length` | `int` | Current number of active braid generators |
 | `gasket_tension` | `float` | Normalized braid word tension ratio ($|\text{word}| / M$) |
 | `state` | `Dict` | Serialized dictionary representation of `ZeitgeistState` |
+
+Note: `mode` emits `'interior' | 'grazing' | 'switching' | 'undefined'`; the `'slerp' | 'lerp' | 'void'` alias remains unresolved/aliased per `OPEN_QUESTIONS.md` Q10.7.
 
 ---
 
@@ -286,6 +300,16 @@ class ZeitgeistRouter(nn.Module):
         tadc_kwargs: Optional[Dict] = None
     ) -> Tuple[str, ZeitgeistState, Dict, torch.Tensor]: ...
 
+    def compute_affordance_dwell_gibbs_routing(
+        self,
+        g: torch.Tensor,
+        grazing_pressure: float,
+        pas_h: float = 0.5,
+        temperature: float = 1.0,
+        beta_reward: float = 1.0,
+    ) -> Dict[str, Any]: ...
+
+    def step_isogeny_kummer_walk(self, seed_x: int, path_ells: List[int], p: int = 431) -> Dict[str, object]: ...
     def register_fossil_landmark(self, blake2s_id: str, intensity: float = 1.0) -> None: ...
     def get_diagnostics(self) -> Dict: ...
 ```

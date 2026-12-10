@@ -41,6 +41,29 @@ class LeyLineTracker(nn.Module):
         # or manifold gradients.
         self.register_buffer('ley_energies', torch.zeros(num_samples, device=device))
 
+    def resize_samples(self, new_num_samples: int) -> int:
+        """
+        Grow-preserving resize of sample potential buffers (`V` and `ley_energies`).
+        Only expands buffers when `new_num_samples > self.num_samples`, copying all
+        accumulated history into the prefix. Never truncates accumulated history on
+        transient smaller batches (`new_num_samples <= self.num_samples`).
+        """
+        target_n = max(1, int(new_num_samples))
+        if target_n <= self.num_samples:
+            return self.num_samples
+        old_n = self.num_samples
+        with torch.no_grad():
+            new_v = torch.zeros(target_n, device=self.V.device, dtype=self.V.dtype)
+            new_e = torch.zeros(target_n, device=self.ley_energies.device, dtype=self.ley_energies.dtype)
+            copy_n = min(old_n, self.V.shape[0])
+            if copy_n > 0:
+                new_v[:copy_n].copy_(self.V[:copy_n])
+                new_e[:copy_n].copy_(self.ley_energies[:copy_n])
+            self.V = new_v
+            self.ley_energies = new_e
+            self.num_samples = target_n
+        return self.num_samples
+
     def update_potential(
         self, 
         adjacency: torch.Tensor, 

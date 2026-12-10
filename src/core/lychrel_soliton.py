@@ -254,11 +254,23 @@ class Lychrel196SolitonEngine(nn.Module):
 
         grid = tensor_stream[:rows * 197].view(rows, 197)
         # Row-to-row cosine coherence
-        row_norms = torch.norm(grid, dim=-1, keepdim=True) + 1e-8
+        row_norms = torch.norm(grid, dim=-1, keepdim=True).clamp(min=1e-6)
         norm_grid = grid / row_norms
         cosine_sims = (norm_grid[:-1] * norm_grid[1:]).sum(dim=-1)
         mean_coherence = float(cosine_sims.mean().item())
         return max(0.0, min(1.0, (mean_coherence + 1.0) / 2.0))
+
+    def _encode_base_digits(self, value: int) -> str:
+        if self.base == 10:
+            return str(abs(int(value)))
+        val = abs(int(value))
+        if val == 0:
+            return "0"
+        digits = []
+        while val > 0:
+            digits.append(str(val % self.base))
+            val //= self.base
+        return "".join(reversed(digits))
 
     def evaluate_seed(
         self,
@@ -276,10 +288,12 @@ class Lychrel196SolitonEngine(nn.Module):
             issues a VoynichExemptionToken, and returns harvested entropy.
         """
         steps = max_steps or self.max_search_depth
-        curr = seed
+        curr = abs(int(seed))
         digit_lengths = [len(str(curr))]
         carry_digit_history: List[int] = [int(c) for c in str(curr)]
-        
+        rns_res: Dict[int, int] = {m: int(curr) % m for m in self.rns_moduli}
+        rns_steps_executed = 0
+
         terminated = False
         terminal_val = None
         voynich_issued = False
@@ -291,8 +305,12 @@ class Lychrel196SolitonEngine(nn.Module):
                 terminal_val = curr
                 break
 
+            if self.base <= 10:
+                rns_res = self.step_rns_modular(rns_res, self._encode_base_digits(curr))
+                rns_steps_executed += 1
+
             curr = curr + rev_curr
-            curr_str = str(curr)
+            curr_str = str(abs(curr))
             digit_lengths.append(len(curr_str))
             for c in curr_str[-10:]:
                 carry_digit_history.append(int(c))
@@ -307,14 +325,10 @@ class Lychrel196SolitonEngine(nn.Module):
         else:
             kappa = self.compute_lychrel_chiral_gap(curr)
 
-        # RNS representation of final evaluated state
-        final_str = str(curr)
-        rns_res = {}
-        for m in self.rns_moduli:
-            m_val = 0
-            for ch in final_str:
-                m_val = (m_val * self.base + int(ch)) % m
-            rns_res[m] = m_val
+        # RNS representation of final evaluated state (already evolved via step_rns_modular when base <= 10)
+        final_str = str(abs(curr))
+        if rns_steps_executed == 0:
+            rns_res = {m: int(curr) % m for m in self.rns_moduli}
 
         # Prime-Stride Sieve at p = 197
         coherence_197 = self.classify_with_prime_stride_197(carry_digit_history)
@@ -350,7 +364,8 @@ class Lychrel196SolitonEngine(nn.Module):
             metadata={
                 "is_lychrel_seed_196": (seed == 196),
                 "token_reason": getattr(token, "reason", "PALINDROME_CONVERGED"),
-                "final_digit_count": len(final_str)
+                "final_digit_count": len(final_str),
+                "rns_steps_executed": rns_steps_executed,
             }
         )
 

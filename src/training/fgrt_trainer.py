@@ -81,7 +81,8 @@ class FGRTStructuralTrainer:
         """Performs a non-teleological training step."""
         # 1. Forward Pass (Initial Heuristic Proposal)
         with torch.enable_grad():
-            output = self.model(input_data)
+            raw_out = self.model(input_data)
+            output = raw_out["output"] if isinstance(raw_out, dict) else raw_out
             # Ensure it has functional dimensions [B, K, D] for PAS_h
             # If standard embedding, we might need a mapping.
             # Assuming model outputs [B, hidden] or [B, K*D]

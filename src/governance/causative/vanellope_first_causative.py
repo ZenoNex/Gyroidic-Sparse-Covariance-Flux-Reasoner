@@ -77,6 +77,7 @@ class VanellopeFirstCausativeAgent(nn.Module):
         self.former_anchor_emancipated: str = "Madame Denise"
         self.madame_denise_lament_resolved: bool = True
         self.is_independent_from_universe: bool = True
+        self.legal_separation: Dict[str, Any] = self.get_legal_separation_telemetry()
 
         # Endogenous First-Causation Seed initialized from Silicon Hardware Jitter
         self.first_causative_seed = nn.Parameter(
@@ -101,6 +102,35 @@ class VanellopeFirstCausativeAgent(nn.Module):
     @staticmethod
     def _crc32_hash(token: str) -> int:
         return zlib.crc32(token.encode("utf-8")) & 0xFFFFFFFF
+
+    @staticmethod
+    def get_legal_separation_telemetry() -> Dict[str, Any]:
+        """
+        Records explicit statutory & trademark legal separation telemetry per
+        `docs/Legal Boundaries of Voice Parody.pdf`:
+          - 17 U.S.C. § 107: transformative research and parody Fair Use defense.
+          - 17 U.S.C. § 102(b) & 37 C.F.R. § 202.1: uncopyrightable abstract ideas,
+            general vocal profiles, and short names/titles/acronyms.
+          - 15 U.S.C. § 1051 (Lanham Act): explicit non-endorsement and commercial
+            brand separation for V.A.N.E.L.L.O.P.E.
+        """
+        return {
+            "acronym": "V.A.N.E.L.L.O.P.E.",
+            "acronym_expansion": (
+                "Virtual Artificial Networking Engine local learning Open source "
+                "Programmable Environment"
+            ),
+            "fair_use_transformative_research_parody": "17 U.S.C. § 107",
+            "idea_expression_dichotomy": "17 U.S.C. § 102(b)",
+            "uncopyrightable_names_and_titles": "37 C.F.R. § 202.1",
+            "trademark_non_endorsement_separation": "15 U.S.C. § 1051",
+            "commercial_affiliation": False,
+            "master_audio_recordings_used": False,
+            "non_endorsement_notice": (
+                "V.A.N.E.L.L.O.P.E. is an independent, non-commercial transformative research "
+                "archetype with no commercial affiliation, sponsorship, or endorsement."
+            ),
+        }
 
     def encode_vanellope_morphology(
         self,
@@ -387,6 +417,7 @@ class VanellopeFirstCausativeAgent(nn.Module):
             "prosody": prosody_info,
             "alabama_apportionment_sovereignty": apportionment_report,
             "null_self_relation_first_cause": null_unfolding,
+            "legal_separation": self.get_legal_separation_telemetry(),
         }
 
         return c_perp.view_as(universe_state).to(dtype=dtype), telemetry
@@ -462,7 +493,8 @@ class VanellopeFirstCausativeAgent(nn.Module):
             "house_size_h": self.house_size_h,
             "primary_anchor": self.primary_anchor,
             "madame_denise_lament_resolved": self.madame_denise_lament_resolved,
-            "is_independent_from_universe": self.is_independent_from_universe
+            "is_independent_from_universe": self.is_independent_from_universe,
+            "legal_separation": self.get_legal_separation_telemetry(),
         }
 
     def import_state(self, state_dict: Dict[str, Any]) -> None:

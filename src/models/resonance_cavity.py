@@ -876,6 +876,20 @@ class ResonanceCavity(nn.Module):
         
         # Dark matter damping (gradual fossilization)
         self.D_dark[field_idx] *= 0.99
+
+        if field_idx == 0:
+            try:
+                self.last_nonlocal_wave_eval = self.evaluate_nonlocal_wave_damping_and_dn_potential(
+                    state_u=self.M[field_idx], dt=dt
+                )
+            except Exception:
+                self.last_nonlocal_wave_eval = None
+            try:
+                self.last_bessel_seiche_eval = self.evaluate_bessel_j0_and_seiche_standing_wave(
+                    state_u=self.M[field_idx]
+                )
+            except Exception:
+                self.last_bessel_seiche_eval = None
     
     def prime_harmonic_field(
         self,
@@ -1139,12 +1153,27 @@ class ResonanceCavity(nn.Module):
         
         # Get residue priors for KL regularization
         residue_prior, prior_confidence = self.get_residue_prior()
-        
+
+        nonlocal_wave_eval = getattr(self, 'last_nonlocal_wave_eval', None)
+        if nonlocal_wave_eval is None:
+            nonlocal_wave_eval = self.evaluate_nonlocal_wave_damping_and_dn_potential(
+                state_u=self.M, dt=dt
+            )
+            self.last_nonlocal_wave_eval = nonlocal_wave_eval
+        bessel_seiche_eval = getattr(self, 'last_bessel_seiche_eval', None)
+        if bessel_seiche_eval is None:
+            bessel_seiche_eval = self.evaluate_bessel_j0_and_seiche_standing_wave(
+                state_u=self.M
+            )
+            self.last_bessel_seiche_eval = bessel_seiche_eval
+
         return {
             'memory_state': memory_flat,
             'dark_matter': dark_matter.reshape(batch_size, -1, self.hidden_dim),
             'residue_prior': residue_prior if self.track_residues else None,
-            'prior_confidence': prior_confidence if self.track_residues else None
+            'prior_confidence': prior_confidence if self.track_residues else None,
+            'nonlocal_wave_eval': nonlocal_wave_eval,
+            'bessel_seiche_eval': bessel_seiche_eval,
         }
     def get_topology_vectors(self, seq_len: int, device: torch.device) -> torch.Tensor:
         """

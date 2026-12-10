@@ -57,10 +57,10 @@ Abstract topological streams translate directly into concrete, interactive voxel
 Custom vehicle chassis, hulls, mechanical tools, and terrain patches do not rely on static polygon meshes. They are compiled into exact, non-heuristic mathematical curves on the fly using Kolmogorov-Arnold (KAN) layers running the Cox-de Boor algorithm ([BSplineCompiledMod](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py#L309-L330)).
 The B-splines are the ingested topological algebra made tangible.
 
-### B. Morton Z-Order Octree Encoding (`morton_encode`)
+### B. Morton Z-Order Octree Encoding (`morton_encode_3d` / `_interleave_bits`)
 To eliminate cache misses and GPU bus stalls during real-time ray-marching and terrain fracturing:
-- 3D spatial coordinates $(x, y, z)$ are bit-interleaved into contiguous 1D Morton scalar indices via [morton_encode](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py#L333-L347).
-- Lookups in [PointerlessOctree](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py#L760-L800) collapse into streaming memory, allowing `SiliconSovereigntyEngine` PyOpenCL hardware queues to execute zero-copy Wasserstein collapse directly over the active topological state.
+- 3D spatial coordinates $(x, y, z)$ are bit-interleaved into contiguous 1D Morton scalar indices via canonical tensorized [`morton_encode_3d`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/fgrt_primitives.py#L39) and [`PointerlessOctree._interleave_bits`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py#L1400) (replacing the tombstoned scalar `morton_encode`).
+- Lookups in [PointerlessOctree](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py) collapse into streaming memory, allowing `SiliconSovereigntyEngine` PyOpenCL hardware queues to execute zero-copy Wasserstein collapse directly over the active topological state.
 
 ### C. Dual-Scale Plasticity (Mohr-Coulomb vs. Drucker-Prager)
 Vehicle collisions, tool chiseling, and projectile impacts interact with the voxel world through dual yield criteria ([apply_dual_yield_fracture](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py#L946-L985)):
@@ -781,7 +781,7 @@ $$dt = dt_{\text{base}} \cdot \frac{\text{Play}}{1.0 + \text{Seriousness}}$$
 * **Elastic Temporal Amortization**: As demand pressure spikes, derivative time $dt$ contracts, effectively expanding the number of operational sub-steps:
   $$\text{effective\_time\_steps} = \max\left(1.0, N_{\text{shells}} \cdot \max\left(1.0, \frac{1.0}{\max(0.001, dt)}\right)\right)$$
 * **Productive Leontief Equilibrium**: In [`LeontiefGovernor`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/leontief_governor.py), intermediate consumption is governed by a contractive transition matrix $A = 0.5 \cdot I$ ($\rho = 0.5 < 0.95$), guaranteeing the Hawkins-Simon condition. Internal procedural tasks are granted situational batch expansion ($\text{headroom\_mult} = 8 \cdot N_{\text{shells}}$) and exempted from P2P network slashing, eliminating self-poisoning of the cached Leontief inverse.
-* **Situational Batching**: Integrated via [`SituationalBatchSampler`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/situational_batching.py), grouping high-value relational generative updates based on historical resonance ($R_{ij}$) and mischief ($M_{ij}$) matrices, bounded within the Martinova optimal correlation window $[-0.7, 0.7]$.
+* **Situational Batching & Martinova Threshold Reconciliation**: Integrated via [`SituationalBatchSampler`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/situational_batching.py), grouping high-value relational generative updates based on historical resonance ($R_{ij}$) and mischief ($M_{ij}$) matrices. Here `[-0.7, 0.7]` is the healthy operational homeostasis band for batch sampling, whereas [`UniversalOrchestrator`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/orchestrator.py) enforces two upper collapse-break thresholds on `compute_bounded_correlation`: `> 0.80` (Rosheim `gimbal_lock_shield` warning/stabilization) and `> 0.95` (hard Schizo Band dispersion trigger).
 
 ---
 
@@ -789,7 +789,7 @@ $$dt = dt_{\text{base}} \cdot \frac{\text{Play}}{1.0 + \text{Seriousness}}$$
 
 Combining hydrogen and carbon feedstocks into synthetic diesel fuel fits directly into the **Mekanism industrial processing pipeline** and the **Voxelboxter physical vehicle mechanics** within the cleanroom architecture.
 
-Rather than relying on abstract, ungrounded recipe conversions, this integration bridges thermochemical fuel synthesis with the engine's **Residue Number System (RNS)**, [`ExpandedInventorySystem`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py#L174-L266), and [`CarnotMobiusLedger`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/invariants.py) thermodynamic controls.
+Rather than relying on abstract, ungrounded recipe conversions, this integration bridges thermochemical fuel synthesis with the engine's **Residue Number System (RNS)**, [`ExpandedInventorySystem`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py#L174-L266), and [`CarnotMobiusLedger`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/carnot_mobius_ledger.py) thermodynamic controls.
 
 ### 20.1 Chemical Synthesis Pathways for Diesel Production
 
@@ -869,7 +869,7 @@ Automated factories and players manage this pipeline in the DearPyGui node envir
 * [`hook_cleanroom_synthetic_diesel()`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/scripting/node_environment.py#L1050-L1095): Executes diesel synthesis, buffers fluid in tanks, and fuels the vehicle engine.
 * [`tick_vehicle_kinetics()`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/scripting/node_environment.py#L704-L745): Simulates sleeve-valve engine RPM, fuel burn rates, combustion boost, and net thrust output.
 
-### 20.5 Thermodynamic Safety Controls ([CarnotMobiusLedger](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/invariants.py))
+### 20.5 Thermodynamic Safety Controls ([CarnotMobiusLedger](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/carnot_mobius_ledger.py))
 
 High-throughput chemical refining and engine combustion generate thermodynamic waste heat ($P_{\text{waste}}$). `CarnotMobiusLedger` computes the stack efficiency limit:
 $$\eta_{\text{stack}} = \eta_{\text{ideal}} e^{-N \xi \sigma_\epsilon^2}$$
@@ -934,17 +934,17 @@ To bridge diegetic physical simulation with high-level topological reasoning, Vo
   - 4D Tesseract ($\mathcal{T}^4$) perspective projection engine supporting rotation across all six fundamental coordinate planes ($XY$, $XZ$, $XW$, $YZ$, $YW$, $ZW$), projecting 4D polytope vertices into 3D Euclidean coordinates for real-time navigation.
 
 
-## 21. Weft-Inspired Cleanroom Architecture & Endogenous Standardization
+## 22. Weft-Inspired Cleanroom Architecture & Endogenous Standardization
 
 Inspired by the cleanroom architectural innovations of [Weft](https://github.com/Weft-Rust/Weft) and grounded in the cautionary lessons of modpack engineering (such as Lucas Willuweit's analysis of why early industrial packs thrived on consequence while kitchen-sink packs devolved into boring god-mode):
 
-### 21.1 Parallel Region Ticking with Closed-Form Catch-Up Debt
+### 22.1 Parallel Region Ticking with Closed-Form Catch-Up Debt
 Traditional simulation loops execute monolithic serial updates across all active blocks, pipes, and machines, causing catastrophic frame-rate collapse as industrial networks expand. Borrowing Weft's cubic chunk regionalization:
 1. **16x16x16 Cubic Region Partitioning**: World coordinates are hashed into discrete `CubicRegion16` clusters mapped via Morton spatial addresses.
 2. **Parallel Worker Pool Ticking**: Active regions containing players or high-flux kinetic entities tick in parallel worker queues, strictly gated by [`HardwareMonitor`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/hardware_monitor.py) thermal headroom.
 3. **Deterministic Dormant Catch-Up**: Dormant regions accumulate elapsed tick debt ($\Delta t_{\text{debt}}$) rather than executing expensive intermediate physics or collision passes. When an entity re-enters, the region's production machines, crops, and conduits execute a closed-form state catch-up up to a bounded horizon ($t_{\text{max}} = 60.0\text{s}$), conserving host compute while strictly preserving mass/energy conservation.
 
-### 21.2 The 'Engine-as-a-Mod' Capability Bus
+### 22.2 The 'Engine-as-a-Mod' Capability Bus
 To eliminate fragile hardcoded mod coupling, the [`CleanroomCapabilityRegistry`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py) establishes zero-privilege capability negotiation:
 - `ENERGY_VOLTAGE_RATED`: Voltage ratings, current capacity, and dielectric arc-flash limits.
 - `FLUID_PRESSURE_RATED`: Fluid volumes, pressures, and burst thresholds.
@@ -952,13 +952,13 @@ To eliminate fragile hardcoded mod coupling, the [`CleanroomCapabilityRegistry`]
 - `KINETIC_ROTATION`: Torque, angular velocity, and mechanical stress capacity.
 - `TOPOLOGICAL_PAS`: Phase Alignment Scores and Chern-Simons gasket sealing.
 
-### 21.3 Endogenous Standardization & Physical Friction (The Anti-Kitchen-Sink Rule)
+### 22.3 Endogenous Standardization & Physical Friction (The Anti-Kitchen-Sink Rule)
 As demonstrated by Lucas Willuweit, modpacks lose players when they remove friction (e.g. instant copper jetpack flight, redundant duplicate ores, infinite magic sinks). Endogenous standardization enforces:
 - **Dielectric Breakdown & Over-Voltage Explosion**: Mismatched voltages ($V > V_{\text{max}}$) trigger dielectric arc-flash explosions governed by Mohr-Coulomb shear yield criteria, shattering components rather than magically swallowing excess power.
 - **Physical Line Spills**: Blocked item conduits spill contents into the world rather than acting as infinite black-hole buffers.
 - **Leontief Conservation**: Intermediate production satisfies Hawkins-Simon contractive bounds ($A = 0.5 \cdot I$), preventing frictionless runaway duplication.
 
-### 21.4 State-Based Fusion & Situational Invariant Warping (DMCA Immunity)
+### 22.4 State-Based Fusion & Situational Invariant Warping (DMCA Immunity)
 Similar to Weft's cleanroom architecture that distributes zero original assets, the reasoner ingests external thought data wells through **State-Based Fusion**:
 - Raw polygonal meshes and copyright-encumbered assets are completely discarded.
 - State representations are warped into **Situational Invariants**: the minimal surface equation ($V \approx 0$), Chebyshev polynomial coprime projections, and continuous Mangostien B-splines.
@@ -967,11 +967,11 @@ Similar to Weft's cleanroom architecture that distributes zero original assets, 
 
 ---
 
-## 22. L3GWorld Latent 3D Gaussian Memory & Non-Dual Voxel Ecology
+## 23. L3GWorld Latent 3D Gaussian Memory & Non-Dual Voxel Ecology
 
 Inspired by the breakthrough architecture in *L3GWorld: Real-Time Infinite World Generation with Latent 3D Gaussian Memory (Oct 2026)*, Voxelboxter synthesizes selective latent memory with the Non-Dual Manifold to resolve the trade-off between spatial memory scaling and real-time interactive simulation.
 
-### 22.1 The Three Classical Failure Modes and the Voxelboxter Synthesis
+### 23.1 The Three Classical Failure Modes and the Voxelboxter Synthesis
 
 Historical generative world models suffer from three distinct computational chokes:
 1. **Temporal Context Accumulation ($O(T \cdot R)$)**: Models relying on KV-cache history scale linearly with time and resolution, inevitably triggering Out-Of-Memory (OOM) crashes during long-horizon exploration.
@@ -986,7 +986,7 @@ Voxelboxter unifies L3GWorld's **Latent 3D Gaussian Memory (L3G Mem)** with the 
     $$\mu_{\text{new}} = \operatorname{Normalize}\big(\mu_{\text{old}} + \alpha (\text{latent} - \mu_{\text{old}})\big)$$
     This continuously self-corrects coordinate drift over long exploratory loops, achieving perfect loop closure without spatial accumulation bloat.
 
-### 22.2 VAE Latent Lifting: Direct Latent Space Operation
+### 23.2 VAE Latent Lifting: Direct Latent Space Operation
 
 Standard explicit 3D memory models suffered from a catastrophic double-translation bottleneck:
 $$\text{3D Gaussians} \xrightarrow{\text{Render}} \text{2D RGB Images} \xrightarrow{\text{VAE Encode}} \text{2D Latent Grid} \xrightarrow{} \text{Diffusion Transformer (DiT)}$$
@@ -997,7 +997,7 @@ Voxelboxter adopts **VAE Latent Lifting**:
 - The 3D memory renders directly into the operational latent space of the reasoner and neural visualizer, achieving over $350\times$ increase in conditioning throughput by completely eliminating intermediate RGB rasterization.
 - Human-readable visualization is decoded by the VAE decoder only once at the terminal display stage, remaining strictly outside the cognitive and procedural physics loop.
 
-### 22.3 Transcending L3GWorld's Acknowledged Limitations
+### 23.3 Transcending L3GWorld's Acknowledged Limitations
 
 The L3GWorld authors noted two fundamental limitations in their architecture:
 1. **Inability to Model Dynamic Objects**: The latent 3D Gaussian memory was designed strictly for static scenes; moving entities introduce contradictory geometric data that breaks the static memory updater.
@@ -1005,23 +1005,23 @@ The L3GWorld authors noted two fundamental limitations in their architecture:
 
 Voxelboxter's Non-Dual Ecology naturally overcomes both limitations:
 - **Dynamic Entity Decoupling via Physical Substrates**:
-  Moving vehicles ([`RigidBody`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py#L110)), aircraft ([`AeronauticContraption`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py#L650)), living fauna ([`FaunaISN`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py#L644)), and adventitious flora ([`CashewTreeFlora`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py#L380)) are not treated as contradictory static Gaussians. They are evaluated through non-dual Mohr-Coulomb / Drucker-Prager plasticity, KAN B-splines, and Rashba-Dresselhaus spin-orbit Hamiltonians with strict mass conservation.
+  Moving vehicles ([`RigidBody`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py)), aircraft ([`AeronauticContraption`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py)), living fauna ([`FaunaISN`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py)), and adventitious flora ([`PirangiCashewTree`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py#L917)) are not treated as contradictory static Gaussians. They are evaluated through non-dual Mohr-Coulomb / Drucker-Prager plasticity, KAN B-splines, and Rashba-Dresselhaus spin-orbit Hamiltonians with strict mass conservation.
 - **Hierarchical Distance Pruning & LOD Collapse**:
   To prevent the $O(S)$ scene extent memory overflow, [`PointerlessOctree.selective_latent_update()`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py) enforces distance-based hierarchical LOD memory pruning (`max_scene_extent`). Voxels far beyond the active exploration horizon are collapsed into compact Chebyshev polynomial mass tensors, strictly bounding the DRAM footprint to host affordances (e.g., 4GB VRAM / 8GB RAM).
 
 ---
 
-## 23. Canonical Huffman Entropy Coding Across Non-Dual Substrates
+## 24. Canonical Huffman Entropy Coding Across Non-Dual Substrates
 
 To ensure lossless, ultra-compact bitstream transmission across PyOpenCL GPU hardware queues, Cleanroom industrial pipes, and P2P Agent Smith mesh networks, the architecture integrates canonical Huffman entropy coding ([`HuffmanEntropyCodec`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/huffman_entropy.py)):
 
-### 23.1 Information-Theoretic Foundations
+### 24.1 Information-Theoretic Foundations
 
 For any discrete symbol source $X$ with empirical probability distribution $p(s)$, the Shannon Source Coding Theorem bounds the expected code length $\bar{L} = \sum p(s) L(s)$:
 $$H(X) \le \bar{L} < H(X) + 1$$
 where $H(X) = -\sum_{s} p(s) \log_2 p(s)$ is the empirical Shannon entropy in bits per symbol.
 
-### 23.2 Subsystem Integrations
+### 24.2 Subsystem Integrations
 
 1. **Morton Octree Bitstream Serialization (`PointerlessOctree.export_octree_huffman`)**:
    - Voxel coordinates and materials exhibit highly skewed frequency distributions (air and common rock dominate $\ge 90\%$ of space).
@@ -1042,7 +1042,7 @@ where $H(X) = -\sum_{s} p(s) \log_2 p(s)$ is the empirical Shannon entropy in bi
 
 ---
 
-## 24. Cubic-Chunk Binary Greedy VBOs, Non-Block B-Spline Ribbons, & Rehybridized AI Telemetry
+## 25. Cubic-Chunk Binary Greedy VBOs, Non-Block B-Spline Ribbons, & Rehybridized AI Telemetry
 
 In [`voxelboxter_client.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_client.py) and [`voxelboxter_simulation.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py), the live PyBevy 0.3+ viewport unifies high-throughput voxel meshing with the non-dual AI manifold:
 

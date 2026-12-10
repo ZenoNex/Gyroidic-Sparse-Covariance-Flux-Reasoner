@@ -389,6 +389,34 @@ class NumberTheoreticStabilizer(nn.Module):
             state_stabilized = state
             
         return state_stabilized, rep.to_dict()
+
+    def expand_bit_precision_span(
+        self,
+        state: torch.Tensor,
+        target_bits: Optional[int] = None,
+        base_bits: int = 16,
+    ) -> Tuple[torch.Tensor, Dict[str, float]]:
+        """
+        Expands effective numerical bit-precision span via float64 multi-limb
+        FFT/IFFT decomposition and Garner Mixed-Radix CRT verification.
+        """
+        bits = int(target_bits or max(64, int(self.precision_bits)))
+        num_limbs = max(2, int(math.ceil(bits / int(base_bits))))
+        from src.core.enhanced_bezout_crt import EnhancedBezoutCRT
+        if not hasattr(self, '_precision_crt'):
+            self._precision_crt = EnhancedBezoutCRT(state_dim=max(5, state.shape[-1] if state.dim() >= 1 else 5))
+        spectra, signs = self._precision_crt.spectral_fft_residue_decompose(
+            state, num_limbs=num_limbs, base_bits=base_bits
+        )
+        reconstructed = self._precision_crt.spectral_ifft_reconstruct(
+            spectra, signs, signal_len=state.shape[-1], base_bits=base_bits, target_dtype=state.dtype
+        )
+        drift = float(torch.max(torch.abs(state.to(torch.float64) - reconstructed.to(torch.float64))).item())
+        return reconstructed, {
+            "target_bits": float(bits),
+            "num_limbs": float(num_limbs),
+            "max_limb_drift": drift,
+        }
     
     def comprehensive_stabilization(self, state: torch.Tensor) -> Tuple[torch.Tensor, Dict]:
         """

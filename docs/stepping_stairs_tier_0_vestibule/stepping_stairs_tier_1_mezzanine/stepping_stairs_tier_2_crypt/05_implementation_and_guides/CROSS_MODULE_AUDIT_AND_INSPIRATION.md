@@ -4,7 +4,7 @@ This document serves as an audit of the current **Gyroidic Sparse Covariance Flu
 
 ## 1. Existing Conceptual Coverage
 
-Our audit of the documentation (`docs/` and `vault_docs/`) confirms the deep integration of the following systems:
+Our audit of the documentation (`docs/`) confirms the deep integration of the following systems:
 
 *   **Wasserstein & Betti Systems**: Topological invariants (Betti numbers $\beta_k$) are extensively tracked (e.g., `TOPOLOGICAL_AI_FRAMEWORK.md`, `matrioshka_polytope`). Wasserstein Optimal Transport (Sinkhorn) is heavily utilized in the Speculative Coprime Gate (`SPECULATIVE_COPRIME_GATE.md`) to recover from chiral collapse.
 *   **Kelly Functionals (Fractional Kelly Vector)**: Employed as a non-ergodic survival pressure mechanism (`EFFICIENCY_BY_NON_SCALAR_REWARD.md`, `SYSTEM_ARCHITECTURE.md`), dictating how compute / probability mass is allocated among competing orthogonal hypotheses without risking "ruin" (all-in collapse).
@@ -45,4 +45,5 @@ The system now fully implements the harmonized virtualization layer:
 *  `src/core/chern_simons_gasket.py` - Non-Abelian $SU(2)$ anisotropic gauge optics, Discrete Fock-Space / 1-cochain DFM twisted cocycle ($(\delta_A \eta)_{ijk} = 0$), and 2D Chiral BF flux locking $B = -2\kappa n$ (`compute_su2_anisotropic_gauge_optics_and_dfm`).
 *  `src/core/huffman_entropy.py` & `src/core/carnot_mobius_ledger.py` - Jarek Duda rANS + Bits-Back ANS (`encode_rans_crt_channels`, `decode_rans_crt_channels`) over coprime CRT channels and Sagawa-Ueda second-law work extraction + Kelly optimal fraction (`evaluate_sagawa_ueda_and_kelly_governance`).
 *  `src/core/energy_monitor.py`, `src/core/codes_constraint_framework.py`, `src/core/conjugate_moment_transport.py`, & `src/core/hardware_monitor.py` - Unified Energy-Based Learning & Affordance synthesis (`compute_energy_based_affordance_landscape`, `compute_ebm_loss_functionals`, `marginalize_latent_free_energy`, `compute_monge_ampere_ebm_density_loss`).
+*  `src/ui/diegetic_backend.py` & `src/core/veto_subspace.py` - `HybridPhysicsBackend` (multi-modal spatial/financial/scientific coordination with `bind_engine`, `fetch_spatial_land_value`, `multiplex_feed_chain`, `map_to_pointerless_octree`, and `adapt_maml` / `adapt_online`) alongside `VetoSubspace.quarantine_residue()` and `VetoSubspace.recalibrate_threat_vs_inconvenience()` (zero trainable parameters; strict threat-vs-inconvenience and epistemic wobble separation).
 

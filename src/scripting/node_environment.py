@@ -932,7 +932,37 @@ class PhysicalNodeEditor:
         base_val = 10.0 # Standard metallurgical price
         unit_price = 0.0 if role == Role.ADMIN else (base_val * (1.0 + self.admin_margin) if is_buy else base_val * (1.0 - self.admin_margin))
         total = unit_price * quantity
-        
+
+        # Supply-chain & cascading cost clearance via mounted LeontiefGovernor
+        if getattr(self, "leontief_governor", None) is not None:
+            demand = torch.tensor(
+                [
+                    max(0.01, float(quantity) * 0.05),
+                    max(0.01, float(total) / max(1.0, float(self.wallet_balance) + 1.0)),
+                ],
+                dtype=torch.float32,
+            )
+            transition_matrices = torch.tensor(
+                [[[0.20, 0.15], [0.10, 0.25]]],
+                dtype=torch.float32,
+            )
+            _, cascade_diag = self.leontief_governor.cascading_cost(demand, transition_matrices)
+            veto_flag, leontief_diag = self.leontief_governor.should_veto_concept(
+                demand=demand,
+                transition_matrices=transition_matrices,
+                available_budget=max(1.0, float(self.wallet_balance)),
+                is_local_internal=True,
+            )
+            if veto_flag and role != Role.ADMIN:
+                return (
+                    False,
+                    self.wallet_balance,
+                    (
+                        f"Leontief supply-chain veto: rho={leontief_diag.get('spectral_radius', 0.0):.3f}, "
+                        f"cost_ratio={cascade_diag.get('cost_ratio', 1.0):.3f}"
+                    ),
+                )
+
         if is_buy:
             if role != Role.ADMIN and self.wallet_balance < total:
                 return False, self.wallet_balance, f"Insufficient funds ({self.wallet_balance:.2f} < {total:.2f})"
@@ -954,8 +984,16 @@ class PhysicalNodeEditor:
         vol = sum(self.transaction_history[-10:]) if self.transaction_history else 10.0
         admr_res = torch.tensor([min(2.0, vol / 500.0)])
         metrics = self.carnot_ledger(torch.tensor(1.0), torch.tensor(5.0), admr_res, depth_N=4)
+        leontief_out: Dict[str, Any] = {}
+        if getattr(self, "leontief_governor", None) is not None:
+            demand = torch.tensor([min(2.0, max(0.05, vol / 500.0)), 0.25], dtype=torch.float32)
+            transition_matrices = torch.tensor([[[0.20, 0.15], [0.10, 0.25]]], dtype=torch.float32)
+            _, cascade_diag = self.leontief_governor.cascading_cost(demand, transition_matrices)
+            leontief_out.update(self.leontief_governor.get_metrics())
+            leontief_out["leontief_cost_ratio"] = float(cascade_diag.get("cost_ratio", 1.0))
+            leontief_out["leontief_cascading_amplification"] = float(cascade_diag.get("cascading_amplification", 0.0))
         from src.core.hardware_monitor import has_compute_affordance, get_thermal_affordance, get_affordance_gauges
-        return {
+        result = {
             "eta_stack": metrics["eta_stack"].item(),
             "p_waste": metrics["p_waste"].item(),
             "thermal_runaway": bool(metrics["thermal_runaway"]),
@@ -964,6 +1002,8 @@ class PhysicalNodeEditor:
             "thermal_affordance": get_thermal_affordance(),
             "affordance_gauges": get_affordance_gauges()
         }
+        result.update(leontief_out)
+        return result
 
     # ---------------------------------------------------------------------
     # Cleanroom Mechanics Hooks (Inside cleanroom_mechanics.py)

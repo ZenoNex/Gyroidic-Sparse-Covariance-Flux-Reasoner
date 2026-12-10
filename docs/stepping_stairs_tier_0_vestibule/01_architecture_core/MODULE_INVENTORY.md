@@ -117,7 +117,7 @@ Originally a monolithic multimodal ingestor inside `src/core/`, `src/core/hybrid
 **Class**: `KnowledgeDyad`, `ResidueFusion`, `DyadFossilizer`  
 **Role**: Multi-modal knowledge dyad fossilization and Agent Smith identity serialization.
 
-Manages persistent storage of multi-modal knowledge units `(Image Fingerprint, Linguistic Description)`. `ResidueFusion` dynamically resizes projection layers (`_ensure_image_proj_dim`) to preserve full multimodal mass without un-lobotomized dimension truncation. `DyadFossilizer` exports and imports decoupled mathematical Agent Smith identities using `harvest_honest_jitter`.
+Manages persistent storage of multi-modal knowledge units `(Image Fingerprint, Linguistic Description)`. `ResidueFusion` dynamically resizes projection layers (`_ensure_image_proj_dim`) to preserve full multimodal mass without un-lobotomized dimension truncation. `DyadFossilizer` exports and imports decoupled mathematical Agent Smith identities using `harvest_honest_jitter`, and maintains a $q$-hierarchical Grounded View-Tree $V_D(T_Q)$ (`_rebuild_view_tree()`, `update_fossil_view_weight()`, `select_fossil_by_weighted_rank()`, `recover_fossils_ranked_direct_access()`) for $O(|Q|\log |D|)$ ranked direct access and $O(\log |D|)$ incremental Fenwick weight updates.
 
 ---
 
@@ -278,7 +278,7 @@ Maps the Energy-Based Models (EBM) framework to the project's topological manifo
 
 ### [enhanced_bezout_crt.py](file:///D:/programming/python/Gyroidic Sparse Covariance Flux Reasoner/src/core/enhanced_bezout_crt.py)
 **Class**: `EnhancedBezoutCRT`, `CrossbarIKSolver`
-**Role**: Extended-GCD based CRT reconstruction with Bzout coefficient caching and the Crossbar IK Solver for discrete polynomial structural solving.
+**Role**: Iterative Extended-GCD based CRT reconstruction with Bezout coefficient caching, Garner Mixed-Radix Conversion (`garner_reconstruct_wide_precision`), `float64` multi-limb `rfft`/`irfft` spectral decomposition (`spectral_fft_residue_decompose` / `spectral_ifft_reconstruct`), and the Crossbar IK Solver for discrete polynomial structural solving across 64-bit to 256-bit precision spans. Paired with `PolynomialCRT.fft_convolve_limbs` and `extended_precision_fft_crt_reconstruction` (`src/core/polynomial_crt.py`), `NumberTheoreticStabilizer.expand_bit_precision_span` (`src/core/number_theoretic_stabilizer.py`), and `TextureDSPEngine.apply_wide_precision_spectral_filter` (`src/core/texture_dsp.py`).
 
 ---
 
@@ -394,7 +394,7 @@ Implements information-theoretic entropy coding grounded in Shannon's source cod
 **Classes**: `KnowledgeDyad`, `ResidueFusion`, `DyadFossilizer`  
 **Role**: Fossilizes knowledge dyads (paired visual/text concept structures) into the persistent fossil layer. #Gyroidic #Sovereignty
 
-Computes cross-modality torsion between image fingerprints and text embeddings using the `ResidueFusion` layer. During `fossilize()`, it maps the output to Poincar disk hyperbolic coordinates to avoid NaN collapse, and derives real-time topological invariants from the `seed_state` (including Betti numbers, chirality-driven redistribution centroid shift and parity torsion, spectral pressure, and Chern-Simons gasket diagnostics like **Surgical Seam Tension**). Also exports/injects sovereign `Agent Smith` soliton payloads to decouple inference syntax from local hardware substrate.
+Computes cross-modality torsion between image fingerprints and text embeddings using the `ResidueFusion` layer. During `fossilize()`, it maps the output to Poincar disk hyperbolic coordinates to avoid NaN collapse, and derives real-time topological invariants from the `seed_state` (including Betti numbers, chirality-driven redistribution centroid shift and parity torsion, spectral pressure, and Chern-Simons gasket diagnostics like **Surgical Seam Tension**). Maintains a $q$-hierarchical Grounded View-Tree $V_D(T_Q)$ (`_rebuild_view_tree()`, `update_fossil_view_weight()`, `select_fossil_by_weighted_rank()`, `recover_fossils_ranked_direct_access()`) over `.fossil_index.json` via a Fenwick prefix-sum tree for $O(|Q|\log |D|)$ ranked direct access without full disk scans. Also exports/injects sovereign `Agent Smith` soliton payloads to decouple inference syntax from local hardware substrate.
 
 ---
 
@@ -508,9 +508,10 @@ Enforces structural stability conditions derived from prime arithmetic  prime ga
 
 Features:
 - **Zero-Argument Construction & Dataflow Step API**: Defaults to `dim: int = 32`. Provides `step(state_tensor)` returning `{'state', 'pas_h', 'regime', 'regime_code', 'nav_mode', 'nav_code', 'betti_1', 'diagnostics', 'routing', 'stacked_target'}` for seamless integration with [`AIReasonerDataflowNode`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/scripting/node_environment.py).
+- **Alias & Archetype Anchoring (`GeneralUserAliasTracker`)**: Anchors human user aliases and inspired non-human AI archetypes via `alias_projector` and `archetype_projector` in `forward(state, is_alias_active, is_archetype_active)` (`0.1` residual projections gated by active flags).
 - **Subsystem Anchoring (Category 1)**: Bound directly to [`ResonanceCavity`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/resonance_cavity.py) (`self.resonance_cavity`) for GrimDilation bio-plausible time dilation, [`DyadFossilizer`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/knowledge_dyad_fossilizer.py) (`self.fossilizer`) for multi-modal dyad retrieval, and `self.valence_functional` alias.
 - **Routing & Optimization Drivers (Category 2)**:
-  - [`ZeitgeistRouter`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/zeitgeist_router.py): Multi-zeitgeist CRT polytope switching and mode gating (interior, grazing, switching).
+  - [`ZeitgeistRouter`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/zeitgeist_router.py): Multi-zeitgeist CRT polytope switching and four-mode gating (`interior`, `grazing`, `switching`, `undefined`).
   - [`CODESConstraintFramework`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/codes_constraint_framework.py): Energy-based Inter/Exter path constraint solving with void friction monitoring and coprime bypass via `ChernSimonsGasket`.
   - [`DirectBirkhoffProjection`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/birkhoff_projection.py): System 2 doubly stochastic Birkhoff polytope projection enforcing shared-force boundary conservation.
   - [`CarnotMobiusLedger`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/carnot_mobius_ledger.py): Monitors thermodynamic shear stress $\xi$, phase mismatch dissipation $\nabla \epsilon_n$, and thermal runaway thresholds $N_{\text{crit}}$.
@@ -583,7 +584,7 @@ Implements COO or CSR sparse encoding for tensors arising in higher-order polyno
 **Class**: `ZeitgeistRouter`, `ZeitgeistState`  
 **Role**: CRT Polytope Switching Engine for Multi-Zeitgeist Reasoning.
 
-Manages navigation between culturally non-commensurable meaning systems via the **Symmetric Tensor CRT index** ($M_{ij} = M_{ji}$). The diagonal $M_{ii}$ contains modular residues (Zeitgeist), while off-diagonal elements $M_{ij} = (r_i + r_j)/2$ stabilize paths through the "Palindromic Routing" interaction. Implements the three-mode dispatch from report II: `interior` (stay), `grazing` (tension/switch), and `undefined` (topological refusal/NaN guard). Enforces non-commutative switching order: the sequence of registers visited determines the final representational scar. Supports persistent internal session state (`_current_state`), optional `state` parameter with canonical prime ladder fallback `(2, 3, 5, 7, 11, 13, 17, 19)`, and seamless 1D/2D tensor shape preservation for diegetic physics loops. Integrates Nostalgic Leak buffering (`digimon_buffer`) and fossil landmark bias tensors (`gravity_well_bias`).
+Manages navigation between culturally non-commensurable meaning systems via the **Symmetric Tensor CRT index** ($M_{ij} = M_{ji}$). The diagonal $M_{ii}$ contains modular residues (Zeitgeist), while off-diagonal elements $M_{ij} = (r_i + r_j)/2$ stabilize paths through the "Palindromic Routing" interaction. Implements the four-mode dispatch from report II: `interior` (stay), `grazing` (facet boundary tension), `switching` (non-commutative CRT polytope transition), and `undefined` (topological refusal/NaN guard). Enforces non-commutative switching order: the sequence of registers visited determines the final representational scar. Supports persistent internal session state (`_current_state`), optional `state` parameter with canonical prime ladder fallback `(2, 3, 5, 7, 11, 13, 17, 19)`, and seamless 1D/2D tensor shape preservation for diegetic physics loops. Integrates Nostalgic Leak buffering (`digimon_buffer`) and fossil landmark bias tensors (`gravity_well_bias`).
 
 ---
 
@@ -894,6 +895,13 @@ Enables anonymous, sovereign distribution of topological checkpoints, Betti numb
 
 ---
 
+### [`silicon_die_ingestor.py`](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/data/silicon_die_ingestor.py)
+**Classes**: `SiliconDieComplianceReport`, `SiliconDiePatentFilter`, `SiliconDieImageIngestor`  
+**Functions**: `build_siliconprawn_urls`, `build_wikimedia_commons_api_url`, `build_patent_lookup_endpoints`  
+**Role**: Offline-safe, deterministic ingestion and legal expiration / free-content compliance filtering for open IC die photomicrographs (`siliconprawn.org/map/`, ZeptoBars, Wikimedia Commons, TinyTapeout). Enforces 35 U.S.C. 154 utility patent term checks, SCPA 17 U.S.C. 904 mask work expiration, maintenance fee lapse checks, and strict allowlisted free-content licensing before projecting verified imagery into structural blueprints via `ConformalLogPolarProjector`, `ConjugateColorTransport`, `TextureDSPEngine`, `GyroidicCodec`, and `AgentSubstrateBridge`.
+
+---
+
 ## src/augmentation
 
 ### [`mandelbulb_gyroidic_augmenter.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/augmentation/mandelbulb_gyroidic_augmenter.py)
@@ -1056,7 +1064,7 @@ Represents tokens and continuous states not as arbitrary unconstrained vectors, 
 
 ### [`resonance_cavity.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/resonance_cavity.py)
 **Classes**: `ResonanceCavity`, `HeritableTrustVault` (alias `SymbolicTrustTable`), `GyroidicFluxAlignment`, `PrimeResonator`, `BreatherMode`  
-**Role**: Dark Matter memory integration and determinism module. Maintains persistent self-model registers across $K$ co-prime functional fields via differential manifold updates ($dM_k/dt$). Features the C++ `xxhash`-accelerated `HeritableTrustVault` with persistent `_hash_salt` PyTorch buffers and `int16` float stabilization, guaranteeing cross-run replay determinism independent of `PYTHONHASHSEED`. Preserves competing structural hypotheses (contradiction preservation) and computes heritable mutation bias $\eta = \eta_0 (1 - \text{Trust})$ while maintaining fixed $O(K)$ localized sine-Gordon breather excitations. Full specification in [`RESONANCE_CAVITY.md`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/04_components_and_mechanics/RESONANCE_CAVITY.md).
+**Role**: Dark Matter memory integration and determinism module. Maintains persistent self-model registers across $K$ co-prime functional fields via differential manifold updates ($dM_k/dt$). Features the C++ `xxhash`-accelerated `HeritableTrustVault` with a non-persisted HKDF-derived `_vault_hmac_key` (excluded from `state_dict()`, persisting only public `salt_id` / `previous_salt_id` metadata while `_load_from_state_dict()` scrubs legacy `_hash_salt` keys) and `int16` float stabilization, guaranteeing cross-run replay determinism independent of `PYTHONHASHSEED`. Preserves competing structural hypotheses (contradiction preservation) and computes heritable mutation bias $\eta = \eta_0 (1 - \text{Trust})$ while maintaining fixed $O(K)$ localized sine-Gordon breather excitations. Full specification in [`RESONANCE_CAVITY.md`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/04_components_and_mechanics/RESONANCE_CAVITY.md).
 
 ---
 
@@ -1080,7 +1088,7 @@ Physics-informed surrogate providing admissible constraint embeddings. KAN layer
 
 ### [voxelboxter_simulation.py](file:///D:/programming/python/Gyroidic Sparse Covariance Flux Reasoner/src/ui/voxelboxter_simulation.py)
 **Class**: `VoxelboxterEngine`, `BSplineCompiledMod`, `StructuralGraph`, `FloraComponent`, `FloraTreeSapling`, `PirangiCashewTree`, `AdventitiousRootNode`, `FaunaComponent`, `FaunaISN`, `EmergentBakingEngine`  
-**Functions**: `morton_encode`  
+**Morton Encoding**: Canonical tensorized `morton_encode_3d` ([`src/core/fgrt_primitives.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/fgrt_primitives.py)) and `PointerlessOctree._interleave_bits` (`src/ui/voxelboxter_simulation.py`)  
 **Role**: Handles backend discrete mathematics for generating dynamic game structures, living ecologies, and delta graphs.  
 
 Manages the core simulation loop for the topological Minecraft-like patch. Crucially, it decouples `Role` from `GameMode` (enabling admins to play in Survival mode), enforces mass-deduction from `local_inventory` when adding layers, compiles true non-heuristic B-Spline surface features via `KANLayer` and the Cox-de Boor algorithm (`BSplineCompiledMod`), and simulates living flora mutations (the 'Cashew Tree of Pirangi' `PirangiCashewTree` inverted gravitropism, cantilever droop, adventitious ground rooting, secondary trunk metamorphosis, and single unified organism expansion). Also integrates dual-scale plasticity (Mohr-Coulomb local shear vs. Drucker-Prager global flow envelope), FBM weathering Ley line carving, animal fauna Inhibition-Stabilized Networks (`FaunaISN`), and the `EmergentBakingEngine`.
@@ -2832,7 +2840,7 @@ Measures the commutator curvature $[A, B] = AB - BA$ between instantaneous state
 **Class**: `RelationalKappa`  
 **Location**: `src/core/relational_kappa.py`  
 **Description**:  
-Evaluates non-learnable relational condition number constraints ($\kappa$) across CRT moduli and ADMR transition facets, acting alongside `LeontiefGovernor` to veto ill-conditioned topological updates before numerical explosion occurs.
+Computes a rolling, history-dependent soliton threshold $\kappa(t) = \mu_{\text{rupture}}(t) + \lambda \cdot \sigma_{\text{rupture}}(t)$ (`lambda_temperament = 4.5`, strictly non-learned so solitons remain costly ruptures rather than attractors), where $\sigma_{\text{rupture}}(t)$ is computed over `tension_history` via `compute_bounded_correlation` (`src/core/martinova_correlation.py`). Exposes `is_soliton()`, `forward()`, and `check_kappa_flatline()` for flatline detection.
 
 ---
 
@@ -2863,7 +2871,7 @@ Temporal multimodal stream parser extracting keyframe visual patches and synchro
 - **`src/core/five_gate_pipeline.py`**: `SearchGate`, `ConfabulationDetector` — epistemic verification gates detecting unsupported confabulation drift before emission.
 - **`src/core/garden_statistical_attractors.py`**: `HealthMetricType`, `HealthMetric` — typed diagnostic health telemetry descriptors for Garden attractor basins.
 - **`src/core/gdpo_normalization.py`**: `SignalSovereignty` — preserves channel-wise signal variance against group normalization flattening.
-- **`src/core/gluing_operator.py`**: `LazarusSoftmax` — exponential stabilization (`logits - max`) paired with structural transition detection (`(delta_pas > 0.3) and (current_pas_h >= 3/11)` across Klein throat transitions; does not take a softmax temperature parameter).
+- **`src/core/gluing_operator.py`**: `LazarusSoftmax` — exponential stabilization paired with structural transition detection (`(delta_pas > 0.3) and (current_pas_h >= 3/11)` across Klein throat transitions). `LazarusSoftmax.__init__` accepts `temperature: float = 1.0`, `theta_l: float = 0.85`, `zeta_drift: float = 0.05`, and `kappa_threshold: float = 0.35`, `forward()` accepts `temperature: Optional[float] = None`, and the class exposes `compute_live_pas_and_drift()` and `resolve_emission_regime()` for CODES v40 vs. `honest_multinomial` arbitration.
 - **`src/core/honest_jitter.py`**: `honest_multinomial`, `harvest_honest_jitter` — hardware-grounded Weyl / Gumbel-Max stochastic sampling used by [`diegetic_backend.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/diegetic_backend.py) and [`voxelboxter_simulation.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py) instead of greedy `argmax` token stepping.
 - **`src/core/huffman_entropy.py`**: `HuffmanEntropyCodec`, `HuffmanNode` — Canonical Huffman prefix coding, Shannon entropy computation, run-length bitstream compression.
 - **`src/core/invariants.py`**: `CatalanBranchingInvariant` — verifies that hierarchical dyadic bifurcation spectra match the normalized Catalan distribution $p_n \propto C_n / 4^n$.

@@ -852,13 +852,59 @@ class PolynomialCoprimeConfig:
             
             # Select p using hardware-anchored entropy (honest jitter)
             # Reference: 45.2 (Silicon Sovereignty)
+            candidate_primes = [int(pv.item()) for pv in primes if int(pv.item()) >= 5]
+            sea_audit = self.audit_moduli_via_sea(primes=candidate_primes[:8]) if candidate_primes else {"valid_primes": []}
+            valid_pool = sea_audit.get("valid_primes") or [int(pv.item()) for pv in primes]
             jitter = harvest_honest_jitter((1,), device=self.device, scaled=False)
-            p_idx = int(jitter[0].item() * len(primes)) % len(primes)
-            p_selected = int(primes[p_idx].item())
+            p_idx = int(abs(jitter[0].item()) * len(valid_pool)) % len(valid_pool)
+            p_selected = int(valid_pool[p_idx])
             
             self._cyclotomic_shield = CyclotomicTDACompressor(p=p_selected, ring_size=64).to(self.device)
             
         return self._cyclotomic_shield.cyclotomic_quantization(phi)
+
+    def audit_moduli_via_sea(
+        self,
+        primes: Optional[List[int]] = None,
+        a: int = 1,
+        b: int = 1,
+        max_prime_eval: int = 1000,
+    ) -> Dict[str, object]:
+        """
+        Bridge 4 (Esoteric Elliptic Cryptography):
+        Validates generated coprime primes from PrimeResonanceLadder against
+        supersingular (t == 0 mod p) and anomalous (t == 1) elliptic curve collapse
+        using SEAModuliGuard.frobenius_trace.
+        """
+        from src.safety.esoteric_elliptic_crypto import SEAModuliGuard
+        from src.core.invariants import get_prime_ladder
+
+        if primes is None:
+            ladder = get_prime_ladder(max(self.k + 2, 6), device=self.device)
+            candidate_primes = [int(p.item()) for p in ladder if 5 <= int(p.item()) <= int(max_prime_eval)]
+        else:
+            candidate_primes = [int(p) for p in primes if 5 <= int(p) <= int(max_prime_eval)]
+
+        traces: Dict[int, Dict[str, object]] = {}
+        valid_primes: List[int] = []
+        refused_primes: List[int] = []
+
+        for p_val in candidate_primes:
+            info = SEAModuliGuard.frobenius_trace(p=p_val, a=a, b=b)
+            traces[p_val] = info
+            if info.get("topological_refusal", False):
+                refused_primes.append(p_val)
+            else:
+                valid_primes.append(p_val)
+
+        audit = {
+            "all_valid": len(refused_primes) == 0,
+            "valid_primes": valid_primes,
+            "refused_primes": refused_primes,
+            "traces": traces,
+        }
+        self.last_sea_audit = audit
+        return audit
 
     
     def update_pressure_history(self, k: int, pressure: float):

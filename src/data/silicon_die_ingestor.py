@@ -837,6 +837,41 @@ class SiliconDieImageIngestor:
         fp_96 = project_multimodal_fingerprint_to_96(coeffs_dict)
         return get_russian_doll_projection(fp_96, k_image_max=32)
 
+    def build_discovery_manifest(
+        self,
+        vendor: str = "generic",
+        chipname: str = "unknown_die",
+        layer: str = "top_metal",
+        z: int = 0,
+        x: int = 0,
+        y: int = 0,
+        ext: str = "jpg",
+        category: str = "Category:Integrated_circuit_dies",
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        """
+        Builds a deterministic, offline-safe discovery manifest of open silicon die
+        repository URLs using the canonical SiliconPrawn and Wikimedia Commons builders.
+        """
+        sp_urls = build_siliconprawn_urls(
+            vendor=vendor,
+            chipname=chipname,
+            layer=layer,
+            z=z,
+            x=x,
+            y=y,
+            ext=ext,
+        )
+        commons_url = build_wikimedia_commons_api_url(category=category, limit=limit)
+        return {
+            "vendor": vendor,
+            "chipname": chipname,
+            "layer": layer,
+            "siliconprawn_urls": sp_urls,
+            "wikimedia_commons_api_url": commons_url,
+            "repositories": sorted(self.repositories.keys()),
+        }
+
     def ingest_die_image(
         self,
         image_input: Union[torch.Tensor, np.ndarray, str, Path, Any],
@@ -970,6 +1005,23 @@ class SiliconDieImageIngestor:
             digest_size=8,
         ).hexdigest()
 
+        vendor_str = str(metadata.get("vendor") or "generic").strip() or "generic"
+        chip_str = str(metadata.get("chipname") or metadata.get("chip") or compliance.chip_identifier).strip() or compliance.chip_identifier
+        layer_str = str(metadata.get("layer") or "top_metal").strip() or "top_metal"
+        provenance_urls: Dict[str, Any] = {
+            "siliconprawn_urls": build_siliconprawn_urls(
+                vendor=vendor_str,
+                chipname=chip_str,
+                layer=layer_str,
+            ),
+            "wikimedia_commons_api_url": build_wikimedia_commons_api_url(),
+            "patent_endpoints": {
+                pe["patent_id"]: pe.get("endpoints", build_patent_lookup_endpoints(pe["patent_id"]))
+                for pe in compliance.patent_evaluations
+                if pe.get("patent_id")
+            },
+        }
+
         sanitized = self.substrate_bridge.sanitize_and_verify_non_memorization({
             "pot_identity_crt": pot_crt,
             "blake2s_digest": digest,
@@ -982,6 +1034,7 @@ class SiliconDieImageIngestor:
                 "license": compliance.license_status.get("normalized", "UNKNOWN"),
                 "spectral_energy": round(spectral_energy, 6),
                 "compute_affordance": ComputeAffordanceType.COMPUTE_BATCH.value,
+                "provenance_urls": provenance_urls,
             },
         })
         connected.append("agent_substrate_bridge")
@@ -1009,6 +1062,7 @@ class SiliconDieImageIngestor:
             "layer_grid_8x8": grid_8x8,
             "structural_algebra_attestation": sanitized.get("structural_algebra_attestation", {}),
             "compliance": compliance.to_dict(),
+            "provenance_urls": provenance_urls,
         }
 
         addon_routine = None
@@ -1090,6 +1144,7 @@ class SiliconDieImageIngestor:
             "addon_routine": addon_routine,
             "structural_graph": structural_graph,
             "public_domain_tags": blueprint_payload["public_domain_tags"],
+            "provenance_urls": provenance_urls,
             "fossil_path": fossil_path,
             "graph_node": graph_node,
             "connected_subsystems": connected,

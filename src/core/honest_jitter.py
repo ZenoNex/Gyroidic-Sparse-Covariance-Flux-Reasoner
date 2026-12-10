@@ -258,9 +258,19 @@ def map_jitter_to_edwards_elligator2(r_raw: Optional[int] = None) -> Tuple[int, 
     """
     Maps a 64-bit hardware timing jitter integer deterministically onto a
     Montgomery/Twisted-Edwards curve point in constant time via Elligator 2.
+    Uses SiliconSovereigntyEngine OpenCL kernel only when an already-initialized
+    OpenCL context is active; otherwise falls back to CPU TwistedEdwardsElligator2.
     """
     import time
     from src.safety.esoteric_elliptic_crypto import TwistedEdwardsElligator2
 
     jitter_int = int(r_raw) if r_raw is not None else int(time.perf_counter_ns() & 0x7FFFFFFF)
+    try:
+        from src.core.pyopencl_sovereignty import SiliconSovereigntyEngine
+        if SiliconSovereigntyEngine._shared_ctx is not None:
+            engine = SiliconSovereigntyEngine()
+            if engine.is_initialized:
+                return engine.apply_elligator2_edwards_jitter(jitter_int)
+    except Exception:
+        pass
     return TwistedEdwardsElligator2().elligator2_map(jitter_int)

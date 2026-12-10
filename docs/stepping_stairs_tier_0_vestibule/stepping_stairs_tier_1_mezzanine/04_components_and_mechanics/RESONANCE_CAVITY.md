@@ -28,7 +28,7 @@ graph TD
 
     subgraph Trust["Heritable Trust Vault (Determinism Engine)"]
         Q["Int16 Float Quantization<br/>clamp(-3e4, 3e4) * 100"]
-        SALT["Persistent Salt Buffer<br/>_hash_salt (stored in state_dict)"]
+        SALT["Non-Persisted HKDF Key<br/>_vault_hmac_key (excluded from state_dict; salt_id metadata only)"]
         XXH["C++ xxHash xxh64_intdigest<br/>Deterministic Slot Indexing"]
         STT["Symbolic Trust Table<br/>Preserves Contradictions & Amplifies Survival"]
     end
@@ -109,24 +109,24 @@ Standard Python hashing relies on `hash()`, which is randomized per process via 
 3. Floating-point roundoff differences across BLAS backends (MKL, OpenBLAS, CUDA) cause adjacent floats to jump hash buckets.
 
 ### 3.2 The Determinism Architecture in HeritableTrustVault
-The [`HeritableTrustVault`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/resonance_cavity.py#L84) eliminates all sources of non-determinism via a four-tier architecture:
+The [`HeritableTrustVault`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/resonance_cavity.py#L76) eliminates non-determinism while preventing secret material from leaking into model checkpoints via a four-tier architecture:
 
-1. **Persistent Salt Buffer**:
-   - The salt is not generated from a volatile random seed.
-   - It is instantiated once and registered as a PyTorch buffer (`self.register_buffer('_hash_salt', ...)`).
-   - The salt is preserved verbatim inside `state_dict` checkpoints, ensuring bit-for-bit replay determinism across restarts, machines, and execution environments.
+1. **Non-Persisted HKDF Key & Scrubbed Legacy Salt**:
+   - `_vault_hmac_key` (and optional `_previous_vault_hmac_key`) is derived via `HKDF` (`DOMAIN_TRUST_VAULT`) from explicit `salt`, `GYROIDIC_HASH_SALT`, `load_or_create_node_salt_envelope()`, or ephemeral CSPRNG (`secrets.token_bytes(32)`).
+   - `_vault_hmac_key` is stored strictly as a Python attribute outside `state_dict()` (never registered via `register_buffer` or `nn.Parameter`).
+   - Only public `salt_id` and `previous_salt_id` rotation metadata persist, and `_load_from_state_dict()` explicitly scrubs any legacy `_hash_salt` keys on load (`state_dict.pop(prefix + '_hash_salt', None)`).
 2. **Float Stabilization via Int16 Quantization**:
    - Continuous residue floats are clamped to $[-30000, 30000]$ and scaled by 100 before conversion to short integers (`.short().numpy().tobytes()`).
    - This eliminates floating-point coprocessor jitter before the byte payload reaches the hash engine.
 3. **C++ Accelerated xxHash Engine**:
-   - Uses `xxhash.xxh64_intdigest(salt_bytes + row_ints)` directly in C.
-   - Operates 10-50x faster than standard Python `hashlib.sha256`.
-   - Includes automatic transparent fallback to `hashlib.sha256` if `xxhash` is unavailable:
+   - Uses `xxhash.xxh64_intdigest(active_key + row_ints)` directly in C.
+   - Operates 10-50x faster than standard Python hashing.
+   - Includes automatic transparent fallback to `hashlib.sha3_256` if `xxhash` is unavailable:
    ```python
    if _HAS_XXHASH:
-       slot = xxhash.xxh64_intdigest(salt_bytes + row_ints) % self.table_size
+       slot = xxhash.xxh64_intdigest(active_key + row_ints) % self.table_size
    else:
-       digest = hashlib.sha256(salt_bytes + row_ints).digest()
+       digest = hashlib.sha3_256(active_key + row_ints).digest()
        slot = struct.unpack_from('<Q', digest)[0] % self.table_size
    ```
 4. **Modulo Slot Mapping**:

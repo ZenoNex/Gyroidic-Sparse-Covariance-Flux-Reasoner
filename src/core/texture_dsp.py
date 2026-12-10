@@ -1,5 +1,6 @@
 import torch
 import numpy as np
+import math
 from scipy import fftpack
 import sys
 import os
@@ -153,7 +154,12 @@ class TextureDSPEngine:
                 if window_type in ("hann", "blackman", "cyclotomic"):
                     try:
                         from src.core.invariants import compute_wheel_algebra_division
-                        return compute_wheel_algebra_division(reconstructed, torch.clamp(window_broadcast, min=0.15))
+                        wheel_res = compute_wheel_algebra_division(
+                            reconstructed, torch.clamp(window_broadcast, min=0.15)
+                        )
+                        return wheel_res["regularized_quotient"].to(
+                            device=reconstructed.device, dtype=reconstructed.dtype
+                        )
                     except Exception:
                         safe_win = torch.clamp(window_broadcast, min=0.15)
                         return reconstructed / safe_win
@@ -202,6 +208,49 @@ class TextureDSPEngine:
                     
             return processed
         return image_tensor
+
+    def apply_wide_precision_spectral_filter(
+        self,
+        image_tensor: torch.Tensor,
+        cutoff_freq: float = 0.5,
+        num_limbs: int = 4,
+        base_bits: int = 16,
+    ) -> torch.Tensor:
+        """
+        High-dynamic-range 2D spectral filter using float64 multi-limb decomposition
+        and Parseval-unitary fft2/ifft2 (norm='ortho'), preserving 64-bit..128-bit
+        precision spans across spectral filtering.
+        """
+        if image_tensor.dim() != 4:
+            return self.apply_spectral_filter(image_tensor, cutoff_freq=cutoff_freq)
+        B, C, H, W = image_tensor.shape
+        if H <= 0 or W <= 0:
+            return image_tensor
+        dev = image_tensor.device
+        x64 = image_tensor.to(torch.float64)
+        signs = torch.where(x64 < 0, -1.0, 1.0)
+        base = float(1 << int(base_bits))
+        scale_shift = base ** (num_limbs // 2)
+        rem = torch.abs(x64) * scale_shift
+
+        Y, X = torch.meshgrid(
+            torch.arange(H, device=dev, dtype=torch.float64),
+            torch.arange(W, device=dev, dtype=torch.float64),
+            indexing='ij',
+        )
+        cy, cx = H / 2.0, W / 2.0
+        max_r = math.sqrt(cx * cx + cy * cy)
+        mask = (torch.sqrt((X - cx) ** 2 + (Y - cy) ** 2) <= (cutoff_freq * max_r)).to(torch.float64)
+        mask_b = mask.unsqueeze(0).unsqueeze(0).expand(B, C, H, W)
+
+        accum = torch.zeros_like(x64)
+        for l_idx in range(num_limbs):
+            limb = torch.fmod(torch.floor(rem), base)
+            rem = torch.floor(rem / base)
+            spec = torch.fft.fftshift(torch.fft.fft2(limb, dim=(-2, -1), norm="ortho"), dim=(-2, -1))
+            filt = torch.fft.ifft2(torch.fft.ifftshift(spec * mask_b, dim=(-2, -1)), dim=(-2, -1), norm="ortho").real
+            accum = accum + filt * (base ** (l_idx - (num_limbs // 2)))
+        return (accum * signs).to(image_tensor.dtype)
 
     def process_and_embed(self, image_input, cutoff_freq: float = 0.5) -> torch.Tensor:
         """

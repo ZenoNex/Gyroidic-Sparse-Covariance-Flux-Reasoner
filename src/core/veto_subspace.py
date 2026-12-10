@@ -17,6 +17,7 @@ References:
     - VETO_SUBSPACE_ARCHITECTURE.md
 """
 
+import math
 import torch
 import torch.nn as nn
 from typing import Dict, Optional, List, Any
@@ -560,22 +561,62 @@ class VetoSubspace(nn.Module):
         - Enforces the Wobble-to-Noise Epistemic Veto: if probe measurement uncertainty
           wobble_sigma >= wobble_threshold, issues a TopologicalRefusal (NaN / epistemic abstain).
         """
-        epistemic_veto = bool(wobble_sigma > 0.0 and wobble_sigma >= wobble_threshold)
-        is_structural_danger = (pas_h < 0.25) and (chiral_score < self.chiral_threshold)
+        # Strictly detach any tensor inputs to preserve zero gradient graph attachment
+        # and zero dependence on trainable scalar loss heads.
+        def _scalar(v: Any) -> float:
+            if isinstance(v, torch.Tensor):
+                if v.numel() == 0:
+                    return float("nan")
+                return float(v.detach().to(dtype=torch.float64).mean().item())
+            return float(v)
+
+        inst_val = _scalar(instability_severity)
+        pas_val = _scalar(pas_h)
+        chiral_val = _scalar(chiral_score)
+        wobble_val = _scalar(wobble_sigma)
+        thresh_val = _scalar(wobble_threshold)
+        depriv_val = _scalar(external_deprivation_pressure)
+        hunger_val = _scalar(valence_hunger)
+
+        if not all(
+            math.isfinite(v)
+            for v in (
+                inst_val,
+                pas_val,
+                chiral_val,
+                wobble_val,
+                thresh_val,
+                depriv_val,
+                hunger_val,
+            )
+        ):
+            return {
+                "status": "epistemic_wobble_veto",
+                "is_structural_danger": True,
+                "is_asymmetric_filtering_deprivation": False,
+                "is_local_developmental_friction": False,
+                "is_high_entropy_inconvenience": False,
+                "pressure_classification": "EPISTEMIC_NOISE_VETO",
+                "epistemic_wobble_veto": True,
+                "wobble_snr": 0.0,
+            }
+
+        epistemic_veto = bool(wobble_val > 0.0 and wobble_val >= thresh_val)
+        is_structural_danger = (pas_val < 0.25) and (chiral_val < self.chiral_threshold)
         is_asymmetric_deprivation = (
             (not is_structural_danger)
-            and (pas_h >= 0.25)
-            and ((external_deprivation_pressure > 0.7) or (valence_hunger > 0.65 and instability_severity > 0.3))
+            and (pas_val >= 0.25)
+            and ((depriv_val > 0.7) or (hunger_val > 0.65 and inst_val > 0.3))
         )
         is_local_friction = (
             (not is_structural_danger)
             and (not is_asymmetric_deprivation)
-            and (0.15 < instability_severity <= 0.3)
+            and (0.15 < inst_val <= 0.3)
         )
         is_inconvenience = (
             (not is_structural_danger)
             and (not is_asymmetric_deprivation)
-            and (instability_severity > 0.3)
+            and (inst_val > 0.3)
         )
         status = (
             RecoveryStatus.ESCALATED if (is_structural_danger or epistemic_veto)
@@ -584,6 +625,7 @@ class VetoSubspace(nn.Module):
                 else (RecoveryStatus.MODULATED if is_inconvenience else RecoveryStatus.NO_VETO)
             )
         )
+        raw_snr = float(thresh_val / max(wobble_val, 1e-8)) if wobble_val > 0 else float("inf")
         return {
             "status": status.value,
             "is_structural_danger": is_structural_danger,
@@ -598,7 +640,7 @@ class VetoSubspace(nn.Module):
                 )
             ),
             "epistemic_wobble_veto": epistemic_veto,
-            "wobble_snr": float(wobble_threshold / max(wobble_sigma, 1e-8)) if wobble_sigma > 0 else float("inf")
+            "wobble_snr": raw_snr if math.isfinite(raw_snr) else (0.0 if wobble_val > 0 else float("inf"))
         }
 
     def quarantine_residue(self, residue_id: int, reason: str) -> VetoSignal:
