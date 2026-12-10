@@ -1192,6 +1192,75 @@ class SiliconSovereigntyEngine:
             data[offset + 1] = y + step * gy;
             data[offset + 2] = z + step * gz;
         }
+
+        // 38. Branchless Twisted Edwards + Elligator 2 Jitter Map (Bridge 6)
+        // Uses 64-bit ulong modular arithmetic (p = 2^31 - 1) and branchless select()
+        inline ulong mul_mod_u64(ulong a, ulong b, ulong p) {
+            return (a * b) % p;
+        }
+
+        inline ulong pow_mod_u64(ulong base, ulong exp, ulong p) {
+            ulong res = 1UL;
+            ulong cur = base % p;
+            for (int bit = 0; bit < 32; bit++) {
+                ulong active = (exp >> bit) & 1UL;
+                ulong cand = (res * cur) % p;
+                ulong mask = (ulong)(-(long)active);
+                res = select(res, cand, mask);
+                cur = (cur * cur) % p;
+            }
+            return res;
+        }
+
+        __kernel void elligator2_edwards_jitter(
+            __global const ulong *r_raw,
+            __global ulong *out_u,
+            __global ulong *out_v,
+            __global int *out_e,
+            ulong p,
+            ulong montgomery_A,
+            int total_elements
+        ) {
+            int gid = get_global_id(0);
+            if (gid >= total_elements) return;
+
+            ulong r = r_raw[gid] % p;
+            ulong r2 = mul_mod_u64(r, r, p);
+            ulong u_ns = p - 1UL; // -1 mod p is non-square for p == 3 (mod 4)
+            ulong denom = (1UL + mul_mod_u64(u_ns, r2, p)) % p;
+            ulong denom_is_zero = (ulong)(denom == 0UL);
+            ulong denom_safe = select(denom, 1UL, (ulong)(-(long)denom_is_zero));
+
+            ulong inv_denom = pow_mod_u64(denom_safe, p - 2UL, p);
+            ulong A_mod = montgomery_A % p;
+            ulong neg_A = (p - A_mod) % p;
+            ulong w = mul_mod_u64(neg_A, inv_denom, p);
+
+            ulong w2 = mul_mod_u64(w, w, p);
+            ulong w3 = mul_mod_u64(w2, w, p);
+            ulong rhs = (w3 + mul_mod_u64(A_mod, w2, p) + w) % p;
+            ulong leg = pow_mod_u64(rhs, (p - 1UL) >> 1, p);
+
+            ulong is_ns = (ulong)(leg == (p - 1UL));
+            ulong is_zero = (ulong)(leg == 0UL);
+            long e_val = select(1L, 0L, -((long)is_zero));
+            e_val = select(e_val, -1L, -((long)is_ns));
+
+            ulong neg_w = (p - w) % p;
+            ulong u_alt = (neg_w + neg_A) % p;
+            ulong u = select(w, u_alt, (ulong)(-(long)is_ns));
+
+            ulong u2 = mul_mod_u64(u, u, p);
+            ulong u3 = mul_mod_u64(u2, u, p);
+            ulong u_rhs = (u3 + mul_mod_u64(A_mod, u2, p) + u) % p;
+            ulong v_pos = pow_mod_u64(u_rhs, (p + 1UL) >> 2, p);
+            ulong v_neg = (p - v_pos) % p;
+            ulong v = select(v_pos, v_neg, (ulong)(-(long)is_ns));
+
+            out_u[gid] = u;
+            out_v[gid] = v;
+            out_e[gid] = (int)e_val;
+        }
         """
         
         import warnings
@@ -2649,6 +2718,79 @@ class SiliconSovereigntyEngine:
             B = b * A + c * AA
             X = a * X + torch.matmul(B, X)
         return X
+
+    def apply_elligator2_edwards_jitter(
+        self,
+        r_raw_values,
+        p: int = 2147483647,
+        montgomery_A: int = 486662,
+    ):
+        """
+        Bridge 6 (Esoteric Elliptic Cryptography):
+        Branchless Elligator 2 mapping onto Montgomery/Twisted Edwards curve
+        over F_p using 64-bit ulong OpenCL arithmetic and branchless select().
+        """
+        is_scalar = isinstance(r_raw_values, (int, np.integer))
+        arr = np.atleast_1d(np.asarray(r_raw_values, dtype=np.uint64)).ravel()
+        n = int(arr.size)
+        if n == 0:
+            return (
+                np.empty((0,), dtype=np.uint64),
+                np.empty((0,), dtype=np.uint64),
+                np.empty((0,), dtype=np.int32),
+            )
+
+        if self.is_initialized and self.queue_a is not None:
+            try:
+                mf = cl.mem_flags
+                out_u = np.empty(n, dtype=np.uint64)
+                out_v = np.empty(n, dtype=np.uint64)
+                out_e = np.empty(n, dtype=np.int32)
+
+                buf_r = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=np.ascontiguousarray(arr))
+                buf_u = cl.Buffer(self.ctx, mf.WRITE_ONLY, out_u.nbytes)
+                buf_v = cl.Buffer(self.ctx, mf.WRITE_ONLY, out_v.nbytes)
+                buf_e = cl.Buffer(self.ctx, mf.WRITE_ONLY, out_e.nbytes)
+
+                kernel = self._get_kernel("elligator2_edwards_jitter")
+                kernel(
+                    self.queue_a,
+                    (n,),
+                    None,
+                    buf_r,
+                    buf_u,
+                    buf_v,
+                    buf_e,
+                    np.uint64(p),
+                    np.uint64(montgomery_A),
+                    np.int32(n),
+                )
+                cl.enqueue_copy(self.queue_a, out_u, buf_u)
+                cl.enqueue_copy(self.queue_a, out_v, buf_v)
+                cl.enqueue_copy(self.queue_a, out_e, buf_e, is_blocking=True)
+                if is_scalar:
+                    return int(out_u[0]), int(out_v[0]), int(out_e[0])
+                return out_u, out_v, out_e
+            except Exception as exc:
+                self.logger.warning(f"OpenCL elligator2_edwards_jitter failed: {exc}. Falling back to CPU.")
+
+        from src.safety.esoteric_elliptic_crypto import TwistedEdwardsElligator2
+        te = TwistedEdwardsElligator2(p=int(p), montgomery_A=int(montgomery_A))
+        u_list = []
+        v_list = []
+        e_list = []
+        for val in arr.tolist():
+            u_i, v_i, e_i = te.elligator2_map(int(val))
+            u_list.append(u_i)
+            v_list.append(v_i)
+            e_list.append(e_i)
+        if is_scalar:
+            return int(u_list[0]), int(v_list[0]), int(e_list[0])
+        return (
+            np.asarray(u_list, dtype=np.uint64),
+            np.asarray(v_list, dtype=np.uint64),
+            np.asarray(e_list, dtype=np.int32),
+        )
 
 
 # Expose standard execution hook

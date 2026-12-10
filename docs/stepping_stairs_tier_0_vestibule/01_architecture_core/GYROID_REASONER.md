@@ -1,7 +1,7 @@
 # GyroidicFluxReasoner: Main Model
 
 > Complete Gyroidic Sparse Covariance Flux Reasoner integrating all three systems.
-> **Source**: [`src/models/gyroid_reasoner.py`](../../../src/models/gyroid_reasoner.py) (965 lines)
+> **Source**: [`src/models/gyroid_reasoner.py`](../../../src/models/gyroid_reasoner.py) (1194 lines)
 
 ---
 
@@ -42,15 +42,15 @@ graph TB
     TF --> |"failure_mask"| ADMM
     ADMM --> |"refined residues"| CRT["CRT Reconstruction"]
     TF --> CRT
-    CRT --> OUT["output_proj  [B, 1]"]
+    TF --> HOUT["h_out Structural Tensor<br/>[B, hidden_dim]"]
 
     GCVE -.-> |"violation pressure"| TF
     GCVE -.-> |"gcve_pressure"| KAGH
     ORCH -.-> |"regime routing"| TF
     RC -.-> |"heritable trust"| CRT
     CS -.-> |"logic leak plugging"| CRT
-    LOVE -.-> |"love protection"| OUT
-    SOL -.-> |"soliton healing"| OUT
+    LOVE -.-> |"love protection"| HOUT
+    SOL -.-> |"soliton healing"| HOUT
 ```
 
 ---
@@ -66,7 +66,7 @@ graph TB
 | `num_layers` | 4 | Transformer layers |
 | `num_heads` | 8 | Attention heads |
 | `num_functionals` | 5 | Polynomial functionals (K) |
-| `poly_degree` | 4 (forced to 13) | Polynomial degree |
+| `poly_degree` | 4 | Polynomial degree passed directly to `PolynomialCoprimeConfig` |
 | `poly_basis` | `'chebyshev'` | Basis type |
 | `dropout` | 0.1 | Dropout rate |
 | `use_introspection` | `True` | Geometric self-model probes |
@@ -88,7 +88,7 @@ graph TB
 | `embedder` | `PolynomialFunctionalEmbedder` | Multi-modal  CRT residue distributions |
 | `layers[0..3]` | `ModularTransformerLayer` | Multi-field attention with Birkhoff projection |
 | `crt` | `DecoupledPolynomialCRT` | GDPO-enhanced CRT reconstruction |
-| `output_proj` | `nn.Linear(hidden, 1)` | Final scalar output |
+| `h_out` (Stage 9) | Sequence squeeze / mean pool | Direct structural tensor output `[B, hidden_dim]` |
 
 ### System 2 (ADMM)
 | Module | Class | Role |
@@ -182,9 +182,9 @@ crt(residue_distributions, group_ids, trust_scalars)  reconstruction
 
 ### Stage 9: Output
 ```
-h  mean_pool  output_proj  [B, 1]
+h -> squeeze(1) if S == 1 else mean(dim=1) -> h_out -> output.squeeze(-1) in results['output']
 ```
-Followed by soliton healing on final residues.
+`GyroidicFluxReasoner` returns the structural tensor `h_out` directly (`output.squeeze(-1)` in `results['output']`), followed by soliton healing on final residues.
 
 ---
 
@@ -200,7 +200,7 @@ Followed by soliton healing on final residues.
 
 | Key | Type | Shape/Value |
 |-----|------|-------------|
-| `output` | Tensor | `[B]` |
+| `output` | Tensor | `[B, hidden_dim]` |
 | `reconstruction` | Tensor | `[B, ...]` |
 | `selection_pressure` | `StructuralPressure` | Scalar (domain: selection) |
 | `containment_pressure` | `StructuralPressure` | Scalar (domain: containment) |

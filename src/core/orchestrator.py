@@ -254,8 +254,11 @@ class UniversalOrchestrator(nn.Module):
         self.jspace_mapper = JSpacePCAMapper(n_components=min(10, dim))
         
         # 6. Archetypal Synthesis Governor (The "Mandy/Billy" Logic / TADC)
+        # Share a single SuperposedTagStacker across orchestrator, archetype_governor, and memory_palace
+        from src.core.superposed_tag_stacker import SuperposedTagStacker
         from src.core.archetype_engines import ArchetypalSynthesisEngine
-        self.archetype_governor = ArchetypalSynthesisEngine(dim)
+        self.tag_stacker = SuperposedTagStacker(state_dim=dim)
+        self.archetype_governor = ArchetypalSynthesisEngine(dim, tag_stacker=self.tag_stacker)
         self.red_team_projector = RedTeamProjection(hidden_dim=dim)
         self.topological_refusal = TopologicalRefusalFilter(value_gap_threshold=0.5)
         self.quantum_betti = QuantumBettiApproximator()
@@ -311,9 +314,12 @@ class UniversalOrchestrator(nn.Module):
         self.trust_vault = self.resonance_cavity.trust_vault
         self.breather_mode = BreatherMode(num_breathers=min(8, dim), dim=dim)
 
-        # 7.9 Superposed Tag Stacker (Non-Simplifying Multi-Scalar Coordinate Superposition)
-        from src.core.superposed_tag_stacker import SuperposedTagStacker
-        self.tag_stacker = SuperposedTagStacker(state_dim=dim)
+        # 7.9 Superposed Tag Stacker (Shared single instance initialized at 6.)
+        if getattr(self, 'tag_stacker', None) is None:
+            from src.core.superposed_tag_stacker import SuperposedTagStacker
+            self.tag_stacker = SuperposedTagStacker(state_dim=dim)
+        if getattr(self, 'archetype_governor', None) is not None:
+            self.archetype_governor.tag_stacker = self.tag_stacker
 
         # 7.10 Unified Memory Palace & Garden Statistical Attractors (Meliponini Cerumen Pots)
         from src.core.garden_statistical_attractors import MemoryPalace, GardenOrchestrator
@@ -1436,12 +1442,68 @@ class UniversalOrchestrator(nn.Module):
         ci = alpha * D * G * C * E_fib * (1 - torch.exp(torch.tensor(-beta * tau)).item())
         return ci
 
-    def artbreeder_stacking(self, state_a: torch.Tensor, state_b: torch.Tensor, alpha: float = 0.5) -> torch.Tensor:
+    def _project_fractional_draft_bouligand(
+        self,
+        base_state: torch.Tensor,
+        draft_seed: torch.Tensor,
+    ) -> torch.Tensor:
+        """
+        UI-to-Physics Bouligand Boundary (Rule 4):
+        FractionalQuotientTagStacker outputs are draft seeds only and MUST be routed
+        through Bouligand contingent cone projection (gyrocompass.precess_torque /
+        bouligand_mc_projection) and ADMR without directly mutating admr_solver.
+        """
+        draft = draft_seed.to(device=base_state.device, dtype=base_state.dtype)
+        dx = draft - base_state
+        orig_shape = dx.shape
+        dx_2d = dx.view(1, -1) if dx.dim() == 1 else dx.reshape(-1, dx.shape[-1])
+        base_2d = base_state.view(1, -1) if base_state.dim() == 1 else base_state.reshape(-1, base_state.shape[-1])
+
+        if getattr(self, 'bouligand_mc_projection', None) is not None:
+            try:
+                dx_2d = self.bouligand_mc_projection.project_direction(base_2d, dx_2d)
+            except Exception:
+                pass
+
+        if getattr(self, 'gyrocompass', None) is not None and dx_2d.shape[-1] == base_2d.shape[-1]:
+            try:
+                love_vec = getattr(getattr(self, 'love', None), 'L', None)
+                if isinstance(love_vec, torch.Tensor) and love_vec.numel() >= dx_2d.shape[-1]:
+                    spin_2d = love_vec.detach().to(device=dx_2d.device, dtype=dx_2d.dtype).flatten()[:dx_2d.shape[-1]].unsqueeze(0)
+                else:
+                    spin_2d = base_2d
+                dx_2d = self.gyrocompass.precess_torque(dx_2d, base_2d, spin_2d)
+            except Exception:
+                pass
+
+        candidate = base_state + dx_2d.view(orig_shape)
+        if getattr(self, 'admr_solver', None) is not None and candidate.shape[-1] == self.dim:
+            try:
+                with torch.no_grad():
+                    admr_proj = self.admr_solver(candidate)
+                if isinstance(admr_proj, torch.Tensor) and admr_proj.shape == candidate.shape and torch.isfinite(admr_proj).all():
+                    candidate = 0.5 * candidate + 0.5 * admr_proj
+            except Exception:
+                pass
+        if isinstance(getattr(self, 'telemetry_state', None), dict):
+            self.telemetry_state['fractional_tag_stacker_bouligand_projected'] = True
+        return candidate
+
+    def artbreeder_stacking(
+        self,
+        state_a: torch.Tensor,
+        state_b: torch.Tensor,
+        alpha: float = 0.5,
+        gamma: float = 0.0,
+        fractional_tags: Optional[List[Dict[str, Any]]] = None,
+    ) -> torch.Tensor:
         """
         Continuous Dark Matter Superposition (Artbreeder Stacking in RP^4).
         Linearly superimposes conflicting/incommensurate signals (e.g., dyads)
         into the continuous void without mechanically gating them.
-        The prime-ladder frequencies naturally form a Moir interference pattern.
+        When fractional_tag_stacker is active with hyperbolic quotient gamma or
+        fractional_tags, routes the draft seed through ADMR / Bouligand projection
+        per Boundary Rule 4.
         """
         # Ensure dimensional alignment if necessary
         dim_a = state_a.shape[-1]
@@ -1450,7 +1512,14 @@ class UniversalOrchestrator(nn.Module):
             max_dim = max(dim_a, dim_b)
             state_a = F.pad(state_a, (0, max_dim - dim_a))
             state_b = F.pad(state_b, (0, max_dim - dim_b))
-            
+
+        if getattr(self, 'fractional_tag_stacker', None) is not None and (fractional_tags is not None or abs(float(gamma)) > 1e-4):
+            tags = fractional_tags if fractional_tags is not None else [
+                {'vector': state_b - state_a, 'u': float(alpha), 'gamma': float(gamma)}
+            ]
+            draft_seed = self.fractional_tag_stacker(state_a, tags)
+            return self._project_fractional_draft_bouligand(state_a, draft_seed)
+
         beta = 1.0 - alpha
         stacked_state = (alpha * state_a) + (beta * state_b)
         return stacked_state
@@ -1510,6 +1579,14 @@ class UniversalOrchestrator(nn.Module):
         theta_L = getattr(self, 'theta_L', 0.85)
         epsilon_drift = getattr(self, 'epsilon_drift', 0.05)
         mu_CI = getattr(self, 'mu_CI', 0.1)
+
+        # Modulate ego-death abstraction tolerance via TripsodicLedger
+        if getattr(self, 'tripsodic_ledger', None) is not None:
+            ego_limit_mod = float(self.tripsodic_ledger.get_ego_death_limit_modulator())
+            if isinstance(getattr(self, 'telemetry_state', None), dict):
+                self.telemetry_state['tripsodic_ego_death_limit_modulator'] = ego_limit_mod
+            if getattr(self, 'archetype_governor', None) is not None and hasattr(self.archetype_governor, 'abstraction'):
+                self.archetype_governor.abstraction.abstraction_limit = ego_limit_mod
         
         # 1. Core conditions (Eq 3  always checked)
         is_coherent = pas_h >= theta_L
@@ -1812,6 +1889,30 @@ class UniversalOrchestrator(nn.Module):
                 stacked_coord = self.tag_stacker.compute_composite_target(tag_weights=tag_weights, current_state=current_state)
                 if stacked_coord is not None and torch.norm(stacked_coord) > 1e-4:
                     current_state = current_state + 0.05 * stacked_coord.to(current_state.device)
+                if getattr(self, 'fractional_tag_stacker', None) is not None:
+                    frac_tags = []
+                    raw_frac = tag_weights.get('fractional_tags') if isinstance(tag_weights, dict) else None
+                    if isinstance(raw_frac, list):
+                        for entry in raw_frac:
+                            if isinstance(entry, dict) and isinstance(entry.get('vector'), torch.Tensor):
+                                frac_tags.append(entry)
+                    for t_name, t_val in tag_weights.items():
+                        if t_name == 'fractional_tags' or not isinstance(t_val, dict):
+                            continue
+                        if isinstance(t_val.get('vector'), torch.Tensor):
+                            frac_tags.append(t_val)
+                        else:
+                            sname = self.tag_stacker.sanitize_tag_name(str(t_name))
+                            if sname in self.tag_stacker.catalog_vectors:
+                                frac_tags.append({
+                                    'vector': self.tag_stacker.catalog_vectors[sname].detach(),
+                                    'u': float(t_val.get('u', t_val.get('weight', 0.0))),
+                                    'gamma': float(t_val.get('gamma', 1.0)),
+                                })
+                    if frac_tags:
+                        draft_seed = self.fractional_tag_stacker(current_state, frac_tags)
+                        projected_seed = self._project_fractional_draft_bouligand(current_state, draft_seed)
+                        current_state = 0.95 * current_state + 0.05 * projected_seed
 
             if hasattr(self, 'prime_ladder'):
                 f_primes = self.prime_ladder.frequencies.to(current_state.device)
@@ -1929,11 +2030,18 @@ class UniversalOrchestrator(nn.Module):
                 # Anomaly amplification across holes
                 current_state = current_state + 0.02 * defects * harvest_honest_jitter(current_state.shape, device=current_state.device, scaled=True)
 
-            # Lazy-init LeyLineTracker based on sequence/batch dynamics
+            # Grow-preserving LeyLineTracker resize preserving self.ley_line_metric.tracker alias
             bsz = current_state.shape[0]
-            if self.ley_line_tracker is None or self.ley_line_tracker.num_samples != bsz:
-                from src.core.ley_line_tracker import LeyLineTracker
-                self.ley_line_tracker = LeyLineTracker(num_samples=bsz, device=current_state.device)
+            if self.ley_line_tracker is None:
+                if getattr(self, 'ley_line_metric', None) is not None and getattr(self.ley_line_metric, 'tracker', None) is not None:
+                    self.ley_line_tracker = self.ley_line_metric.tracker
+                else:
+                    from src.core.ley_line_tracker import LeyLineTracker
+                    self.ley_line_tracker = LeyLineTracker(num_samples=max(32, bsz), device=current_state.device)
+            if self.ley_line_tracker.V.device != current_state.device:
+                self.ley_line_tracker = self.ley_line_tracker.to(current_state.device)
+            if bsz > self.ley_line_tracker.num_samples:
+                self.ley_line_tracker.resize_samples(bsz)
             
             # Topological Shortcuts (Skip-Jump Connections via Ley Lines)
             # 1. Update Resonance Potential V(x_i)
@@ -2225,6 +2333,7 @@ class UniversalOrchestrator(nn.Module):
                 demand=demand, 
                 transition_matrices=dummy_A, 
                 available_budget=1.0,
+                bonfire_ring=getattr(self, 'bonfire_ring', None),
                 dt=dt_step,
                 matrioshka_shells=3,
                 is_local_internal=True
@@ -2505,6 +2614,13 @@ class UniversalOrchestrator(nn.Module):
             computed_void_friction = max(zg_pressure, f_void_val * 0.5)
         void_frictions_tensor = torch.tensor([computed_void_friction], device=state_final.device)
 
+        if getattr(self, 'tripsodic_ledger', None) is not None:
+            ego_limit_mod = float(self.tripsodic_ledger.get_ego_death_limit_modulator())
+            if getattr(self, 'archetype_governor', None) is not None and hasattr(self.archetype_governor, 'abstraction'):
+                self.archetype_governor.abstraction.abstraction_limit = ego_limit_mod
+            if isinstance(getattr(self, 'telemetry_state', None), dict):
+                self.telemetry_state['tripsodic_ego_death_limit_modulator'] = ego_limit_mod
+
         arch_results = self.archetype_governor.run_archetypes(
             current_state=state_final,
             stranded_states=stranded_states,
@@ -2555,10 +2671,25 @@ class UniversalOrchestrator(nn.Module):
             state_flat_attn = state_governed
 
         # Update CALM trajectory history
-        if not hasattr(self, 'calm_trajectory_history') or self.calm_trajectory_history is None or self.calm_trajectory_history.shape[-1] != self.dim:
-            self.calm_trajectory_history = state_flat_attn.repeat(1, 8, 1).detach().clone()
+        if (
+            not hasattr(self, 'calm_trajectory_history')
+            or self.calm_trajectory_history is None
+            or self.calm_trajectory_history.dim() != 3
+            or self.calm_trajectory_history.shape[1] == 0
+            or self.calm_trajectory_history.shape[-1] != self.dim
+        ):
+            self.calm_trajectory_history = state_flat_attn.repeat(1, 8, 1).detach().clone()[:, -8:, :]
         else:
-            self.calm_trajectory_history = torch.cat([self.calm_trajectory_history[:, 1:, :], state_flat_attn.detach()], dim=1)
+            hist = self.calm_trajectory_history.to(device=state_flat_attn.device, dtype=state_flat_attn.dtype)
+            cur_b = state_flat_attn.shape[0]
+            hist_b = hist.shape[0]
+            if cur_b > hist_b:
+                tail = state_flat_attn[hist_b:] if state_flat_attn.shape[1] == 1 else state_flat_attn[hist_b:, -1:, :]
+                extra = tail.repeat(1, hist.shape[1], 1).detach()
+                hist = torch.cat([hist, extra], dim=0)
+            elif cur_b < hist_b:
+                hist = hist[:cur_b]
+            self.calm_trajectory_history = torch.cat([hist[:, 1:, :], state_flat_attn.detach()], dim=1)[:, -8:, :]
 
         # Evaluate CALM (Trajectory Momentum Monitor & Constraint Attention)
         calm_abort, calm_rho, calm_step, calm_forcing, calm_gauge, calm_constraints = self.calm(
@@ -3042,11 +3173,11 @@ class UniversalOrchestrator(nn.Module):
             arch_signals = {
                 "atrophy": float(atrophy),
                 "legibility_risk": float(getattr(self.legibility_audit, 'last_risk', 0.0)) if hasattr(self, 'legibility_audit') else 0.0,
-                "sycophancy": float(getattr(self.sycophancy_gate, 'sycophancy_score', 0.0)) if hasattr(self, 'sycophancy_gate') else 0.0,
+                "sycophancy": float(self.sycophancy_gate.last_sycophancy_score) if hasattr(self, 'sycophancy_gate') and self.sycophancy_gate is not None else 0.0,
                 "mischief": float(mischief_metrics.get('H_mischief', 0.0)) if 'mischief_metrics' in locals() and isinstance(mischief_metrics, dict) else 0.0,
                 "cycle_debt": float(cycle_debt.item()) if 'cycle_debt' in locals() and isinstance(cycle_debt, torch.Tensor) else float(cycle_debt) if 'cycle_debt' in locals() else 0.0,
                 "defects": float(len(defects)) if 'defects' in locals() and hasattr(defects, '__len__') else 0.0,
-                "anti_scaling": float(getattr(self.anti_scaling_monitor, 'scaling_entropy', 0.0)) if hasattr(self, 'anti_scaling_monitor') else 0.0
+                "anti_scaling": float(self.anti_scaling_monitor.check_paradox().get('paradox_score', 0.0)) if hasattr(self, 'anti_scaling_monitor') and self.anti_scaling_monitor is not None else 0.0
             }
             adv_signals = {
                 "pce_score": subversion_val,
@@ -3479,8 +3610,14 @@ class UniversalOrchestrator(nn.Module):
         # Check local compute affordance feelers to guard against thermal runaway and DRAM stalls
         feelers = self.probe_compute_feelers()
         effective_lr = lr
+        if getattr(self, 'tripsodic_ledger', None) is not None:
+            tripsody_lr = float(self.tripsodic_ledger.get_learning_rate_modulator())
+            cooling_scale = tripsody_lr / 0.001
+            effective_lr = effective_lr * cooling_scale
+            if isinstance(getattr(self, 'telemetry_state', None), dict):
+                self.telemetry_state['tripsodic_lr_modulator'] = tripsody_lr
         if feelers.get("thermal_spike_detected", False) or feelers.get("t_rfc_stall_detected", False):
-            effective_lr = lr * 0.5
+            effective_lr = effective_lr * 0.5
 
         from src.optimization.ricci_flow_optimizer import RicciFlowOptimizer
         hw_engine = getattr(self, 'silicon_engine', None) or getattr(self, 'sovereignty_engine', None)

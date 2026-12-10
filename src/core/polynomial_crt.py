@@ -15,6 +15,7 @@ Author: William Matthew Bryant
 Created: January 2026
 """
 
+import math
 import torch
 import torch.nn as nn
 from typing import List, Dict, Optional, Tuple, Union
@@ -69,21 +70,131 @@ class PolynomialCRT(nn.Module):
         
         self.register_buffer('recon_weights', weights)
         
-        # Fixed-point Scaling: 16-bit
+        # Fixed-point Scaling: 16-bit base limb (extensible to 128-bit / 256-bit multi-limb FFT-CRT)
         self.scaling_factor = 2**16
+        self.wide_coprime_moduli = (65521, 65537, 65539, 65543, 65551, 65557, 65563, 65579)
+
+    def fft_convolve_limbs(
+        self,
+        a_limbs: torch.Tensor,
+        b_limbs: torch.Tensor,
+        base_bits: int = 16,
+    ) -> torch.Tensor:
+        """
+        Bit-exact multi-limb polynomial/state convolution via float64 Parseval-unitary
+        rfft/irfft (Schönhage-Strassen / RNS-limb hybrid).
+
+        Args:
+            a_limbs: [..., L] integer-valued limbs in base 2**base_bits
+            b_limbs: [..., L] integer-valued limbs in base 2**base_bits
+            base_bits: bits per limb (<= 16 keeps max sum N * 2^32 << 2^53 float64 mantissa)
+
+        Returns:
+            conv_limbs: [..., L] carry-propagated limbs in base 2**base_bits (float64)
+        """
+        base = float(1 << int(base_bits))
+        L = a_limbs.shape[-1]
+        n_fft = 1
+        while n_fft < (2 * L):
+            n_fft *= 2
+        a64 = a_limbs.to(torch.float64)
+        b64 = b_limbs.to(torch.float64)
+        # Scale by sqrt(n_fft) when using norm='ortho' so convolution matches exact integer product
+        fa = torch.fft.rfft(a64, n=n_fft, dim=-1, norm="ortho")
+        fb = torch.fft.rfft(b64, n=n_fft, dim=-1, norm="ortho")
+        prod = torch.fft.irfft(fa * fb, n=n_fft, dim=-1, norm="ortho") * math.sqrt(float(n_fft))
+        rounded = torch.round(prod[..., :L])
+
+        # Carry propagation across limbs
+        out = torch.zeros_like(rounded, dtype=torch.float64)
+        carry = torch.zeros(rounded.shape[:-1], dtype=torch.float64, device=rounded.device)
+        for idx in range(L):
+            val = rounded[..., idx] + carry
+            carry = torch.floor(val / base)
+            out[..., idx] = val - carry * base
+        return out
+
+    def extended_precision_fft_crt_reconstruction(
+        self,
+        residue_distributions: torch.Tensor,
+        trust_scalars: Optional[torch.Tensor] = None,
+        veto_mask: Optional[torch.Tensor] = None,
+        target_bits: int = 128,
+        base_bits: int = 16,
+    ) -> torch.Tensor:
+        """
+        Multi-limb RNS-CRT + float64 FFT/IFFT reconstruction spanning 64-bit to 256-bit
+        effective dynamic range without int64 overflow or float32 mantissa collapse.
+        """
+        num_limbs = max(2, int(math.ceil(int(target_bits) / int(base_bits))))
+        base = float(1 << int(base_bits))
+        k_in = residue_distributions.shape[1]
+        weights = self.recon_weights
+        if weights.shape[0] != k_in:
+            if weights.shape[0] > k_in:
+                weights = weights[:k_in]
+            else:
+                pad = torch.full((k_in - weights.shape[0],), float(weights.mean().item()), device=weights.device, dtype=weights.dtype)
+                weights = torch.cat([weights, pad])
+        w_eff = weights.view(1, k_in).to(device=residue_distributions.device, dtype=torch.float64)
+        if trust_scalars is not None:
+            ts = trust_scalars.to(device=residue_distributions.device, dtype=torch.float64)
+            if ts.shape[-1] > k_in:
+                ts = ts[..., :k_in]
+            elif ts.shape[-1] < k_in:
+                pad_ts = ts.mean(dim=-1, keepdim=True).repeat(1, k_in - ts.shape[-1])
+                ts = torch.cat([ts, pad_ts], dim=-1)
+            w_eff = w_eff * ts
+        if veto_mask is not None:
+            vm = (~veto_mask.bool()).to(torch.float64)
+            if vm.shape[-1] > k_in:
+                vm = vm[..., :k_in]
+            elif vm.shape[-1] < k_in:
+                pad_v = torch.ones((vm.shape[0], k_in - vm.shape[-1]), dtype=torch.float64, device=vm.device)
+                vm = torch.cat([vm, pad_v], dim=-1)
+            w_eff = w_eff * vm
+
+        # Decompose residues and weights into multi-limb base-2^16 representations
+        r64 = residue_distributions.to(torch.float64)
+        signs = torch.sign(r64)
+        mag = torch.abs(r64)
+        r_limbs = torch.zeros((*r64.shape, num_limbs), dtype=torch.float64, device=r64.device)
+        w_limbs = torch.zeros((*w_eff.shape, num_limbs), dtype=torch.float64, device=r64.device)
+        rem_r = mag * (base ** (num_limbs // 2))
+        rem_w = torch.abs(w_eff) * (base ** (num_limbs // 2))
+        for l_idx in range(num_limbs):
+            r_limbs[..., l_idx] = torch.fmod(torch.floor(rem_r), base)
+            rem_r = torch.floor(rem_r / base)
+            w_limbs[..., l_idx] = torch.fmod(torch.floor(rem_w), base)
+            rem_w = torch.floor(rem_w / base)
+
+        prod_limbs = self.fft_convolve_limbs(r_limbs, w_limbs.unsqueeze(2).expand_as(r_limbs), base_bits=base_bits)
+        # Recombine weighted limbs across K functionals in float64 before returning float64/32
+        powers = torch.tensor([base ** (i - (num_limbs // 2) * 2) for i in range(num_limbs)], dtype=torch.float64, device=r64.device)
+        # Match scaling from dual half-shift: normalize by base**(num_limbs // 2)
+        powers = torch.tensor([base ** (i - num_limbs) for i in range(num_limbs)], dtype=torch.float64, device=r64.device)
+        signed_val = torch.sum(prod_limbs * powers, dim=-1) * signs
+        return torch.sum(signed_val, dim=1).to(residue_distributions.dtype)
 
     def fixed_point_reconstruction(
         self,
         residue_distributions: torch.Tensor,
         trust_scalars: Optional[torch.Tensor] = None,
-        veto_mask: Optional[torch.Tensor] = None
+        veto_mask: Optional[torch.Tensor] = None,
+        precision_bits: int = 16,
     ) -> torch.Tensor:
         """
-        Algebraically exact CRT reconstruction using 16-bit fixed-point arithmetic.
-        
-        Maps residues to int64 lattice, solves for unique reconstruction,
-        and scales back to float.
+        Algebraically exact CRT reconstruction.
+        Uses 16-bit int64 lattice by default, or delegates to multi-limb FFT-CRT
+        when precision_bits >= 64 (spanning 64-bit to 256-bit dynamic range).
         """
+        if int(precision_bits) >= 64:
+            return self.extended_precision_fft_crt_reconstruction(
+                residue_distributions,
+                trust_scalars=trust_scalars,
+                veto_mask=veto_mask,
+                target_bits=int(precision_bits),
+            )
         batch_size = residue_distributions.shape[0]
         device = residue_distributions.device
         

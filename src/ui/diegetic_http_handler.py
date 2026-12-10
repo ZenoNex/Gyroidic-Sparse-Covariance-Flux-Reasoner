@@ -166,7 +166,8 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 force_reload = query.get('force', ['false'])[0].lower() in ('true', '1')
 
                 try:
-                    graph_mgr = getattr(_backend_attr("ENGINE"), 'graph_manager', None)
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    graph_mgr = getattr(eng, 'graph_manager', None) if eng is not None else None
                     if not graph_mgr:
                         try:
                             import sys
@@ -179,8 +180,8 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     if not graph_mgr:
                         from src.topology.embedding_graph import GyroidicGraphManager
                         graph_mgr = GyroidicGraphManager(data_dir=_backend_attr("ENCODING_DIR"), dim=256)
-                        if _backend_attr("ENGINE"):
-                            _backend_attr("ENGINE").graph_manager = graph_mgr
+                        if eng is not None:
+                            eng.graph_manager = graph_mgr
 
                     t_graph_start = time.time()
                     # Serve cached graph structure if sufficient nodes exist for requested limit, unless forced
@@ -232,19 +233,20 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     elapsed_ms = (time.time() - t_graph_start) * 1000.0
                     print(f"[GRAPH] Served {len(graph_data.get('nodes', []))} nodes, {len(graph_data.get('links', []))} links in {elapsed_ms:.2f}ms (procedural={is_procedural}, cached={has_sufficient_nodes})")
 
-                    f_inst = getattr(_backend_attr("ENGINE"), 'fossilizer', None) if _backend_attr("ENGINE") else None
-                    total_idx = len(getattr(f_inst, 'fossil_index', {})) if f_inst else len(getattr(graph_mgr, 'nodes', []))
+                    f_inst = getattr(eng, 'fossilizer', None) if eng is not None else None
+                    total_idx = len(getattr(f_inst, 'fossil_index', {}) or {}) if f_inst is not None else len(getattr(graph_mgr, 'nodes', []))
                     graph_data["total_index"] = total_idx
                     graph_data["cached"] = not force_reload and has_sufficient_nodes
                     graph_data["procedural_mode"] = is_procedural
                     self._send_json(graph_data)
                 except Exception as e:
-                    f_inst = getattr(_backend_attr("ENGINE"), 'fossilizer', None) if _backend_attr("ENGINE") else None
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    f_inst = getattr(eng, 'fossilizer', None) if eng is not None else None
                     self._send_json({
                         "nodes": [],
                         "links": [],
                         "error": str(e),
-                        "total_index": len(getattr(f_inst, 'fossil_index', {})) if f_inst else 0,
+                        "total_index": len(getattr(f_inst, 'fossil_index', {}) or {}) if f_inst is not None else 0,
                         "cached": False
                     })
                 return
@@ -256,21 +258,15 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     self._send_json({"status": "error", "message": str(e)})
                 return
             elif base_path == '/api/index_size':
-                f_inst = getattr(_backend_attr("ENGINE"), 'fossilizer', None) if _backend_attr("ENGINE") else None
-                size = len(getattr(f_inst, 'fossil_index', {})) if f_inst else 0
+                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                f_inst = getattr(eng, 'fossilizer', None) if eng is not None else None
+                size = len(getattr(f_inst, 'fossil_index', {}) or {}) if f_inst is not None else 0
                 self._send_json({"total_index": size})
                 return
             elif base_path == '/api/progress':
                 try:
-                    engine_inst = _backend_attr("ENGINE")
-                    if not engine_inst:
-                        try:
-                            import hybrid_backend
-                            if hybrid_backend.AI_SYSTEM and hasattr(hybrid_backend.AI_SYSTEM, 'engine') and hybrid_backend.AI_SYSTEM.engine:
-                                engine_inst = hybrid_backend.AI_SYSTEM.engine
-                        except Exception:
-                            pass
-                    prog = engine_inst.get_generation_progress() if engine_inst else {"is_generating": False}
+                    engine_inst = _resolve_live_engine(_backend_attr("ENGINE"))
+                    prog = engine_inst.get_generation_progress() if (engine_inst is not None and hasattr(engine_inst, 'get_generation_progress')) else {"is_generating": False}
                     self._send_json({"status": "ok", "progress": prog})
                 except Exception as e:
                     self._send_error_json(str(e), 500)
@@ -297,8 +293,11 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
             elif base_path == '/api/tags':
                 try:
                     summary = {}
-                    if _backend_attr("ENGINE") and hasattr(_backend_attr("ENGINE"), 'archetypal_governor') and hasattr(_backend_attr("ENGINE").archetypal_governor, 'tag_stacker'):
-                        summary = _backend_attr("ENGINE").archetypal_governor.tag_stacker.get_catalog_summary()
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    gov = getattr(eng, 'archetypal_governor', None) if eng is not None else None
+                    tag_stacker = getattr(gov, 'tag_stacker', None) if gov is not None else None
+                    if tag_stacker is not None and hasattr(tag_stacker, 'get_catalog_summary'):
+                        summary = tag_stacker.get_catalog_summary()
                     default_tags = ["quantum_gravity", "birkhoff_cone", "hyperbolic_curvature", "science_gw190521", "voynich_f67r", "leylines_flux"]
                     for d_tag in default_tags:
                         if d_tag not in summary:
@@ -306,14 +305,16 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
 
                     # Gather public domain tags from Graph Manager and Voxelboxter under Structural Honesty
                     pd_tags = set(["public_domain", "structural_honesty", "anti_counterfactual"])
-                    if _backend_attr("ENGINE") and hasattr(_backend_attr("ENGINE"), 'graph_manager') and _backend_attr("ENGINE").graph_manager:
-                        for n in getattr(_backend_attr("ENGINE").graph_manager, 'nodes', []):
+                    gm = getattr(eng, 'graph_manager', None) if eng is not None else None
+                    if gm is not None:
+                        for n in getattr(gm, 'nodes', []):
                             for p in getattr(n, 'public_domain_tags', []):
                                 pd_tags.add(p)
                                 if p not in summary:
                                     summary[p] = {"admissibility": True, "norm": 1.0, "is_public_domain": True}
-                    if _backend_attr("ENGINE") and hasattr(_backend_attr("ENGINE"), '_voxelboxter_vocal_bridge') and _backend_attr("ENGINE")._voxelboxter_vocal_bridge:
-                        for p in _backend_attr("ENGINE")._voxelboxter_vocal_bridge.get_public_domain_tags():
+                    vb_bridge = getattr(eng, '_voxelboxter_vocal_bridge', None) if eng is not None else None
+                    if vb_bridge is not None and hasattr(vb_bridge, 'get_public_domain_tags'):
+                        for p in vb_bridge.get_public_domain_tags():
                             pd_tags.add(p)
                             if p not in summary:
                                 summary[p] = {"admissibility": True, "norm": 1.0, "is_public_domain": True}
@@ -329,7 +330,7 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 return
             elif base_path == '/api/learned_names':
                 try:
-                    eng = _backend_attr("ENGINE")
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
                     if eng is not None and hasattr(eng, "list_learned_names"):
                         learned = eng.list_learned_names()
                     else:
@@ -340,10 +341,13 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 return
             elif base_path == '/api/rss/feeds':
                 try:
-                    feeds = _backend_attr("ENGINE").investor_ingestor.get_user_feeds() if hasattr(_backend_attr("ENGINE"), 'investor_ingestor') else []
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    inv_ing = getattr(eng, 'investor_ingestor', None) if eng is not None else None
+                    feeds = inv_ing.get_user_feeds() if (inv_ing is not None and hasattr(inv_ing, 'get_user_feeds')) else []
                     current_hunger = 0.0
-                    if hasattr(_backend_attr("ENGINE"), 'valence_drive') and hasattr(_backend_attr("ENGINE").valence_drive, 'get_metrics'):
-                        current_hunger = _backend_attr("ENGINE").valence_drive.get_metrics().get('current_hunger_drive', 0.0)
+                    v_drive = getattr(eng, 'valence_drive', None) if eng is not None else None
+                    if v_drive is not None and hasattr(v_drive, 'get_metrics'):
+                        current_hunger = v_drive.get_metrics().get('current_hunger_drive', 0.0)
                     self._send_json({
                         "status": "ok",
                         "feeds": feeds,
@@ -377,20 +381,41 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
             elif base_path == '/api/state':
                 try:
                     love_val = 0.0
+                    pas_val = 0.0
+                    pas_h_val = 0.0
                     surgery_state = "IDLE"
                     regime = "goo"
-                    if _backend_attr("ENGINE"):
-                        if hasattr(_backend_attr("ENGINE"), 'config'):
-                            regime = _backend_attr("ENGINE").config.get('regime', 'goo')
-                        if hasattr(_backend_attr("ENGINE"), 'love_vector'):
-                            love_val = float(torch.norm(_backend_attr("ENGINE").love_vector.L).item())
-                        if hasattr(_backend_attr("ENGINE"), 'calm_diagnostics'):
-                            surgery_state = _backend_attr("ENGINE").calm_diagnostics.get("trajectory_status", "IDLE")
-                        elif hasattr(_backend_attr("ENGINE"), 'meta_state'):
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    if eng is not None:
+                        cfg = getattr(eng, 'config', None)
+                        if isinstance(cfg, dict):
+                            regime = cfg.get('regime', 'goo')
+                        lv = getattr(eng, 'love_vector', None)
+                        if lv is not None and getattr(lv, 'L', None) is not None:
+                            love_val = float(torch.norm(lv.L).item())
+                        cd = getattr(eng, 'calm_diagnostics', None)
+                        if isinstance(cd, dict):
+                            surgery_state = cd.get("trajectory_status", "IDLE")
+                        elif getattr(eng, 'meta_state', None) is not None:
                             surgery_state = "ACTIVE"
+                        raw_pas = getattr(eng, 'last_pas', None)
+                        raw_pas_h = getattr(eng, 'last_pas_h', raw_pas)
+                        if raw_pas is not None:
+                            try:
+                                pas_val = float(raw_pas)
+                            except (TypeError, ValueError):
+                                pas_val = 0.0
+                        if raw_pas_h is not None:
+                            try:
+                                pas_h_val = float(raw_pas_h)
+                            except (TypeError, ValueError):
+                                pas_h_val = pas_val
                     self._send_json({
                         "status": "ok",
                         "love_invariant": round(love_val, 3),
+                        "pas": round(pas_val, 4),
+                        "pas_h": round(pas_h_val, 4),
+                        "pusafiliacrimonto_bins": 137,
                         "surgery_indicator": surgery_state,
                         "regime": regime
                     })
@@ -400,11 +425,15 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
             elif base_path == '/api/bulletin_board':
                 try:
                     bb_data = {}
-                    if _backend_attr("ENGINE"):
-                        if hasattr(_backend_attr("ENGINE"), 'orchestrator') and hasattr(_backend_attr("ENGINE").orchestrator, 'bulletin_board'):
-                            bb_data = _backend_attr("ENGINE").orchestrator.bulletin_board.read_metrics()
-                        elif hasattr(_backend_attr("ENGINE"), 'bulletin_board'):
-                            bb_data = _backend_attr("ENGINE").bulletin_board.read_metrics()
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    if eng is not None:
+                        orch = getattr(eng, 'orchestrator', None)
+                        orch_bb = getattr(orch, 'bulletin_board', None) if orch is not None else None
+                        eng_bb = getattr(eng, 'bulletin_board', None)
+                        if orch_bb is not None and hasattr(orch_bb, 'read_metrics'):
+                            bb_data = orch_bb.read_metrics()
+                        elif eng_bb is not None and hasattr(eng_bb, 'read_metrics'):
+                            bb_data = eng_bb.read_metrics()
                     self._send_json({
                         "status": "ok",
                         "metrics": bb_data
@@ -492,10 +521,12 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 return
             
             elif base_path == '/api/training_status':
-                if _backend_attr("ENGINE") and hasattr(_backend_attr("ENGINE"), 'training_manager') and _backend_attr("ENGINE").training_manager is not None:
-                    self._send_json(_backend_attr("ENGINE").training_manager.get_status())
+                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                tm = getattr(eng, 'training_manager', None) if eng is not None else None
+                if tm is not None:
+                    self._send_json(tm.get_status())
                 else:
-                    self._send_json(_backend_attr("TRAINING_STATE"))
+                    self._send_json(_backend_attr("TRAINING_STATE") or {"active": False, "progress": 0, "log": []})
                 return
             
             elif base_path in ('/api/security/creator_status', '/api/security/node_account_status'):
@@ -731,8 +762,9 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     except Exception:
                         pass
                         
-                    if _backend_attr("ENGINE") and hasattr(_backend_attr("ENGINE"), 'bonfire') and _backend_attr("ENGINE").bonfire is not None:
-                        bf = _backend_attr("ENGINE").bonfire
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    bf = getattr(eng, 'bonfire', None) if eng is not None else None
+                    if bf is not None:
                         status_data["node_id"] = getattr(bf, 'node_id', "engine_node")
                         status_data["local_url"] = getattr(bf, 'local_url', "http://localhost:8080")
                         status_data["peers"] = list(getattr(bf, 'peers', []))
@@ -745,8 +777,8 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                         status_data["peer_predictions"] = dict(getattr(bf, 'peer_predictions', {}))
                         status_data["peer_penalty_debts"] = dict(getattr(bf, 'peer_penalty_debts', {}))
                         
-                    if _backend_attr("ENGINE") and hasattr(_backend_attr("ENGINE"), 'bonfire_nomadic_ring') and _backend_attr("ENGINE").bonfire_nomadic_ring is not None:
-                        ring = _backend_attr("ENGINE").bonfire_nomadic_ring
+                    ring = getattr(eng, 'bonfire_nomadic_ring', None) if eng is not None else None
+                    if ring is not None:
                         status_data["nomadic_ring"]["active"] = True
                         status_data["nomadic_ring"]["contract_id"] = getattr(ring, 'contract_id', "bonfire_nomadic_ring")
                         if hasattr(ring, 'embedding_engine') and ring.embedding_engine is not None:
@@ -761,9 +793,8 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                             
                     # Construct detailed peer list
                     all_peers = set(status_data["peers"])
-                    if _backend_attr("ENGINE") and hasattr(_backend_attr("ENGINE"), 'bonfire_nomadic_ring') and _backend_attr("ENGINE").bonfire_nomadic_ring is not None:
-                        if hasattr(_backend_attr("ENGINE").bonfire_nomadic_ring, 'peer_allocations'):
-                            all_peers.update(_backend_attr("ENGINE").bonfire_nomadic_ring.peer_allocations.keys())
+                    if ring is not None and hasattr(ring, 'peer_allocations'):
+                        all_peers.update(ring.peer_allocations.keys())
                     if not all_peers and status_data["peers"]:
                         all_peers = set(status_data["peers"])
                     if not all_peers:
@@ -773,8 +804,8 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     for p in all_peers:
                         is_healthy = p in status_data["healthy_peers"] or "localhost" in str(p)
                         k_alloc = 0.5
-                        if _backend_attr("ENGINE") and hasattr(_backend_attr("ENGINE"), 'bonfire_nomadic_ring') and _backend_attr("ENGINE").bonfire_nomadic_ring is not None:
-                            k_alloc = getattr(_backend_attr("ENGINE").bonfire_nomadic_ring, 'peer_allocations', {}).get(p, 0.5)
+                        if ring is not None:
+                            k_alloc = getattr(ring, 'peer_allocations', {}).get(p, 0.5)
                         peer_details.append({
                             "address": str(p),
                             "ping_ms": 12 + (abs(hash(str(p))) % 15),
@@ -844,8 +875,9 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
 
             elif base_path == '/api/benchmark/status':
                 try:
-                    live_benchmarks = getattr(_backend_attr("ENGINE"), '_last_live_benchmarks', {}) if ('ENGINE' in globals() and _backend_attr("ENGINE") is not None) else {}
-                    suite_results = getattr(_backend_attr("ENGINE"), '_last_suite_results', {}) if ('ENGINE' in globals() and _backend_attr("ENGINE") is not None) else {}
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    live_benchmarks = getattr(eng, '_last_live_benchmarks', {}) if eng is not None else {}
+                    suite_results = getattr(eng, '_last_suite_results', {}) if eng is not None else {}
                     self._send_json({
                         "status": "ok",
                         "live_benchmarks": live_benchmarks,
@@ -858,7 +890,8 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
 
             elif base_path == '/api/memory_systems':
                 try:
-                    mem_telemetry = _backend_attr("ENGINE").get_unified_memory_telemetry() if ('ENGINE' in globals() and _backend_attr("ENGINE") is not None and hasattr(_backend_attr("ENGINE"), 'get_unified_memory_telemetry')) else {}
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    mem_telemetry = eng.get_unified_memory_telemetry() if (eng is not None and hasattr(eng, 'get_unified_memory_telemetry')) else {}
                     self._send_json({
                         "status": "ok",
                         "memory_telemetry": mem_telemetry,
@@ -1035,15 +1068,17 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                             
                             # Entangle into the isolated association systems (DataAssociationLayer & DyadFossilizer)
                             association_report = "Semantic manifold projected."
-                            if _backend_attr("ENGINE") is not None:
+                            eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                            if eng is not None:
                                 try:
                                     # Create semantic link dyad: ASSOCIATE: <source_concept> <-> <text>
                                     assoc_text = f"ASSOCIATE: {source_concept} <-> {raw_text[:500]}"
-                                    seed = _backend_attr("ENGINE").meta_state.detach() if hasattr(_backend_attr("ENGINE"), 'meta_state') else None
-                                    if hasattr(_backend_attr("ENGINE"), '_handle_association_learning'):
-                                        association_report = _backend_attr("ENGINE")._handle_association_learning(assoc_text, fingerprint=None, seed_state=seed)
-                                    elif hasattr(_backend_attr("ENGINE"), '_handle_dyad_ingestion'):
-                                        association_report = _backend_attr("ENGINE")._handle_dyad_ingestion(assoc_text, fingerprint=None, seed_state=seed)
+                                    meta_st = getattr(eng, 'meta_state', None)
+                                    seed = meta_st.detach() if isinstance(meta_st, torch.Tensor) else None
+                                    if hasattr(eng, '_handle_association_learning'):
+                                        association_report = eng._handle_association_learning(assoc_text, fingerprint=None, seed_state=seed)
+                                    elif hasattr(eng, '_handle_dyad_ingestion'):
+                                        association_report = eng._handle_dyad_ingestion(assoc_text, fingerprint=None, seed_state=seed)
                                     ui_summary["association_report"] = association_report
                                     print(f"[SEMANTIC_LINKER] Connected non-link non-API text into association systems: {association_report}", flush=True)
                                 except Exception as a_err:
@@ -1169,8 +1204,12 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                            f"has_tags={tag_weights is not None} | "
                            f"has_topology={universal_topology is not None}")
                     print(" Starting ENGINE.process_input...")
- 
-                    response_data = _backend_attr("ENGINE").process_input(
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    if eng is None or not hasattr(eng, 'process_input'):
+                        self._send_error_json("Engine unavailable", 503)
+                        return
+
+                    response_data = eng.process_input(
                         user_text,
                         fingerprint=fingerprint,
                         audio_dyad=audio_dyad,
@@ -1222,7 +1261,12 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                           f"has_fp={fingerprint is not None} | has_audio={audio_dyad is not None} | "
                           f"has_video={video_dyad_b64 is not None} | has_voynich={voynich_token is not None}")
                     
-                    response_data = _backend_attr("ENGINE").process_input(
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    if eng is None or not hasattr(eng, 'process_input'):
+                        self._send_error_json("Engine unavailable", 503)
+                        return
+
+                    response_data = eng.process_input(
                         association_command,
                         fingerprint=fingerprint,
                         audio_dyad=audio_dyad,
@@ -1231,7 +1275,8 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                         commutativity=commutativity,
                         voynich_token=voynich_token
                     )
-                    _backend_attr("ENGINE").save_state()
+                    if hasattr(eng, 'save_state'):
+                        eng.save_state()
                     
                     # Ensure response is consistent
                     if not isinstance(response_data, dict):
@@ -1273,6 +1318,11 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                         self._send_error_json("Missing description")
                         return
 
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    if eng is None or not hasattr(eng, 'process_input'):
+                        self._send_error_json("Engine unavailable", 503)
+                        return
+
                     # Process fingerprint
                     if fingerprint_list:
                         # Ensure it's a list of floats
@@ -1299,11 +1349,14 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                             )
                             
                             # Get text embedding from Engine
-                            text_tensor = _backend_attr("ENGINE")._text_to_tensor(description)
-                            
-                            # Fossilize
-                            fossil_path = _backend_attr("ENGINE").fossilizer.fossilize(dyad, text_tensor, seed_state=_backend_attr("ENGINE").meta_state)
-                            print(f" Dyad fossilized at: {fossil_path}")
+                            fossilizer = getattr(eng, 'fossilizer', None)
+                            if hasattr(eng, '_text_to_tensor') and fossilizer is not None:
+                                text_tensor = eng._text_to_tensor(description)
+                                # Fossilize
+                                fossil_path = fossilizer.fossilize(dyad, text_tensor, seed_state=getattr(eng, 'meta_state', None))
+                                print(f" Dyad fossilized at: {fossil_path}")
+                            else:
+                                fossil_path = "memory_only"
                             
                         except Exception as e:
                             print(f" Fossilization failed, continuing with memory-only ingest: {e}")
@@ -1313,19 +1366,7 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
 
                     # Process in Engine
                     ingest_command = f"INGEST_DYAD: {description}"
-                    # Pass fingerprint to process_input via some mechanism?
-                    # The current process_input signature might not support side-channel data easily
-                    # unless we modify it or the Engine stores it temporarily.
-                    # Looking at _generate_dyad_aware_response, it accepts a fingerprint argument.
-                    # But process_input likely calls it.
-                    # Let's assume process_input can handle it or we update state directly.
-                    
-                    # For now, we'll rely on the text command trigger. 
-                    # If process_input supports **kwargs, we could pass it.
-                    # Let's check process_input signature if possible, but I can't see it now.
-                    # I will assume standard string interface for now, keeping fossilization as the "Side Channel"
-                    
-                    response_data = _backend_attr("ENGINE").process_input(ingest_command)
+                    response_data = eng.process_input(ingest_command)
                     
                     # Augment response with fossil info
                     if isinstance(response_data, dict):
@@ -1361,29 +1402,46 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                         self._send_error_json(f"World path not found: {world_path}")
                         return
                     
-                    pipeline = MinecraftIngestionPipeline(_backend_attr("ENGINE").codec.config, _backend_attr("ENGINE").poly_config)
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    if eng is None:
+                        self._send_error_json("Engine unavailable", 503)
+                        return
+
+                    codec_cfg = getattr(getattr(eng, 'codec', None), 'config', None)
+                    poly_cfg = getattr(eng, 'poly_config', None)
+                    if codec_cfg is None or poly_cfg is None:
+                        self._send_error_json("Engine codec or poly_config unavailable", 503)
+                        return
+
+                    pipeline = MinecraftIngestionPipeline(codec_cfg, poly_cfg)
                     results = pipeline.ingest_minecraft_world(world_path, max_chunks=max_chunks)
                     
+                    eng_dim = getattr(eng, 'dim', 64)
+                    eng_device = getattr(eng, 'device', torch.device('cpu'))
+                    meta_state = getattr(eng, 'meta_state', None)
+
                     # Feed the spatial and script residues into the active engine state
-                    if results["combined_residue"] is not None:
+                    if results["combined_residue"] is not None and isinstance(meta_state, torch.Tensor):
                         with torch.no_grad():
                             # Project [K, n, n] residue to [1, dim]
                             flat_res = results["combined_residue"].flatten()
-                            if flat_res.numel() > _backend_attr("ENGINE").dim:
-                                res_projected = flat_res[:_backend_attr("ENGINE").dim].unsqueeze(0).to(_backend_attr("ENGINE").device)
+                            if flat_res.numel() > eng_dim:
+                                res_projected = flat_res[:eng_dim].unsqueeze(0).to(eng_device)
                             else:
-                                res_projected = F.pad(flat_res, (0, _backend_attr("ENGINE").dim - flat_res.numel())).unsqueeze(0).to(_backend_attr("ENGINE").device)
+                                res_projected = F.pad(flat_res, (0, eng_dim - flat_res.numel())).unsqueeze(0).to(eng_device)
                             
-                            _backend_attr("ENGINE").meta_state.copy_(_backend_attr("ENGINE").meta_state + 0.1 * res_projected)
+                            meta_state.copy_(meta_state + 0.1 * res_projected)
                             
                             # Update Zeitgeist Router index if active to warp Mandelbulb visual parameters
-                            if _backend_attr("ENGINE").zeitgeist_router is not None and _backend_attr("ENGINE")._zeitgeist_state is not None:
-                                M = len(_backend_attr("ENGINE")._zeitgeist_state.moduli)
+                            z_router = getattr(eng, 'zeitgeist_router', None)
+                            z_state = getattr(eng, '_zeitgeist_state', None)
+                            if z_router is not None and z_state is not None:
+                                M = len(z_state.moduli)
                                 new_alpha_diag = torch.abs(results["combined_residue"].mean(dim=(-1, -2)))
-                                for i, p_i in enumerate(_backend_attr("ENGINE")._zeitgeist_state.moduli):
+                                for i, p_i in enumerate(z_state.moduli):
                                     new_alpha_diag[i] = new_alpha_diag[i].item() % p_i
                                 
-                                alpha_tensor = torch.zeros((M, M), device=_backend_attr("ENGINE").device)
+                                alpha_tensor = torch.zeros((M, M), device=eng_device)
                                 r_col = new_alpha_diag.unsqueeze(1)
                                 r_row = new_alpha_diag.unsqueeze(0)
                                 alpha_tensor = 0.5 * (r_col + r_row)
@@ -1393,7 +1451,7 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                                 if results["noncommutativity_curvature"] > 0.4:
                                     braid_word = [1, -2, 1]
                                     
-                                _backend_attr("ENGINE")._zeitgeist_state = _backend_attr("ENGINE")._zeitgeist_state.switched(
+                                eng._zeitgeist_state = z_state.switched(
                                     new_alpha_tensor=alpha_tensor.cpu(),
                                     new_level=min(5, int(results["noncommutativity_curvature"] * 5)),
                                     mode='grazing' if results["noncommutativity_curvature"] > 0.2 else 'interior',
@@ -1401,14 +1459,16 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                                     new_cs_phase=float(results["commutativity_gap"])
                                 )
                                 
-                    _backend_attr("ENGINE").save_state()
+                    if hasattr(eng, 'save_state'):
+                        eng.save_state()
                     
                     # Convert Tensor in results to list for serialization
                     if isinstance(results.get("combined_residue"), torch.Tensor):
                         results["combined_residue"] = results["combined_residue"].tolist()
                         
-                    if _backend_attr("ENGINE")._zeitgeist_state is not None:
-                        results["zeitgeist_state"] = _backend_attr("ENGINE")._zeitgeist_state.to_dict()
+                    z_state_out = getattr(eng, '_zeitgeist_state', None)
+                    if z_state_out is not None:
+                        results["zeitgeist_state"] = z_state_out.to_dict()
                         
                     results["success"] = True
                     self._send_json(results)
@@ -1451,30 +1511,43 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                         self._send_error_json("Invalid splat file path")
                         return
                         
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    if eng is None:
+                        self._send_error_json("Engine unavailable", 503)
+                        return
+
+                    poly_cfg = getattr(eng, 'poly_config', None)
+                    target_dim = getattr(poly_cfg, 'n', 4)
+                    eng_device = getattr(eng, 'device', torch.device('cpu'))
+                    dev_type = eng_device.type if hasattr(eng_device, 'type') else str(eng_device)
+
                     from src.data.gltf_splat_ingestor import GltfSplatIngestionPipeline
-                    ingestor = GltfSplatIngestionPipeline(target_dim=_backend_attr("ENGINE").poly_config.n, device=_backend_attr("ENGINE").device.type)
+                    ingestor = GltfSplatIngestionPipeline(target_dim=target_dim, device=dev_type)
                     
                     # Process and project splat
                     topological_states = ingestor.process_splat_file(file_path)
                     
-                    if hasattr(_backend_attr("ENGINE"), 'skeleton_harness'):
+                    skeleton_harness = getattr(eng, 'skeleton_harness', None)
+                    if skeleton_harness is not None:
                         print(f"[HARNESS] Intercepting raw splat topology from {os.path.basename(file_path)}...")
-                        topological_states = _backend_attr("ENGINE").skeleton_harness(topological_states)
+                        topological_states = skeleton_harness(topological_states)
                         # Register the ingested rig into the Ganbreeder tag stacker
                         tag_name = os.path.basename(file_path).split('.')[0]
                         # Use the mean state as the archetype coordinate for the catalog
-                        _backend_attr("ENGINE").skeleton_harness.register_tag_coordinate(tag_name, topological_states.mean(dim=0))
+                        skeleton_harness.register_tag_coordinate(tag_name, topological_states.mean(dim=0))
                     
                     # Commit to manifold
-                    for i in range(topological_states.shape[0]):
-                        state = topological_states[i].unsqueeze(0)
-                        _backend_attr("ENGINE").force_ingest_state(
-                            state=state,
-                            label=f"Splat Fragment {i} from {os.path.basename(file_path)}",
-                            tags=["3d", "splat", "gltf"]
-                        )
+                    if hasattr(eng, 'force_ingest_state'):
+                        for i in range(topological_states.shape[0]):
+                            state = topological_states[i].unsqueeze(0)
+                            eng.force_ingest_state(
+                                state=state,
+                                label=f"Splat Fragment {i} from {os.path.basename(file_path)}",
+                                tags=["3d", "splat", "gltf"]
+                            )
                         
-                    _backend_attr("ENGINE").save_state()
+                    if hasattr(eng, 'save_state'):
+                        eng.save_state()
                     self._send_json({"status": "ok", "message": f"Successfully ingested {topological_states.shape[0]} residue states from GLTF Splat."})
                 except Exception as e:
                     import traceback
@@ -1514,13 +1587,14 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     )
                     
                     fossilized_count = 0
-                    if convs and _backend_attr("ENGINE"):
-                        ci = SovereignConversationalIngestor(engine=_backend_attr("ENGINE"), fossilizer=getattr(_backend_attr("ENGINE"), 'fossilizer', None))
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    if convs and eng is not None:
+                        ci = SovereignConversationalIngestor(engine=eng, fossilizer=getattr(eng, 'fossilizer', None))
                         ci.ingest_batch(convs)
                         fossilized_count = len(convs)
-                        if hasattr(_backend_attr("ENGINE"), 'save_state'):
+                        if hasattr(eng, 'save_state'):
                             try:
-                                _backend_attr("ENGINE").save_state()
+                                eng.save_state()
                             except Exception:
                                 pass
 
@@ -1583,13 +1657,14 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                                 
                                 # Create associations if requested
                                 associations_created = 0
-                                if options.get('create_associations', True):
+                                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                                if options.get('create_associations', True) and eng is not None and hasattr(eng, 'process_input'):
                                     for concept in concepts:
                                         if concept != title:  # Don't associate with itself
                                             try:
                                                 # Create association using existing system
                                                 # Use generate_response=False to avoid timeout
-                                                association_result = _backend_attr("ENGINE").process_input(f"ASSOCIATE: {concept} <-> {cleaned_content[:2000]}", generate_response=False)
+                                                association_result = eng.process_input(f"ASSOCIATE: {concept} <-> {cleaned_content[:2000]}", generate_response=False)
                                                 associations_created += 1
                                                 print(f" Created association: {concept} <-> content")
                                                 
@@ -1632,7 +1707,9 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     except:
                         stats = {'error': 'Statistics not available'}
                     
-                    _backend_attr("ENGINE").save_state()
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    if eng is not None and hasattr(eng, 'save_state'):
+                        eng.save_state()
                     self._send_json({
                         'results': results,
                         'statistics': stats,
@@ -1708,9 +1785,10 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                         quality_reports.append(report)
                         
                         # Feed into engine for association learning
-                        if len(samples) <= 50:  # Limit direct engine processing
+                        eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                        if len(samples) <= 50 and eng is not None and hasattr(eng, 'process_input'):  # Limit direct engine processing
                             try:
-                                _backend_attr("ENGINE").process_input(sample.text[:500], generate_response=False)
+                                eng.process_input(sample.text[:500], generate_response=False)
                             except Exception:
                                 pass
                 
@@ -1732,45 +1810,56 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 trainer_mode = str(data.get('trainer_mode', data.get('mode', 'auto')))
                 learning_rate = float(data.get('learning_rate', data.get('lr', 0.001)))
                 
-                if _backend_attr("ENGINE") and hasattr(_backend_attr("ENGINE"), 'training_manager') and _backend_attr("ENGINE").training_manager is not None:
-                    ok, msg = _backend_attr("ENGINE").training_manager.start_training(epochs=epochs, learning_rate=learning_rate, trainer_mode=trainer_mode)
+                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                tm = getattr(eng, 'training_manager', None) if eng is not None else None
+                if tm is not None:
+                    ok, msg = tm.start_training(epochs=epochs, learning_rate=learning_rate, trainer_mode=trainer_mode)
                     self._send_json({'success': ok, 'message': msg})
                 else:
-                    _backend_attr("TRAINING_STATE")['active'] = True
-                    _backend_attr("TRAINING_STATE")['progress'] = 0
-                    _backend_attr("TRAINING_STATE")['log'] = [f'Training started: {epochs} epochs']
-                    _backend_attr("TRAINING_STATE")['results'] = None
+                    training_state = _backend_attr("TRAINING_STATE")
+                    if training_state is None:
+                        self._send_error_json("Training engine unavailable", 503)
+                        return
+                    training_state['active'] = True
+                    training_state['progress'] = 0
+                    training_state['log'] = [f'Training started: {epochs} epochs']
+                    training_state['results'] = None
                     
                     # Run lightweight structural training
                     import threading
                     def _training_worker(n_epochs):
                         try:
+                            worker_eng = _resolve_live_engine(_backend_attr("ENGINE"))
                             for epoch in range(n_epochs):
-                                _backend_attr("TRAINING_STATE")['log'].append(f'Epoch {epoch+1}/{n_epochs}...')
-                                _backend_attr("TRAINING_STATE")['progress'] = int((epoch / n_epochs) * 100)
+                                training_state['log'].append(f'Epoch {epoch+1}/{n_epochs}...')
+                                training_state['progress'] = int((epoch / n_epochs) * 100)
                                 
                                 # Load a batch of local data and train
-                                for ds_name in list(_backend_attr("LOCAL_LOADER")._datasets.keys())[:3]:
-                                    batch = _backend_attr("LOCAL_LOADER").load_batch(ds_name, batch_size=16, max_samples=50)
-                                    for sample in batch:
-                                        try:
-                                            _backend_attr("ENGINE").process_input(sample.text[:300], generate_response=False)
-                                        except Exception:
-                                            pass
+                                loader = _backend_attr("LOCAL_LOADER")
+                                if loader is not None and worker_eng is not None and hasattr(worker_eng, 'process_input'):
+                                    for ds_name in list(loader._datasets.keys())[:3]:
+                                        batch = loader.load_batch(ds_name, batch_size=16, max_samples=50)
+                                        for sample in batch:
+                                            try:
+                                                worker_eng.process_input(sample.text[:300], generate_response=False)
+                                            except Exception:
+                                                pass
                                 
-                                _backend_attr("TRAINING_STATE")['log'].append(
-                                    f'Epoch {epoch+1} complete -- iteration {_backend_attr("ENGINE").iteration}'
+                                iter_val = getattr(worker_eng, 'iteration', 0) if worker_eng is not None else 0
+                                training_state['log'].append(
+                                    f'Epoch {epoch+1} complete -- iteration {iter_val}'
                                 )
                             
-                            _backend_attr("ENGINE").save_state()
-                            _backend_attr("TRAINING_STATE")['progress'] = 100
-                            _backend_attr("TRAINING_STATE")['results'] = {'success': True}
-                            _backend_attr("TRAINING_STATE")['log'].append('Training complete!')
+                            if worker_eng is not None and hasattr(worker_eng, 'save_state'):
+                                worker_eng.save_state()
+                            training_state['progress'] = 100
+                            training_state['results'] = {'success': True}
+                            training_state['log'].append('Training complete!')
                         except Exception as e:
-                            _backend_attr("TRAINING_STATE")['log'].append(f'Error: {str(e)}')
-                            _backend_attr("TRAINING_STATE")['results'] = {'success': False, 'error': str(e)}
+                            training_state['log'].append(f'Error: {str(e)}')
+                            training_state['results'] = {'success': False, 'error': str(e)}
                         finally:
-                            _backend_attr("TRAINING_STATE")['active'] = False
+                            training_state['active'] = False
                     
                     t = threading.Thread(target=_training_worker, args=(epochs,), daemon=True)
                     t.start()
@@ -1830,18 +1919,33 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                             except Exception:
                                 pass
                                 
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    if eng is None:
+                        self._send_error_json("Engine unavailable", 503)
+                        return
+
                     if source_vector is None:
-                        source_vector = _backend_attr("ENGINE")._text_to_tensor(source_text)
+                        if not hasattr(eng, '_text_to_tensor'):
+                            self._send_error_json("Engine text encoder unavailable", 503)
+                            return
+                        source_vector = eng._text_to_tensor(source_text)
                     if target_vector is None:
-                        target_vector = _backend_attr("ENGINE")._text_to_tensor(target_text)
+                        if not hasattr(eng, '_text_to_tensor'):
+                            self._send_error_json("Engine text encoder unavailable", 503)
+                            return
+                        target_vector = eng._text_to_tensor(target_text)
                         
                     # Cosine Similarity
                     cos_sim = torch.dot(source_vector.flatten(), target_vector.flatten()) / (torch.norm(source_vector) * torch.norm(target_vector) + 1e-8)
                     cos_sim = float(cos_sim.item())
                     
                     # Co-primality check
-                    r1_s, r2_s, r3_s = _backend_attr("ENGINE").fossilizer.generate_residue_tuple(source_vector)
-                    r1_t, r2_t, r3_t = _backend_attr("ENGINE").fossilizer.generate_residue_tuple(target_vector)
+                    fossilizer = getattr(eng, 'fossilizer', None)
+                    if fossilizer is None:
+                        self._send_error_json("Engine fossilizer unavailable", 503)
+                        return
+                    r1_s, r2_s, r3_s = fossilizer.generate_residue_tuple(source_vector)
+                    r1_t, r2_t, r3_t = fossilizer.generate_residue_tuple(target_vector)
                     
                     gcd_val = math.gcd(r1_s * r2_s * r3_s, r1_t * r2_t * r3_t)
                     coprime_stable = (gcd_val == 1)
@@ -1880,13 +1984,14 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     if link_allowed and schedule in ('immediate', 'next_epoch'):
                         from src.core.knowledge_dyad_fossilizer import KnowledgeDyad
                         blended_vector = 0.5 * (source_vector.flatten() + target_vector.flatten())
+                        eng_dim = getattr(eng, 'dim', 64)
                         
                         # Resize/pad blended vector to matching dim if needed
-                        if blended_vector.numel() != _backend_attr("ENGINE").dim:
-                            if blended_vector.numel() > _backend_attr("ENGINE").dim:
-                                blended_vector = blended_vector[:_backend_attr("ENGINE").dim]
+                        if blended_vector.numel() != eng_dim:
+                            if blended_vector.numel() > eng_dim:
+                                blended_vector = blended_vector[:eng_dim]
                             else:
-                                blended_vector = F.pad(blended_vector, (0, _backend_attr("ENGINE").dim - blended_vector.numel()))
+                                blended_vector = F.pad(blended_vector, (0, eng_dim - blended_vector.numel()))
                                 
                         link_dyad = KnowledgeDyad(
                             linguistic_description=f"LINK: {source_text[:100]} <-> {target_text[:100]}",
@@ -1901,7 +2006,7 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                                 "schedule": schedule
                             }
                         )
-                        saved_link_path = _backend_attr("ENGINE").fossilizer.fossilize(link_dyad, blended_vector, seed_state=blended_vector)
+                        saved_link_path = fossilizer.fossilize(link_dyad, blended_vector, seed_state=blended_vector)
                         
                     self._send_json({
                         "success": True,
@@ -1918,16 +2023,24 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 return
             
             elif self.path == '/api/stop_training':
-                if _backend_attr("ENGINE") and hasattr(_backend_attr("ENGINE"), 'training_manager') and _backend_attr("ENGINE").training_manager is not None:
-                    ok, msg = _backend_attr("ENGINE").training_manager.stop_training()
+                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                tm = getattr(eng, 'training_manager', None) if eng is not None else None
+                if tm is not None:
+                    ok, msg = tm.stop_training()
                     self._send_json({'success': ok, 'message': msg})
                 else:
-                    _backend_attr("TRAINING_STATE")['active'] = False
-                    _backend_attr("TRAINING_STATE")['log'].append('Training stopped by user')
+                    training_state = _backend_attr("TRAINING_STATE")
+                    if training_state is not None:
+                        training_state['active'] = False
+                        training_state['log'].append('Training stopped by user')
                     self._send_json({'success': True, 'message': 'Training stop requested'})
             
             elif self.path == '/api/save_model':
-                _backend_attr("ENGINE").save_state()
+                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                if eng is None or not hasattr(eng, 'save_state'):
+                    self._send_error_json("Engine unavailable", 503)
+                    return
+                eng.save_state()
                 self._send_json({'success': True, 'message': 'Model state saved'})
             
             elif self.path == '/api/chat':
@@ -1937,8 +2050,13 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 message = data.get('message', data.get('text', ''))
                 
                 if message:
-                    result = _backend_attr("ENGINE").process_input(message)
-                    _backend_attr("ENGINE").save_state()
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    if eng is None or not hasattr(eng, 'process_input'):
+                        self._send_error_json("Engine unavailable", 503)
+                        return
+                    result = eng.process_input(message)
+                    if hasattr(eng, 'save_state'):
+                        eng.save_state()
                     self._send_json(result)
                 else:
                     self._send_json({'error': 'No message provided'})
@@ -2022,7 +2140,9 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     if result.success:
                         # Feed the generated sample back through the engine
                         try:
-                            _backend_attr("ENGINE").process_input(result.text[:500], generate_response=False)
+                            eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                            if eng is not None and hasattr(eng, 'process_input'):
+                                eng.process_input(result.text[:500], generate_response=False)
                         except Exception:
                             pass
                     
@@ -2033,18 +2153,27 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 post_body = self.rfile.read(content_len)
                 data = json.loads(post_body.decode('utf-8'))
                 sig = data.get("signature", "none")
+                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                if eng is None:
+                    self._send_error_json("Engine unavailable", 503)
+                    return
                 self._send_json({
                     "status": "ok",
-                    "signature": f"sig_{_backend_attr("ENGINE").iteration}"
+                    "signature": f"sig_{getattr(eng, 'iteration', 0)}"
                 })
                 
             elif self.path == '/api/bonfire/kelly':
                 content_len = int(self.headers.get('Content-Length', 0))
                 post_body = self.rfile.read(content_len)
                 data = json.loads(post_body.decode('utf-8'))
+                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                bf = getattr(eng, 'bonfire', None) if eng is not None else None
+                if bf is None:
+                    self._send_error_json("Engine bonfire unavailable", 503)
+                    return
                 self._send_json({
-                    "kelly": float(_backend_attr("ENGINE").bonfire.local_kelly),
-                    "p_success": float(_backend_attr("ENGINE").bonfire.local_p_success)
+                    "kelly": float(bf.local_kelly),
+                    "p_success": float(bf.local_p_success)
                 })
                 
             elif self.path == '/api/bonfire/compute_admr':
@@ -2052,11 +2181,17 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 post_body = self.rfile.read(content_len)
                 data = json.loads(post_body.decode('utf-8'))
                 state_list = data.get("state", [])
-                state_t = torch.tensor(state_list, dtype=torch.float32, device=_backend_attr("ENGINE").device).view(1, -1)
-                if state_t.shape[-1] < _backend_attr("ENGINE").dim:
-                    state_t = torch.nn.functional.pad(state_t, (0, _backend_attr("ENGINE").dim - state_t.shape[-1]))
-                elif state_t.shape[-1] > _backend_attr("ENGINE").dim:
-                    state_t = state_t[:, :_backend_attr("ENGINE").dim]
+                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                if eng is None:
+                    self._send_error_json("Engine unavailable", 503)
+                    return
+                eng_dim = getattr(eng, 'dim', 64)
+                eng_device = getattr(eng, 'device', torch.device('cpu'))
+                state_t = torch.tensor(state_list, dtype=torch.float32, device=eng_device).view(1, -1)
+                if state_t.shape[-1] < eng_dim:
+                    state_t = torch.nn.functional.pad(state_t, (0, eng_dim - state_t.shape[-1]))
+                elif state_t.shape[-1] > eng_dim:
+                    state_t = state_t[:, :eng_dim]
                 from src.core.spectral_coherence_repair import apply_energy_based_stabilization
                 stabilized = apply_energy_based_stabilization(state_t)
                 self._send_json({
@@ -2070,7 +2205,12 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 data = json.loads(post_body.decode('utf-8'))
                 peer_url = data.get("peer_url", "http://localhost:8001")
                 predicted_pas = float(data.get("predicted_pas", 0.75))
-                bet_res = _backend_attr("ENGINE").bonfire.place_zero_dollar_bet(peer_url, predicted_pas)
+                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                bf = getattr(eng, 'bonfire', None) if eng is not None else None
+                if bf is None:
+                    self._send_error_json("Engine bonfire unavailable", 503)
+                    return
+                bet_res = bf.place_zero_dollar_bet(peer_url, predicted_pas)
                 self._send_json({
                     "status": "ok",
                     "bet_result": bet_res
@@ -2114,20 +2254,39 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
 
             elif self.path == '/api/bonfire/status':
                 from src.safety.hardware_fingerprint import discover_public_ip
-                self._send_json({
-                    "node_id": _backend_attr("ENGINE").bonfire.node_id,
-                    "local_url": _backend_attr("ENGINE").bonfire.local_url,
-                    "public_ip": discover_public_ip(),
-                    "peers": _backend_attr("ENGINE").bonfire.peers,
-                    "healthy_peers": _backend_attr("ENGINE").bonfire.healthy_peers,
-                    "local_kelly": _backend_attr("ENGINE").bonfire.local_kelly,
-                    "local_p_success": _backend_attr("ENGINE").bonfire.local_p_success,
-                    "consensus_kelly": _backend_attr("ENGINE").bonfire.cached_consensus_kelly,
-                    "consensus_p_success": _backend_attr("ENGINE").bonfire.cached_consensus_p_success,
-                    "local_signature": _backend_attr("ENGINE").bonfire.local_signature,
-                    "peer_predictions": _backend_attr("ENGINE").bonfire.peer_predictions,
-                    "peer_penalty_debts": _backend_attr("ENGINE").bonfire.peer_penalty_debts
-                })
+                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                bf = getattr(eng, 'bonfire', None) if eng is not None else None
+                if bf is None:
+                    self._send_json({
+                        "online": False,
+                        "node_id": "engine_node",
+                        "local_url": "http://localhost:8080",
+                        "public_ip": discover_public_ip(),
+                        "peers": [],
+                        "healthy_peers": [],
+                        "local_kelly": 0.5,
+                        "local_p_success": 0.5,
+                        "consensus_kelly": 0.5,
+                        "consensus_p_success": 0.5,
+                        "local_signature": "init_sig",
+                        "peer_predictions": {},
+                        "peer_penalty_debts": {}
+                    })
+                else:
+                    self._send_json({
+                        "node_id": getattr(bf, 'node_id', "engine_node"),
+                        "local_url": getattr(bf, 'local_url', "http://localhost:8080"),
+                        "public_ip": discover_public_ip(),
+                        "peers": getattr(bf, 'peers', []),
+                        "healthy_peers": getattr(bf, 'healthy_peers', []),
+                        "local_kelly": getattr(bf, 'local_kelly', 0.5),
+                        "local_p_success": getattr(bf, 'local_p_success', 0.5),
+                        "consensus_kelly": getattr(bf, 'cached_consensus_kelly', 0.5),
+                        "consensus_p_success": getattr(bf, 'cached_consensus_p_success', 0.5),
+                        "local_signature": getattr(bf, 'local_signature', "init_sig"),
+                        "peer_predictions": getattr(bf, 'peer_predictions', {}),
+                        "peer_penalty_debts": getattr(bf, 'peer_penalty_debts', {})
+                    })
                 
             elif self.path in ('/api/security/creator_login', '/api/security/node_account_login'):
                 content_len = int(self.headers.get('Content-Length', 0))
@@ -2160,7 +2319,12 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 data = json.loads(post_body.decode('utf-8'))
                 url = data.get("url")
                 if url:
-                    _backend_attr("ENGINE").bonfire.add_peer(url)
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    bf = getattr(eng, 'bonfire', None) if eng is not None else None
+                    if bf is None:
+                        self._send_error_json("Engine bonfire unavailable", 503)
+                        return
+                    bf.add_peer(url)
                     self._send_json({"status": "ok", "message": f"Peer added: {url}"})
                 else:
                     self._send_error_json("Missing peer url")
@@ -2171,7 +2335,12 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 data = json.loads(post_body.decode('utf-8'))
                 url = data.get("url")
                 if url:
-                    _backend_attr("ENGINE").bonfire.remove_peer(url)
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    bf = getattr(eng, 'bonfire', None) if eng is not None else None
+                    if bf is None:
+                        self._send_error_json("Engine bonfire unavailable", 503)
+                        return
+                    bf.remove_peer(url)
                     self._send_json({"status": "ok", "message": f"Peer removed: {url}"})
                 else:
                     self._send_error_json("Missing peer url")
@@ -2216,12 +2385,18 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 post_body = self.rfile.read(content_len)
                 data = json.loads(post_body.decode('utf-8'))
                 feeds = data.get("feeds", ["https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EGSPC,%5EDJI,%5EIXIC&region=US&lang=en-US"])
-                payloads = _backend_attr("ENGINE").investor_ingestor.ingest_market_topologies(feeds)
+                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                inv_ing = getattr(eng, 'investor_ingestor', None) if eng is not None else None
+                if eng is None or inv_ing is None:
+                    self._send_error_json("InvestorNewsIngestor not available on ENGINE", 503)
+                    return
+                payloads = inv_ing.ingest_market_topologies(feeds)
                 ingested_count = 0
                 for text in payloads[:10]:
                     try:
-                        _backend_attr("ENGINE").process_input(text, generate_response=False)
-                        ingested_count += 1
+                        if hasattr(eng, 'process_input'):
+                            eng.process_input(text, generate_response=False)
+                            ingested_count += 1
                     except Exception as e:
                         print(f"[BONFIRE] Failed to ingest article: {e}")
                 self._send_json({
@@ -2239,21 +2414,23 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 name = data.get("name", "").strip() or None
                 enabled = data.get("enabled", True)
                 
-                if not hasattr(_backend_attr("ENGINE"), 'investor_ingestor'):
-                    self._send_error_json("InvestorNewsIngestor not available on ENGINE", 500)
+                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                inv_ing = getattr(eng, 'investor_ingestor', None) if eng is not None else None
+                if eng is None or inv_ing is None:
+                    self._send_error_json("InvestorNewsIngestor not available on ENGINE", 503)
                     return
                 
                 if action == "add" and url:
-                    updated = _backend_attr("ENGINE").investor_ingestor.add_user_feed(url, name=name)
+                    updated = inv_ing.add_user_feed(url, name=name)
                 elif action == "remove" and url:
-                    updated = _backend_attr("ENGINE").investor_ingestor.remove_user_feed(url)
+                    updated = inv_ing.remove_user_feed(url)
                 elif action == "toggle" and url:
-                    updated = _backend_attr("ENGINE").investor_ingestor.toggle_user_feed(url, enabled=enabled)
+                    updated = inv_ing.toggle_user_feed(url, enabled=enabled)
                 elif action == "save" and "feeds" in data:
-                    _backend_attr("ENGINE").investor_ingestor.save_user_feeds(data["feeds"])
+                    inv_ing.save_user_feeds(data["feeds"])
                     updated = data["feeds"]
                 else:
-                    updated = _backend_attr("ENGINE").investor_ingestor.get_user_feeds()
+                    updated = inv_ing.get_user_feeds()
 
                 self._send_json({"status": "ok", "feeds": updated})
 
@@ -2267,26 +2444,30 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     except Exception:
                         data = {}
                 
-                if not hasattr(_backend_attr("ENGINE"), 'investor_ingestor'):
-                    self._send_error_json("InvestorNewsIngestor not available on ENGINE", 500)
+                eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                inv_ing = getattr(eng, 'investor_ingestor', None) if eng is not None else None
+                if eng is None or inv_ing is None:
+                    self._send_error_json("InvestorNewsIngestor not available on ENGINE", 503)
                     return
                 
                 specified_feeds = data.get("feeds")
-                urls = specified_feeds if specified_feeds else _backend_attr("ENGINE").investor_ingestor.get_active_feed_urls()
-                payloads = _backend_attr("ENGINE").investor_ingestor.fetch_financial_feeds(feeds=urls, state=getattr(_backend_attr("ENGINE"), 'meta_state', None))
+                urls = specified_feeds if specified_feeds else inv_ing.get_active_feed_urls()
+                payloads = inv_ing.fetch_financial_feeds(feeds=urls, state=getattr(eng, 'meta_state', None))
                 
                 ingested_count = 0
                 for text in payloads[:12]:
                     if text and not text.startswith("Equities flux neutral"):
                         try:
-                            _backend_attr("ENGINE").process_input(text, generate_response=False)
-                            ingested_count += 1
+                            if hasattr(eng, 'process_input'):
+                                eng.process_input(text, generate_response=False)
+                                ingested_count += 1
                         except Exception as e:
                             print(f"[RSS_INGEST] Ingestion error: {e}")
                 
                 current_hunger = 0.0
-                if hasattr(_backend_attr("ENGINE"), 'valence_drive') and hasattr(_backend_attr("ENGINE").valence_drive, 'get_metrics'):
-                    current_hunger = _backend_attr("ENGINE").valence_drive.get_metrics().get('current_hunger_drive', 0.0)
+                v_drive = getattr(eng, 'valence_drive', None)
+                if v_drive is not None and hasattr(v_drive, 'get_metrics'):
+                    current_hunger = v_drive.get_metrics().get('current_hunger_drive', 0.0)
                 
                 self._send_json({
                     "status": "ok",
@@ -2521,11 +2702,12 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
 
                     output_text = capture_buffer.getvalue()
                     
-                    if 'ENGINE' in globals() and _backend_attr("ENGINE") is not None:
-                        if not hasattr(_backend_attr("ENGINE"), '_last_suite_results') or not isinstance(_backend_attr("ENGINE")._last_suite_results, dict):
-                            _backend_attr("ENGINE")._last_suite_results = {}
-                        _backend_attr("ENGINE")._last_suite_results[suite_name] = report
-                        _backend_attr("ENGINE")._last_suite_results['last_run'] = {
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    if eng is not None:
+                        if not hasattr(eng, '_last_suite_results') or not isinstance(eng._last_suite_results, dict):
+                            eng._last_suite_results = {}
+                        eng._last_suite_results[suite_name] = report
+                        eng._last_suite_results['last_run'] = {
                             'suite': suite_name,
                             'timestamp': time.time(),
                             'success': report.get('success', False)
@@ -2547,8 +2729,9 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     data = json.loads(post_body.decode('utf-8')) if post_body else {}
                     state = data.get("state")
                     if state is None:
-                        if 'ENGINE' in globals() and _backend_attr("ENGINE") is not None and hasattr(_backend_attr("ENGINE"), 'get_topological_state'):
-                            state = _backend_attr("ENGINE").get_topological_state()
+                        eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                        if eng is not None and hasattr(eng, 'get_topological_state'):
+                            state = eng.get_topological_state()
                         else:
                             state = [0.1 * i for i in range(8)]
                     from src.core.hessian_8x8_curvature_ledger import Hessian8x8CurvatureLedger
@@ -2599,24 +2782,39 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     context_type = data.get('context_type', 'default')
                     input_text = data.get('text', '')
 
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    temporal_trainer = getattr(eng, '_temporal_trainer', None) if eng is not None else None
+                    if eng is None or temporal_trainer is None:
+                        self._send_error_json("Engine or temporal trainer unavailable", 503)
+                        return
+
+                    eng_device = getattr(eng, 'device', torch.device('cpu'))
                     if input_text:
-                        state = _backend_attr("ENGINE")._text_to_tensor(input_text)
+                        if not hasattr(eng, '_text_to_tensor'):
+                            self._send_error_json("Engine text encoder unavailable", 503)
+                            return
+                        state = eng._text_to_tensor(input_text)
                     elif 'state' in data and data['state']:
-                        state = torch.tensor(data['state'], dtype=torch.float32, device=_backend_attr("ENGINE").device)
+                        state = torch.tensor(data['state'], dtype=torch.float32, device=eng_device)
                         if state.dim() == 1:
                             state = state.unsqueeze(0)
                     else:
-                        state = _backend_attr("ENGINE").meta_state.clone()
+                        meta = getattr(eng, 'meta_state', None)
+                        if not isinstance(meta, torch.Tensor):
+                            self._send_error_json("Engine meta_state unavailable", 503)
+                            return
+                        state = meta.clone()
 
-                    trajectory = _backend_attr("ENGINE")._temporal_trainer.predict_concept_trajectory(
+                    trajectory = temporal_trainer.predict_concept_trajectory(
                         current_state=state,
                         num_steps=num_steps,
                         context_type=context_type
                     )
 
                     garden_diag = {}
-                    if hasattr(_backend_attr("ENGINE"), 'garden_orchestrator') and _backend_attr("ENGINE").garden_orchestrator is not None:
-                        garden_out = _backend_attr("ENGINE").garden_orchestrator.evolve_garden(state)
+                    garden_orch = getattr(eng, 'garden_orchestrator', None)
+                    if garden_orch is not None:
+                        garden_out = garden_orch.evolve_garden(state)
                         garden_diag = {
                             'resonance_lock': bool(garden_out.get('resonance_lock', False)),
                             'resonance_strength': float(garden_out.get('resonance_strength', torch.tensor(0.0)).mean().item()),
@@ -2624,10 +2822,11 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                         }
 
                     audience_coords = []
-                    if hasattr(_backend_attr("ENGINE"), 'audience_mapper') and _backend_attr("ENGINE").audience_mapper is not None:
+                    aud_mapper = getattr(eng, 'audience_mapper', None)
+                    if aud_mapper is not None:
                         for step_info in trajectory:
-                            emb = torch.tensor(step_info['embedding'], dtype=torch.float32, device=_backend_attr("ENGINE").device).unsqueeze(0)
-                            proj = _backend_attr("ENGINE").audience_mapper(emb)
+                            emb = torch.tensor(step_info['embedding'], dtype=torch.float32, device=eng_device).unsqueeze(0)
+                            proj = aud_mapper(emb)
                             audience_coords.append(proj.detach().cpu().squeeze().tolist()[:8])
 
                     self._send_json({
@@ -2658,8 +2857,9 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                             cwd=os.getcwd(),
                             env=dict(os.environ, PYTHONPATH=os.getcwd())
                         )
-                        if _backend_attr("ENGINE") is not None:
-                            _backend_attr("ENGINE").pickle_viewer_process = PICKLE_VIEWER_PROCESS
+                        eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                        if eng is not None:
+                            eng.pickle_viewer_process = PICKLE_VIEWER_PROCESS
                         self._send_json({"status": "ok", "message": "Pickle / Fossil Encoding Viewer GUI booted successfully.", "pid": PICKLE_VIEWER_PROCESS.pid})
                     else:
                         self._send_json({"status": "ok", "message": "Pickle / Fossil Encoding Viewer GUI is already running.", "pid": PICKLE_VIEWER_PROCESS.pid})
@@ -2773,12 +2973,13 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     client_id = req.get("client_id", "external_agent")
                     field_id = req.get("field_id", "GLOBAL_RESONANCE")
 
-                    pas_api = getattr(_backend_attr("ENGINE"), 'global_pas_api', None)
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    pas_api = getattr(eng, 'global_pas_api', None) if eng is not None else None
                     if pas_api is None:
                         from src.core.global_pas_api import GlobalPASAPI
-                        pas_api = GlobalPASAPI(engine=_backend_attr("ENGINE"))
-                        if _backend_attr("ENGINE") is not None:
-                            _backend_attr("ENGINE").global_pas_api = pas_api
+                        pas_api = GlobalPASAPI(engine=eng)
+                        if eng is not None:
+                            eng.global_pas_api = pas_api
 
                     token = pas_api.initiate_handshake(client_id=client_id, field_id=field_id)
                     self._send_json({"status": "ok", "token": token.to_dict()})
@@ -2800,11 +3001,12 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     from src.core.global_pas_api import PASLockToken, GlobalPASAPI
                     token = PASLockToken.from_dict(token_dict)
 
-                    pas_api = getattr(_backend_attr("ENGINE"), 'global_pas_api', None)
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    pas_api = getattr(eng, 'global_pas_api', None) if eng is not None else None
                     if pas_api is None:
-                        pas_api = GlobalPASAPI(engine=_backend_attr("ENGINE"))
-                        if _backend_attr("ENGINE") is not None:
-                            _backend_attr("ENGINE").global_pas_api = pas_api
+                        pas_api = GlobalPASAPI(engine=eng)
+                        if eng is not None:
+                            eng.global_pas_api = pas_api
 
                     resp = pas_api.query_engine_safe(token=token, query_payload=query_payload)
                     self._send_json({"status": "ok", "response": resp})
@@ -2822,12 +3024,13 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     module_name = req.get("module_name", "chiral_pipeline")
                     metadata = req.get("metadata", {})
 
-                    compiler = getattr(_backend_attr("ENGINE"), 'chiral_compiler', None)
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    compiler = getattr(eng, 'chiral_compiler', None) if eng is not None else None
                     if compiler is None:
                         from src.core.chiral_graph_compiler import ChiralGraphCompiler
-                        compiler = ChiralGraphCompiler(state_dim=getattr(_backend_attr("ENGINE"), 'dim', 64))
-                        if _backend_attr("ENGINE") is not None:
-                            _backend_attr("ENGINE").chiral_compiler = compiler
+                        compiler = ChiralGraphCompiler(state_dim=getattr(eng, 'dim', 64) if eng is not None else 64)
+                        if eng is not None:
+                            eng.chiral_compiler = compiler
 
                     artifact = compiler.compile(
                         graph_or_state={
@@ -2850,12 +3053,13 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     seed = int(req.get("seed", 196))
                     max_steps = int(req.get("max_steps", 50))
 
-                    lychrel_engine = getattr(_backend_attr("ENGINE"), 'lychrel_engine', None)
+                    eng = _resolve_live_engine(_backend_attr("ENGINE"))
+                    lychrel_engine = getattr(eng, 'lychrel_engine', None) if eng is not None else None
                     if lychrel_engine is None:
                         from src.core.lychrel_soliton import Lychrel196SolitonEngine
                         lychrel_engine = Lychrel196SolitonEngine()
-                        if _backend_attr("ENGINE") is not None:
-                            _backend_attr("ENGINE").lychrel_engine = lychrel_engine
+                        if eng is not None:
+                            eng.lychrel_engine = lychrel_engine
 
                     report = lychrel_engine.evaluate_trajectory(seed=seed, max_steps=max_steps)
                     self._send_json({
@@ -3071,9 +3275,14 @@ def build_live_mindmap_tree(engine: Optional[Any] = None, max_fossils: int = 12)
             })
 
     fossilizer = getattr(engine, 'fossilizer', None) if engine is not None else None
-    fossil_bed = getattr(fossilizer, 'fossil_bed', None) if fossilizer is not None else None
     fossil_index = getattr(fossilizer, 'fossil_index', None) if fossilizer is not None else None
-    if isinstance(fossil_bed, (list, dict, set, tuple)):
+    fossil_cache = getattr(fossilizer, '_fossil_memory_cache', None) if fossilizer is not None else None
+    fossil_bed = getattr(fossilizer, 'fossil_bed', None) if fossilizer is not None else None
+    if isinstance(fossil_index, (list, dict, set, tuple)) and len(fossil_index) > 0:
+        fossil_count = len(fossil_index)
+    elif isinstance(fossil_cache, (list, dict, set, tuple)) and len(fossil_cache) > 0:
+        fossil_count = len(fossil_cache)
+    elif isinstance(fossil_bed, (list, dict, set, tuple)):
         fossil_count = len(fossil_bed)
     elif isinstance(fossil_index, (list, dict, set, tuple)):
         fossil_count = len(fossil_index)
@@ -3113,7 +3322,7 @@ def build_live_mindmap_tree(engine: Optional[Any] = None, max_fossils: int = 12)
     # 3. Live Archetype Balances
     archetype_children: List[Dict[str, Any]] = []
     orch = getattr(engine, 'orchestrator', None) if engine is not None else None
-    gov = getattr(orch, 'bio_governor', None) if orch is not None else getattr(engine, 'bio_governor', None)
+    gov = (getattr(orch, 'bio_governor', None) if orch is not None else None) or (getattr(engine, 'bio_governor', None) if engine is not None else None)
     bus = getattr(gov, 'neuromodulatory_bus', None) if gov is not None else None
     if bus is not None and hasattr(bus, 'get_levels'):
         try:
@@ -3145,15 +3354,24 @@ def build_live_mindmap_tree(engine: Optional[Any] = None, max_fossils: int = 12)
         xi_val = float(xi_raw) if xi_raw is not None else 0.1
         carnot_detail = f"CarnotMobiusLedger active (xi_shear={xi_val:.3f})"
 
-    bonfire = getattr(engine, 'bonfire_ring', None) or (getattr(orch, 'bonfire_ring', None) if orch is not None else None)
+    bonfire = (
+        (getattr(engine, 'bonfire_nomadic_ring', None) if engine is not None else None)
+        or (getattr(engine, 'bonfire_ring', None) if engine is not None else None)
+        or (getattr(orch, 'bonfire_nomadic_ring', None) if orch is not None else None)
+        or (getattr(orch, 'bonfire_ring', None) if orch is not None else None)
+    )
     shamir_detail = "Non-Euler Shamir (t, n) cycle shares"
     if bonfire is not None:
         nes = getattr(bonfire, 'non_euler_shamir', None)
         if nes is not None:
-            shamir_detail = f"Non-Euler Shamir active (threshold={getattr(nes, 'threshold', 't')}, shares={getattr(nes, 'num_shares', 'n')})"
+            t_val = getattr(nes, 'threshold', None)
+            n_val = getattr(nes, 'num_shares', None)
+            t_disp = int(t_val) if t_val is not None else 2
+            n_disp = int(n_val) if n_val is not None else 3
+            shamir_detail = f"Non-Euler Shamir active (threshold={t_disp}, shares={n_disp})"
 
-    paradox_gate = getattr(orch, 'paradox_gate', None) if orch is not None else getattr(engine, 'paradox_gate', None)
-    huffman_codec = getattr(orch, 'huffman_codec', None) if orch is not None else getattr(engine, 'huffman_codec', None)
+    paradox_gate = (getattr(orch, 'paradox_gate', None) if orch is not None else None) or (getattr(engine, 'paradox_gate', None) if engine is not None else None)
+    huffman_codec = (getattr(orch, 'huffman_codec', None) if orch is not None else None) or (getattr(engine, 'huffman_codec', None) if engine is not None else None)
     admr_detail = "Multiplicative remainder phase alignment"
     if paradox_gate is not None:
         admr_detail += " | ParadoxHardeningGate online"

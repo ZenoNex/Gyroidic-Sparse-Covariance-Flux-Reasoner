@@ -36,6 +36,66 @@ if os.path.join(os.path.dirname(os.path.abspath(__file__)), "..") not in sys.pat
 
 
 
+_E2M1_POS_VALS = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
+
+
+def quantize_fp4_kv_cache(
+    tensor: torch.Tensor,
+    group_size: int = 16,
+) -> Tuple[torch.Tensor, Dict[str, Any]]:
+    """
+    DeepSeek-V4.1 Section 2.4.4: Simulated FP4 (E2M1 with per-16-channel E4M3 scale,
+    omitting the second-level global scale) quantize/dequantize helper for Main KV Cache.
+
+    Returns:
+        (dequantized_tensor, metadata_dict)
+    """
+    if tensor.numel() == 0:
+        return tensor, {"scales": tensor, "q_codes": tensor.long(), "group_size": group_size, "format": "MXFP4_E2M1_E4M3_G16"}
+
+    orig_shape = tensor.shape
+    orig_dtype = tensor.dtype
+    x_f = tensor.float()
+    g_sz = max(1, int(group_size))
+    last_dim = x_f.shape[-1]
+    pad_len = (g_sz - (last_dim % g_sz)) % g_sz
+    if pad_len > 0:
+        x_padded = torch.nn.functional.pad(x_f, (0, pad_len))
+    else:
+        x_padded = x_f
+
+    grouped = x_padded.view(*x_padded.shape[:-1], -1, g_sz)
+    # Per-16-channel E4M3 scale (max E4M3 finite magnitude 448.0, E2M1 max 6.0)
+    max_abs = grouped.abs().amax(dim=-1, keepdim=True)
+    raw_scale = (max_abs / 6.0).clamp(min=1e-6, max=448.0)
+    # Simulate E4M3 exponent/mantissa granularity (3 mantissa bits -> 8 levels per power of 2)
+    log2_s = torch.floor(torch.log2(raw_scale))
+    mant_s = torch.round((raw_scale / torch.pow(2.0, log2_s) - 1.0) * 8.0) / 8.0
+    scales = (1.0 + mant_s) * torch.pow(2.0, log2_s)
+
+    normalized = (grouped / scales).clamp(-6.0, 6.0)
+    signs = torch.sign(normalized)
+    mags = normalized.abs()
+
+    codebook = torch.tensor(_E2M1_POS_VALS, dtype=x_f.dtype, device=x_f.device)
+    dists = (mags.unsqueeze(-1) - codebook).abs()
+    q_idx = torch.argmin(dists, dim=-1)
+    q_mags = codebook[q_idx]
+    q_codes = torch.where(signs < 0, q_idx + 8, q_idx)
+    dequant_grouped = signs * q_mags * scales
+    dequant_flat = dequant_grouped.view(*x_padded.shape)[..., :last_dim].reshape(orig_shape).to(dtype=orig_dtype)
+
+    if tensor.requires_grad:
+        dequant_flat = tensor + (dequant_flat - tensor).detach()
+
+    return dequant_flat, {
+        "scales": scales.squeeze(-1),
+        "q_codes": q_codes[..., :last_dim] if pad_len == 0 else q_codes,
+        "group_size": g_sz,
+        "format": "MXFP4_E2M1_E4M3_G16",
+    }
+
+
 class ModularAttention(nn.Module):
     """
     Multi-field modular attention.
@@ -54,7 +114,12 @@ class ModularAttention(nn.Module):
         num_functionals: int = 5,
         dropout: float = 0.1,
         use_birkhoff: bool = True,
-        gyroid_probe: Optional[SparseGyroidCovarianceProbe] = None
+        gyroid_probe: Optional[SparseGyroidCovarianceProbe] = None,
+        csa2_mode: str = "full",
+        ced_half_layer: bool = False,
+        csa2_top_k: Optional[int] = None,
+        fp4_kv_cache: bool = False,
+        engram_memory: Optional[Any] = None,
     ):
         """
         Args:
@@ -63,14 +128,26 @@ class ModularAttention(nn.Module):
             num_functionals: Number of polynomial functionals (K)
             dropout: Dropout probability
             use_birkhoff: Whether to apply Birkhoff projection
+            csa2_mode: DeepSeek-V4.1 CSA2 mode ('full', 'reindex', or 'reuse')
+            ced_half_layer: If True, allows upper decoder layers to project K/V from H_{L/2}
+            csa2_top_k: Optional sparse Top-K key count for CSA2 indexer selection
+            fp4_kv_cache: If True, simulates E2M1/E4M3 FP4 Main KV Cache quantization
+            engram_memory: Optional EngramConditionalMemory module
         """
         super().__init__()
-        
+        if csa2_mode not in ("full", "reindex", "reuse"):
+            raise ValueError(f"csa2_mode must be 'full', 'reindex', or 'reuse', got {csa2_mode!r}")
+
         self.hidden_dim = hidden_dim
         self.num_heads = num_heads
         self.K = num_functionals
         self.poly_config = poly_config
         self.use_birkhoff = use_birkhoff
+        self.csa2_mode = csa2_mode
+        self.ced_half_layer = bool(ced_half_layer)
+        self.csa2_top_k = csa2_top_k
+        self.fp4_kv_cache = bool(fp4_kv_cache)
+        self.engram_memory = engram_memory
         self.gasket = ChernSimonsGasket(manifold_dim=hidden_dim)
         
         assert hidden_dim % num_heads == 0
@@ -239,6 +316,17 @@ class ModularAttention(nn.Module):
             
         batch_size, seq_len, _ = x.shape
 
+        # Optional Engram Conditional Memory augmentation (unless already applied by ModularTransformerLayer)
+        skip_engram = bool(kwargs.pop('skip_engram', False))
+        engram_mem = kwargs.pop('engram_memory', None)
+        if engram_mem is None:
+            engram_mem = self.engram_memory
+        if engram_mem is not None and not skip_engram:
+            if isinstance(engram_mem, torch.Tensor):
+                x = x + engram_mem.to(device=x.device, dtype=x.dtype)
+            else:
+                x = x + engram_mem(x, token_ids=kwargs.get('token_ids', None))
+
         # Dynamically sense hardware flux if load is not explicitly provided
         effective_load = float(load)
         hw_flux_factor = 1.0
@@ -283,18 +371,36 @@ class ModularAttention(nn.Module):
             active_k = max(1, int(self.K * (1.0 - torch.clamp(torch.tensor(effective_load), 0.0, 0.9).item())))
             
         # Process each active field separately
+        eff_csa2_mode = kwargs.get('csa2_mode', self.csa2_mode)
+        if eff_csa2_mode not in ("full", "reindex", "reuse"):
+            eff_csa2_mode = "full"
+        shared_kv_cache = kwargs.get('shared_kv_cache', None)
+        ced_source = kwargs.get('ced_encoder_hidden', None) if (self.ced_half_layer or kwargs.get('ced_half_layer', False)) else None
+        kv_source = ced_source if ced_source is not None else x
+        use_fp4_kv = bool(kwargs.get('fp4_kv_cache', self.fp4_kv_cache))
+        eff_top_k = kwargs.get('csa2_top_k', self.csa2_top_k)
+
         field_outputs = []
         for k in range(active_k):
             proj = self.field_projections[k]
-            # Compute Q, K, V for this field
+            # Compute Q for this field; K/V depend on CSA2 mode and optional CED half-layer source
             Q_k = proj['Q'](x)  # [batch, seq_len, hidden_dim]
-            K_k = proj['K'](x)
-            V_k = proj['V'](x)
-            
-            # Reshape for multi-head attention
             Q_k = Q_k.view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
-            K_k = K_k.view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
-            V_k = V_k.view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+
+            cached_entry = shared_kv_cache.get(k) if isinstance(shared_kv_cache, dict) else None
+            if eff_csa2_mode in ("reindex", "reuse") and cached_entry is not None and "K" in cached_entry and "V" in cached_entry:
+                K_k = cached_entry["K"]
+                V_k = cached_entry["V"]
+            else:
+                K_k = proj['K'](kv_source)
+                V_k = proj['V'](kv_source)
+                K_k = K_k.view(batch_size, kv_source.shape[1], self.num_heads, self.head_dim).transpose(1, 2)
+                V_k = V_k.view(batch_size, kv_source.shape[1], self.num_heads, self.head_dim).transpose(1, 2)
+                if use_fp4_kv:
+                    K_k, _ = quantize_fp4_kv_cache(K_k)
+                    V_k, _ = quantize_fp4_kv_cache(V_k)
+                if isinstance(shared_kv_cache, dict):
+                    shared_kv_cache[k] = {"K": K_k, "V": V_k}
             # Now: [batch, num_heads, seq_len, head_dim]
             
             # Compute attention scores with Kahler Hermitian J-pairing (g + i*omega)
@@ -323,11 +429,42 @@ class ModularAttention(nn.Module):
             # Dynamic Attention Mask Injection
             if mask is not None:
                 if mask.dim() == 2:
-                    scores = scores + mask.unsqueeze(0).unsqueeze(0)
+                    eff_mask = mask.unsqueeze(0).unsqueeze(0)
                 elif mask.dim() == 3:
-                    scores = scores + mask.unsqueeze(1)
+                    eff_mask = mask.unsqueeze(1)
                 else:
-                    scores = scores + mask
+                    eff_mask = mask
+                if eff_mask.shape[-2:] != scores.shape[-2:]:
+                    eff_mask = torch.nn.functional.interpolate(
+                        eff_mask.float(),
+                        size=(scores.shape[-2], scores.shape[-1]),
+                        mode='nearest',
+                    )
+                scores = scores + eff_mask.to(dtype=scores.dtype, device=scores.device)
+
+            # CSA2 Sparse Top-K Indexer Selection / Reuse
+            if eff_top_k is not None and 0 < int(eff_top_k) < scores.shape[-1]:
+                k_sel = int(eff_top_k)
+                cached_entry = shared_kv_cache.get(k) if isinstance(shared_kv_cache, dict) else None
+                if eff_csa2_mode == "reuse" and cached_entry is not None and "top_k_indices" in cached_entry:
+                    top_idx = cached_entry["top_k_indices"]
+                else:
+                    if eff_csa2_mode == "reindex" and cached_entry is not None and "candidate_pool" in cached_entry:
+                        pool_idx = cached_entry["candidate_pool"]
+                        pool_scores = torch.gather(scores, -1, pool_idx)
+                        _, rel_idx = torch.topk(pool_scores, min(k_sel, pool_idx.shape[-1]), dim=-1)
+                        top_idx = torch.gather(pool_idx, -1, rel_idx)
+                    else:
+                        _, top_idx = torch.topk(scores, k_sel, dim=-1)
+                        if isinstance(shared_kv_cache, dict):
+                            pool_k = min(scores.shape[-1], k_sel * 2)
+                            _, pool_idx = torch.topk(scores, pool_k, dim=-1)
+                            shared_kv_cache.setdefault(k, {})["candidate_pool"] = pool_idx
+                    if isinstance(shared_kv_cache, dict):
+                        shared_kv_cache.setdefault(k, {})["top_k_indices"] = top_idx
+                csa2_mask = torch.full_like(scores, -1e4)
+                csa2_mask.scatter_(-1, top_idx, 0.0)
+                scores = scores + csa2_mask
             # Masking and crude dropout lobotomize the "Dream State" of the attention map.
             # Instead of masking to -1e9, we apply the Unknowledge Domain's computable flux shield later
             # and use Nostalgic Leak on the final states.
@@ -503,20 +640,35 @@ class ModularTransformerLayer(nn.Module):
         num_functionals: int = 5,
         ff_dim: Optional[int] = None,
         dropout: float = 0.1,
-        gyroid_probe: Optional[SparseGyroidCovarianceProbe] = None
+        gyroid_probe: Optional[SparseGyroidCovarianceProbe] = None,
+        engram_memory: Optional[Any] = None,
+        csa2_mode: str = "full",
+        ced_half_layer: bool = False,
+        csa2_top_k: Optional[int] = None,
+        fp4_kv_cache: bool = False,
+        num_streams: int = 1,
     ):
         super().__init__()
         
         if ff_dim is None:
             ff_dim = hidden_dim * 4
         
+        self.hidden_dim = hidden_dim
+        self.engram_memory = engram_memory
+        self.num_streams = max(1, int(num_streams))
+
         self.attention = ModularAttention(
             hidden_dim=hidden_dim,
             num_heads=num_heads,
             poly_config=poly_config,
             num_functionals=num_functionals,
             dropout=dropout,
-            gyroid_probe=gyroid_probe
+            gyroid_probe=gyroid_probe,
+            csa2_mode=csa2_mode,
+            ced_half_layer=ced_half_layer,
+            csa2_top_k=csa2_top_k,
+            fp4_kv_cache=fp4_kv_cache,
+            engram_memory=engram_memory,
         )
         
         self.norm1 = GDPONormalization(hidden_dim)
@@ -529,6 +681,13 @@ class ModularTransformerLayer(nn.Module):
             nn.GELU(),
             nn.Linear(ff_dim, hidden_dim)
         )
+
+        # Single-Pass mHC predictor (DeepSeek-V4.1 Eq. 6): X_{l+1} = B_l X_l + C_l F_l(A_{l-1} X_l)
+        if self.num_streams > 1:
+            self.mhc_A_proj = nn.Linear(hidden_dim, self.num_streams, bias=False)
+            self.mhc_B_proj = nn.Linear(hidden_dim, self.num_streams * self.num_streams, bias=False)
+            self.mhc_C_proj = nn.Linear(hidden_dim, self.num_streams, bias=False)
+        self.last_mhc_mix_coeffs: Optional[torch.Tensor] = None
     
     def forward(
         self, 
@@ -536,11 +695,95 @@ class ModularTransformerLayer(nn.Module):
         mask: Optional[torch.Tensor] = None,
         trust_scalars: Optional[torch.Tensor] = None,
         load: float = 0.0,
+        engram_memory: Optional[Any] = None,
+        prev_mix_coeffs: Optional[torch.Tensor] = None,
+        prev_layer_hidden: Optional[torch.Tensor] = None,
         **kwargs
     ) -> torch.Tensor:
-        # Attention with residual (passes S-Path topology vectors if present via kwargs)
-        attn_out = self.attention(x, mask, trust_scalars=trust_scalars, load=load, **kwargs)
-        x = self.norm1(x + attn_out)
+        # Optional Engram Conditional Memory augmentation
+        kwargs.pop('engram_memory', None)
+        active_engram = engram_memory if engram_memory is not None else self.engram_memory
+        if active_engram is not None:
+            if isinstance(active_engram, torch.Tensor):
+                x = x + active_engram.to(device=x.device, dtype=x.dtype)
+            else:
+                x = x + active_engram(x, token_ids=kwargs.get('token_ids', None))
+
+        if prev_mix_coeffs is None and prev_layer_hidden is not None:
+            prev_mix_coeffs = prev_layer_hidden
+
+        # Single-Pass mHC shifted input-mixing (DeepSeek-V4.1 Eq. 6: X_{l+1} = B_l X_l + C_l F_l(A_{l-1} X_l))
+        use_multi_stream = self.num_streams > 1 and hasattr(self, 'mhc_A_proj')
+        if use_multi_stream:
+            bsz, seq_len, _ = x.shape
+            n_streams = self.num_streams
+            x_streams = torch.stack(
+                [torch.roll(x, shifts=s, dims=-1) for s in range(n_streams)],
+                dim=2,
+            )  # [B, S, N, D]
+            A_l = torch.softmax(self.mhc_A_proj(x), dim=-1)  # [B, S, N]
+            B_l = torch.softmax(
+                self.mhc_B_proj(x).view(bsz, seq_len, n_streams, n_streams),
+                dim=-1,
+            )  # [B, S, N, N]
+            C_l = torch.sigmoid(self.mhc_C_proj(x))  # [B, S, N]
+            self.last_mhc_mix_coeffs = A_l
+
+            if prev_mix_coeffs is not None:
+                if prev_mix_coeffs.dim() == 2 and x.dim() == 3:
+                    if prev_mix_coeffs.shape[1] == seq_len:
+                        mix_a = prev_mix_coeffs.unsqueeze(-1)
+                    else:
+                        mix_a = prev_mix_coeffs.unsqueeze(1)
+                else:
+                    mix_a = prev_mix_coeffs
+                if mix_a.shape[-1] == n_streams:
+                    a_eff = 0.5 * A_l + 0.5 * mix_a
+                    x_mixed = (a_eff.unsqueeze(-1) * x_streams).sum(dim=2)
+                elif mix_a.shape == x.shape or mix_a.shape[-1] == 1:
+                    x_mixed = (A_l.unsqueeze(-1) * x_streams).sum(dim=2) * torch.sigmoid(mix_a)
+                else:
+                    x_mixed = (A_l.unsqueeze(-1) * x_streams).sum(dim=2) * torch.sigmoid(mix_a.mean(dim=-1, keepdim=True))
+            else:
+                x_mixed = (A_l.unsqueeze(-1) * x_streams).sum(dim=2)
+
+            attn_out = self.attention(
+                x_mixed,
+                mask,
+                trust_scalars=trust_scalars,
+                load=load,
+                skip_engram=(active_engram is not None),
+                **kwargs,
+            )
+            b_res = torch.einsum('bsij,bsjd->bsid', B_l, x_streams)
+            c_branch = C_l.unsqueeze(-1) * attn_out.unsqueeze(2)
+            mhc_out = (b_res + c_branch).mean(dim=2)
+            x = self.norm1(mhc_out)
+        else:
+            if prev_mix_coeffs is not None:
+                if prev_mix_coeffs.dim() == 2 and x.dim() == 3:
+                    mix_a = prev_mix_coeffs.unsqueeze(-1)
+                else:
+                    mix_a = prev_mix_coeffs
+                if mix_a.shape[-1] == 1 or mix_a.shape == x.shape:
+                    x_mixed = x * torch.sigmoid(mix_a)
+                else:
+                    # Stream-averaged shifted mixing projection
+                    x_mixed = x * torch.sigmoid(mix_a.mean(dim=-1, keepdim=True))
+                self.last_mhc_mix_coeffs = torch.sigmoid(x.mean(dim=-1, keepdim=True))
+            else:
+                x_mixed = x
+
+            # Attention with residual (passes S-Path topology vectors & CSA2/CED kwargs if present)
+            attn_out = self.attention(
+                x_mixed,
+                mask,
+                trust_scalars=trust_scalars,
+                load=load,
+                skip_engram=(active_engram is not None),
+                **kwargs,
+            )
+            x = self.norm1(x + attn_out)
         
         # Feed-forward with residual
         ff_out = self.ff(x)

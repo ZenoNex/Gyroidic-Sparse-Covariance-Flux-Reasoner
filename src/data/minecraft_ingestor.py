@@ -17,6 +17,7 @@ Date: May 2026
 import os
 import io
 import gzip
+import hashlib
 import zlib
 import struct
 import zipfile
@@ -274,17 +275,42 @@ class JarModExtractor:
         try:
             import zipfile
             import hashlib
-            
-            # Deep-hash signature detection via SHA256 of .class entry points
+
+            text_exts = (".lua", ".txt", ".json", ".cfg", ".prop")
+            max_entry_bytes = 131072
+            max_text_entries = 64
+
+            # Deep-hash signature detection via SHA256 of .class entry points + bounded text extraction
             if zipfile.is_zipfile(filepath):
                 with zipfile.ZipFile(filepath, 'r') as zf:
                     class_hashes = []
+                    text_entries_loaded = 0
                     for zip_info in zf.infolist():
-                        if zip_info.filename.endswith('.class'):
+                        fname = zip_info.filename
+                        fname_lower = fname.lower()
+                        if fname.endswith('.class'):
                             try:
-                                class_bytes = zf.read(zip_info.filename)
+                                class_bytes = zf.read(fname)
                                 class_hash = hashlib.sha256(class_bytes).hexdigest()
-                                class_hashes.append(f"{zip_info.filename}:{class_hash}")
+                                class_hashes.append(f"{fname}:{class_hash}")
+                            except Exception:
+                                pass
+                        elif (
+                            not zip_info.is_dir()
+                            and fname_lower.endswith(text_exts)
+                            and text_entries_loaded < max_text_entries
+                            and zip_info.file_size <= 524288
+                        ):
+                            try:
+                                raw_entry = zf.read(fname)[:max_entry_bytes]
+                                text_content = raw_entry.decode("utf-8", errors="replace")
+                                extracted.append({
+                                    "filename": fname,
+                                    "source_mod": filepath.name,
+                                    "content": text_content,
+                                    "size": len(text_content),
+                                })
+                                text_entries_loaded += 1
                             except Exception:
                                 pass
                     
@@ -428,23 +454,149 @@ class MinecraftIngestionPipeline:
     Coordinates region file scans, script extractions, and spatial voxel projections.
     Fuses spatial NBT/Block parameters with textual scripts as Voxel-Text Dyads.
     """
-    def __init__(self, codec_config: CodecConfig, poly_config: PolynomialCoprimeConfig):
+    def __init__(self, codec_config: CodecConfig, poly_config: Optional[PolynomialCoprimeConfig] = None):
         self.config = codec_config
+        if poly_config is None:
+            poly_config = PolynomialCoprimeConfig(
+                k=codec_config.K,
+                degree=4,
+                basis_type='chebyshev',
+                learnable=True,
+                use_saturation=True
+            )
         self.poly_config = poly_config
-        self.poly_config = PolynomialCoprimeConfig(
-            k=codec_config.K,
-            degree=4,
-            basis_type='chebyshev',
-            learnable=True,
-            use_saturation=True
-        )
         self.validator = TopologicalIngestionValidator(
             poly_config=self.poly_config,
             state_dim=codec_config.n * codec_config.n,
             scale=65536.0,
             min_rank_ratio=0.3,
         )
-        self.voxel_projector = VoxelSpectralProjector(codec_config, poly_config)
+        self.voxel_projector = VoxelSpectralProjector(codec_config, self.poly_config)
+
+    @staticmethod
+    def _deterministic_item_id(item_name: str) -> int:
+        digest = hashlib.blake2s(str(item_name).encode("utf-8"), digest_size=4).digest()
+        val = int.from_bytes(digest, "big") & 0x7FFFFFFF
+        return val if val > 0 else 1
+
+    def _populate_cleanroom_from_tile_entities(
+        self,
+        tile_entities: List[Dict[str, Any]],
+        expanded_inventory: Any,
+        topo_radar: Any,
+    ) -> None:
+        from src.environment.cleanroom_mechanics import ItemStack, ItemMetadata
+
+        for idx_te, te in enumerate(tile_entities):
+            if not isinstance(te, dict):
+                continue
+            te_id = str(te.get("id", te.get("Id", ""))).lower()
+
+            # 1. Chest / container Items NBT -> ExpandedInventorySystem
+            items = te.get("Items", te.get("items", []))
+            if isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    item_str = str(item.get("id", item.get("Name", ""))).strip()
+                    if not item_str:
+                        continue
+                    item_id = self._deterministic_item_id(item_str)
+                    raw_count = item.get("Count", item.get("count", 1))
+                    count = max(1, int(raw_count) if raw_count is not None else 1)
+                    tag = item.get("tag", {})
+                    display_name = None
+                    if isinstance(tag, dict):
+                        display = tag.get("display", {})
+                        if isinstance(display, dict) and "Name" in display:
+                            display_name = str(display["Name"])
+                    meta = ItemMetadata(
+                        display_name=display_name or item_str,
+                        tags={item_str},
+                        custom_nbt=dict(tag) if isinstance(tag, dict) else {},
+                    )
+                    expanded_inventory.add_item(
+                        ItemStack(item_id=item_id, count=count, metadata=meta)
+                    )
+
+            # 2. Signs -> JourneyTopoRadar waypoints
+            has_sign_text = any(k in te for k in ("Text1", "Text2", "Text3", "Text4", "front_text", "back_text"))
+            if "sign" in te_id or has_sign_text:
+                sx = float(te.get("x", 0.0))
+                sy = float(te.get("y", 64.0))
+                sz = float(te.get("z", 0.0))
+                sign_label = ""
+                for key in ("Text1", "Text2", "Text3", "Text4"):
+                    txt = str(te.get(key, "")).strip()
+                    if txt and txt != '{"text":""}':
+                        sign_label = txt
+                        break
+                if not sign_label and isinstance(te.get("front_text"), dict):
+                    msgs = te["front_text"].get("messages", [])
+                    for msg in msgs:
+                        if msg and str(msg).strip() != '{"text":""}':
+                            sign_label = str(msg).strip()
+                            break
+                wp_name = f"Sign_{int(sx)}_{int(sy)}_{int(sz)}_{idx_te}"
+                if sign_label:
+                    wp_name = f"{sign_label[:32]}@{int(sx)},{int(sy)},{int(sz)}"
+                topo_radar.add_waypoint(wp_name, (sx, sy, sz), betti_signature=1.0, is_death=False)
+
+    def _populate_cleanroom_from_level_dat(
+        self,
+        level_data: Dict[str, Any],
+        expanded_inventory: Any,
+        topo_radar: Any,
+    ) -> None:
+        if not isinstance(level_data, dict) or not level_data:
+            return
+        data_comp = level_data.get("Data", level_data)
+        if not isinstance(data_comp, dict):
+            return
+
+        # Player coordinates, death coordinates, and inventory
+        player = data_comp.get("Player", {})
+        if isinstance(player, dict):
+            pos = player.get("Pos")
+            if isinstance(pos, list) and len(pos) >= 3:
+                topo_radar.add_waypoint(
+                    "Player_Pos",
+                    (float(pos[0]), float(pos[1]), float(pos[2])),
+                    betti_signature=1.0,
+                    is_death=False,
+                )
+            death_loc = player.get("LastDeathLocation")
+            if isinstance(death_loc, dict) and isinstance(death_loc.get("pos"), list) and len(death_loc["pos"]) >= 3:
+                dp = death_loc["pos"]
+                topo_radar.record_death_fossil(
+                    "player",
+                    (float(dp[0]), float(dp[1]), float(dp[2])),
+                    cause="level_dat_last_death",
+                )
+            p_inv = player.get("Inventory", [])
+            if isinstance(p_inv, list) and p_inv:
+                self._populate_cleanroom_from_tile_entities(
+                    [{"Items": p_inv}], expanded_inventory, topo_radar
+                )
+
+        if all(k in data_comp for k in ("SpawnX", "SpawnY", "SpawnZ")):
+            topo_radar.add_waypoint(
+                "World_Spawn",
+                (float(data_comp["SpawnX"]), float(data_comp["SpawnY"]), float(data_comp["SpawnZ"])),
+                betti_signature=1.0,
+                is_death=False,
+            )
+
+        if all(k in data_comp for k in ("DeathX", "DeathY", "DeathZ")):
+            topo_radar.record_death_fossil(
+                "player",
+                (float(data_comp["DeathX"]), float(data_comp["DeathY"]), float(data_comp["DeathZ"])),
+                cause="level_dat_death_coords",
+            )
+
+        level_tes = data_comp.get("TileEntities", data_comp.get("block_entities", []))
+        if isinstance(level_tes, list) and level_tes:
+            self._populate_cleanroom_from_tile_entities(level_tes, expanded_inventory, topo_radar)
 
     def ingest_minecraft_world(
         self, 
@@ -465,6 +617,10 @@ class MinecraftIngestionPipeline:
         region_dir = world_path / "region"
         level_dat = world_path / "level.dat"
 
+        from src.environment.cleanroom_mechanics import ExpandedInventorySystem, JourneyTopoRadar
+        expanded_inventory = ExpandedInventorySystem(slot_count=36)
+        topo_radar = JourneyTopoRadar()
+
         results = {
             "world_name": world_path.name,
             "chunks_processed": 0,
@@ -476,7 +632,9 @@ class MinecraftIngestionPipeline:
             "commutativity_gap": 0.0,
             "noncommutativity_curvature": 0.0,
             "logs": [],
-            "extracted_text": []
+            "extracted_text": [],
+            "expanded_inventory": expanded_inventory,
+            "topo_radar": topo_radar,
         }
 
         # 1. Parse level.dat if present to fetch world-wide metadata
@@ -485,14 +643,27 @@ class MinecraftIngestionPipeline:
             try:
                 reader = NBTReader(level_dat.read_bytes())
                 _, level_data = reader.read_root()
+                self._populate_cleanroom_from_level_dat(level_data, expanded_inventory, topo_radar)
+                data_comp = level_data.get("Data", level_data) if isinstance(level_data, dict) else {}
+                if isinstance(data_comp, dict):
+                    lvl_tes = data_comp.get("TileEntities", data_comp.get("block_entities", []))
+                    if isinstance(lvl_tes, list) and lvl_tes:
+                        extracted_text_from_level = self._extract_nbt_texts({"TileEntities": lvl_tes})
+                    else:
+                        extracted_text_from_level = []
+                else:
+                    extracted_text_from_level = []
                 results["logs"].append("Parsed level.dat successfully.")
             except Exception as e:
+                extracted_text_from_level = []
                 results["logs"].append(f"Failed to parse level.dat: {e}")
+        else:
+            extracted_text_from_level = []
 
         # 2. Extract block patterns and modded block entity NBTs
         combined_voxel_residue = torch.zeros(self.config.K, self.config.n, self.config.n)
         active_chunks = 0
-        extracted_text = []
+        extracted_text = list(extracted_text_from_level)
 
         if region_dir.exists():
             mca_files = list(region_dir.glob("*.mca"))
@@ -522,6 +693,11 @@ class MinecraftIngestionPipeline:
                                     # Extract signs, chests, books, and OpenComputers/ComputerCraft tile entities
                                     texts = self._extract_nbt_texts(chunk_nbt)
                                     extracted_text.extend(texts)
+                                    lvl_c = chunk_nbt.get("Level", chunk_nbt)
+                                    chunk_tes = lvl_c.get("TileEntities", lvl_c.get("block_entities", [])) if isinstance(lvl_c, dict) else []
+                                    if isinstance(chunk_tes, list) and chunk_tes:
+                                        self._populate_cleanroom_from_tile_entities(chunk_tes, expanded_inventory, topo_radar)
+                                    topo_radar.explored_chunks.add((cx, cz))
                 except Exception as e:
                     results["logs"].append(f"Error parsing region {mca_file.name}: {e}")
 
@@ -589,6 +765,14 @@ class MinecraftIngestionPipeline:
             results["commutativity_gap"] = 0.0
             results["noncommutativity_curvature"] = 0.0
             results["extracted_text"] = extracted_text
+            results["expanded_inventory_summary"] = {
+                "populated_slots": sum(1 for s in expanded_inventory.slots if s is not None),
+                "total_items": sum(s.count for s in expanded_inventory.slots if s is not None),
+            }
+            results["topo_radar_summary"] = {
+                "waypoint_count": len(topo_radar.waypoints),
+                "explored_chunks": len(topo_radar.explored_chunks),
+            }
             return results
 
         # 5. Non-commutative product of Voxel and Text (Braid Group representation)
@@ -613,6 +797,14 @@ class MinecraftIngestionPipeline:
         # Curvature metric estimation based on commutativity gap
         results["noncommutativity_curvature"] = math.tanh(results["commutativity_gap"] * 2.0)
         
+        results["expanded_inventory_summary"] = {
+            "populated_slots": sum(1 for s in expanded_inventory.slots if s is not None),
+            "total_items": sum(s.count for s in expanded_inventory.slots if s is not None),
+        }
+        results["topo_radar_summary"] = {
+            "waypoint_count": len(topo_radar.waypoints),
+            "explored_chunks": len(topo_radar.explored_chunks),
+        }
         return results
 
     def extract_inworld_computer_scripts(self, world_dir: Union[str, Path]) -> List[Dict[str, Any]]:

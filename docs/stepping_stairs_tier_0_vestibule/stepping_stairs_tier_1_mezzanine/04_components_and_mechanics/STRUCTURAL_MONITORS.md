@@ -6,7 +6,7 @@
 
 ## 1. CollapsePathPoisoner (AdversarialStressTester)
 
-**Source**: [`src/core/collapse_poisoner.py`](../../../../src/core/collapse_poisoner.py) (155 lines)
+**Source**: [`src/core/collapse_poisoner.py`](../../../../src/core/collapse_poisoner.py) (181 lines)
 
 Generates synthetic "rupture" events to verify the Speculative Homology Engine detects structural failures correctly.
 
@@ -24,7 +24,7 @@ Generates synthetic "rupture" events to verify the Speculative Homology Engine d
 
 ## 2. LinguisticEntropyMonitor
 
-**Source**: [`src/core/narrative_collapse.py`](../../../../src/core/narrative_collapse.py) (108 lines)
+**Source**: [`src/core/narrative_collapse.py`](../../../../src/core/narrative_collapse.py) (186 lines)
 
 Monitors reasoning chain smoothness to detect hallucination loops and artificial smoothing.
 
@@ -39,11 +39,13 @@ Uses `ResidueObstructionGraph` for PAS_h integration. Forward returns `{entropy,
 
 ## 3. RelationalKappa
 
-**Source**: [`src/core/relational_kappa.py`](../../../../src/core/relational_kappa.py) (149 lines)
+**Source**: [`src/core/relational_kappa.py`](../../../../src/core/relational_kappa.py) (154 lines)
 
 Context-dependent soliton threshold  never learned, always architectural.
 
 $$\kappa(t) = \mu_{\text{rupture}}(t) + \lambda \cdot \sigma_{\text{rupture}}(t)$$
+
+where $\sigma_{\text{rupture}}(t)$ is computed from `tension_history` via `compute_bounded_correlation` ([`src/core/martinova_correlation.py`](../../../../src/core/martinova_correlation.py)).
 
 | Parameter | Value | Constraint |
 |-----------|-------|-----------|
@@ -62,7 +64,7 @@ $$\kappa(t) = \mu_{\text{rupture}}(t) + \lambda \cdot \sigma_{\text{rupture}}(t)
 
 ## 4. Yield Criteria
 
-**Source**: [`src/core/yield_criteria.py`](../../../../src/core/yield_criteria.py) (76 lines)
+**Source**: [`src/core/yield_criteria.py`](../../../../src/core/yield_criteria.py) (144 lines)
 
 Dual-regime plasticity for information flow:
 
@@ -85,24 +87,27 @@ Provides a convex envelope over MC rupture sites. Smoothly scales back pressure 
 
 ## 5. ValenceFunctional
 
-**Source**: [`src/core/valence_drive.py`](../../../../src/core/valence_drive.py) (54 lines)
+**Source**: [`src/core/valence_drive.py`](../../../../src/core/valence_drive.py) (163 lines)
 
-Measures the manifold's "hunger"  the drive to resolve structural dissonance.
+Measures the manifold's "hunger" — the drive to resolve structural dissonance across Metaphysical Entropy Bands:
 
-$$V = \eta \cdot \max(0, \; P_{\text{current}} - S_{\text{satisfaction}})$$
+$$H_{\text{meta}} = H_{\text{dementia}} + H_{\text{schizo}} + H_{\text{mischief}}$$
+$$V = \eta \cdot \left(\max(0, \; P_{\text{current}} - S_{\text{satisfaction}}) + \text{Dissonance} + \text{GombocDrift}\right)$$
 
-where $S$ is an EMA baseline updated as `S  0.99S + 0.01P`.
+where $S$ is a non-differentiable EMA satisfaction baseline updated via Wattsian unlearning (`S <- effective_decay * S + (1 - effective_decay) * mean(P)`):
 
-| Parameter | Default | Purpose |
+| Mechanism / Parameter | Behavior / Value | Purpose |
 |-----------|---------|---------|
-| `decay` | 0.99 | EMA decay for satisfaction baseline |
-| `hunger_scale` () | 1.0 | Amplification of hunger signal |
+| `decay` | `0.99` (nominal) | Normal EMA decay for satisfaction baseline |
+| Wattsian decay acceleration | `effective_decay = 0.85` | Triggered when `entropy < 0.05` or `pressure_var < 1e-6` to accelerate unlearning under stagnation |
+| `hunger_scale` ($\eta$) | `1.0` | Amplification of hunger signal |
+| Metaphysical Entropy Bands | `0.5 * mischief.mean() + 0.3 * entropy.mean()` | Adds `H_mischief` and combined `H_dementia + H_schizo` dissonance terms |
+| Martinova dispersion trigger | `dissonance += 1.5` when `cat_corr >= 0.99` | Uses `compute_bounded_correlation(categories)` to force dispersion under category collapse |
+| Gomboc downhill drift | `evaluate_gomboc_monostatic_potential` (`src/core/invariants.py`) | Prevents symmetric flat-plateau trapping when `is_rigid` or `surprise <= 1e-6` |
+| `get_metrics()` | 300s half-life starvation decay (floor `0.15`) | Returns `asymptotic_satisfaction` and `current_hunger_drive` for diegetic telemetry |
+| `quench(amount=0.35)` | Clamped update to `satisfaction` in `[0.0, 1.0]` | Replenishes satisfaction and resets starvation timer when novel residues are ingested |
 
-Returns scalar hunger tensor. Zero hunger = system is at or below its historical satisfaction level.
-
----
-
-## 6. Integration Map
+Returns scalar/tensor hunger signal. Zero surprise alone no longer traps the manifold due to Metaphysical Entropy dissonance and monostatic Gomboc drift.
 
 ---
 
@@ -223,5 +228,19 @@ Guards against covert reward-hacking into overly smooth narrative templates ("te
   - `UniversalOrchestrator.check_safety` (`src/core/orchestrator.py`) audits live `current_state` against `_last_pre_flow_state` captured before Ley Line skip-jumps.
   - `DiegeticPhysicsEngine._train_mimicry` and `_train_mimicry_step` (`src/ui/diegetic_backend.py`) audit `(current_state, seed_state)` and damp mimicry step sizes (`0.5x`) whenever artificial narrative smoothing fires.
 - **Chen-Stein Hypergraph Anomaly & Recursive Generalization**: `audit_hypergraph_stein_degree_anomaly` evaluates vertex-degree heterogeneity via Zhu, Xu & Reinert (`docs/2611.04705v1.pdf`), complementing the recursive-generalization perspective in `docs/AI's Biggest Problem Disappeared Overnight.txt` and cryptographic/topological $(t, n)$ Shamir sharing (`ShamirThresholdSharing`, `NonEulerShamirTopologySharing` in `src/p2p/bonfire_consensus.py`).
+
+---
+
+## 11. Structural Safety Monitors (`src/core/structural_monitors.py`)
+
+**Source**: [`src/core/structural_monitors.py`](../../../../src/core/structural_monitors.py) (213 lines)
+
+Non-parametric structural safety monitors for anti-scaling collapse, layer incommensurativity, and anti-gaslight sycophancy gating. All three classes carry **zero trainable parameters** (`nn.Parameter`-free) and remain strictly independent of trainable scalar loss heads.
+
+| Class | State / Parameters | Key Methods | Trigger / Invariant |
+|---|---|---|---|
+| `AntiScalingMonitor` | Rolling `window_size=100` buffers (`grad_norm_history`, `loss_history`) | `update(grad_norm, loss)`, `check_paradox()` | Linear-regression slope check comparing `grad_slope` vs `loss_slope`; `paradox_score > 0` when both decrease and `rel_grad_slope < 1.5 * rel_loss_slope` |
+| `MetaInfraIntraMonitor` | EMA buffers (`rho_meta`, `rho_infra`, `rho_intra`), `ema_alpha=0.1` | `update(...)`, `check_incommensurativity()`, `audit_alabama_apportionment_paradox(house_size_h)` | Flags `incommensurativity_score > 0` when `rho_meta` exceeds both `rho_infra` and `rho_intra`; audits discrete mod-3 Hamilton Alabama Paradox jumps |
+| `FailureGaslightSycophancyGate` | `reproduction_threshold=0.05` (no `nn.Parameter`) | `check_sycophancy(external_pressure_norm, internal_reproduction_loss, is_destructive)` | Vetoes destructive updates (`returns False`) when `external_pressure_norm > 0.5` and `internal_reproduction_loss < reproduction_threshold` (`0.05`) |
 
 

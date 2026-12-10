@@ -81,7 +81,7 @@ graph TB
 
 | Layer | Shape | Purpose |
 |---|---|---|
-| `fingerprint_proj` | `nn.Linear(96, dim)` | Image Chebyshev fingerprint: K_IMAGE_MAX (32)  3 channels (L/Cr/Cb) = 96 dims. Replaces old 137-dim histogram. |
+| `fingerprint_proj` | `nn.Linear(96, dim)` | Image Chebyshev fingerprint: K_IMAGE_MAX (32) x 3 channels (L/Cr/Cb) = 96 dims. Backward-compatible with the 137-bin Pusafiliacrimonto UI spectral ribbon (`diegetic_terminal.html`). |
 | `audio_dyad_proj` | `nn.Linear(64, dim)` | Audio Chebyshev harmonics: K_AUDIO_MAX = 64 coefficients from Panel C. |
 | `residue_feedback_proj` | `nn.Linear(32, dim)` | Projects structural residues and self-fingerprint back into meta_state. |
 
@@ -433,6 +433,11 @@ The documentation outlines a planned **Topological Image Surrogate** to translat
 - **Shared LeyLine Field**: `DiegeticPhysicsEngine` mounts `self.ley_line_tracker` (`LeyLineTracker(num_samples=dim)`), synchronized from `HybridAI.ley_line_tracker` during hybrid inference.
 - **Mimicry Guards (`_train_mimicry` & `_train_mimicry_step`)**: Alongside Voynich seam cuts, Chern-Simons seal, Anti-Sycophancy, TrustVault MDL, Love null-space projection, JEPA transition energy, and Hebbian updates, mimicry steps now query `ley_line_tracker.compute_local_neighborhood_signal`, `modular_rns.repunit_crt_sparse_probe`, and `legibility_tripwire(current_state, seed_state)` (damping steps by `0.5x` on RNS parity drops `< 0.25` or narrative smoothing warnings, and logging `ley_gain`, `ley_shear_active`, `rns_parity_ratio`, `legibility_warning`, and `legibility_gap` in `last_mimicry_telemetry`).
 - **KAGH/CALM Adaptation & RNS Bounds**: Online MAML loops (`self.calm.adapt`, `self.kagh_drafter.adapt_online`) receive `ley_line_tracker` and `modular_rns`, and the KAGH Kelly-safe fallback uses canonical `self.modular_rns.get_hybrid_modulus()`.
+
+### 9.4 `HybridPhysicsBackend` & Orchestrator Binding (`src/ui/diegetic_backend.py`)
+`HybridPhysicsBackend` (`src/ui/diegetic_backend.py:9281`, superseding the deleted `src/core/hybrid_backend.py`) coordinates spatial land-rent metric curvature, financial feeds (`InvestorNewsIngestor`), and scientific feeds (`ArXivSovereignIngestor`):
+- **Core Methods**: `bind_engine(engine)`, `set_larynx(larynx)`, `expand_categories(new_categories)`, `fetch_spatial_land_value(bbox, query)` (updates `spatial_metric` $4\times 4$ tensor and `land_value_scale`), `fetch_financial_feeds()`, `fetch_scientific_feeds()`, `multiplex_feed_chain()` (combines spatial metric diagonal, rent scale, and `steer_state_from_payloads`), `map_to_pointerless_octree(octree, spatial_payload)`, and `adapt_maml()` / `adapt_online()`.
+- **Bi-Directional Engine & Orchestrator Binding**: `UniversalOrchestrator` instantiates `self.hybrid_backend = HybridPhysicsBackend(state_dim=dim)` and calls `self.hybrid_backend.bind_engine(self)`. `DiegeticPhysicsEngine` accepts optional `orchestrator` / exposes `bind_orchestrator(orchestrator)` (avoiding eager `UniversalOrchestrator()` construction when `lightweight=True` or `Sovereign_Disable_Background="1"`), couples `orchestrator.hybrid_backend.spatial_metric` into `forward()` / `step()`, and integrates `VetoSubspace`, `RelationalKappa`, `ResonantSVNNOracle`, and `transact()` (`ChernSimonsValidator`).
 
 ---
 

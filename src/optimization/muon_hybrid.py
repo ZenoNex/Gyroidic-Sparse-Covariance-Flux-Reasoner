@@ -125,6 +125,82 @@ def zeropower_via_newtonschulz5(
     return X.to(dtype=orig_dtype)
 
 
+def sinkhorn_balanced_update(
+    G: torch.Tensor,
+    steps: int = 5,
+    eps: float = 1e-7,
+    tau: float = 0.05,
+) -> torch.Tensor:
+    """
+    DeepSeek-V4.1 Algorithm 1: Sinkhorn-Balanced Update for Engram, Embedding,
+    and Prediction-Head matrices.
+
+    Given Nesterov momentum matrix G in R^{m x n}:
+      1. Compute row norms rho_i = ||G[i, :]||_2 and mean rho_bar.
+      2. Mask near-zero rows: U^{(0)}[i, :] = 0 if rho_i <= tau * rho_bar.
+      3. Alternate odd-k row normalization and even-k column normalization
+         for K steps (K odd, default 5).
+      4. Convert unit row l2 norm to unit row RMS via Delta = sqrt(n) * U^{(K)}.
+    """
+    if G.dim() != 2:
+        raise ValueError(f"sinkhorn_balanced_update requires a 2D matrix, got shape {tuple(G.shape)}")
+    if G.numel() == 0:
+        return G.clone()
+
+    orig_dtype = G.dtype
+    U = _apply_boundary_sentinel(G.float())
+    if float(U.abs().max().item()) == 0.0:
+        return torch.zeros_like(G)
+
+    m, n = U.shape
+    num_steps = max(1, int(steps))
+    if num_steps % 2 == 0:
+        num_steps += 1
+
+    row_norms = torch.linalg.norm(U, ord=2, dim=1, keepdim=True)
+    rho_bar = row_norms.mean()
+    active_rows = row_norms > (float(tau) * rho_bar)
+    U = torch.where(active_rows, U, torch.zeros_like(U))
+
+    for k in range(1, num_steps + 1):
+        if k % 2 == 1:
+            r_norm = torch.linalg.norm(U, ord=2, dim=1, keepdim=True)
+            U = torch.where(r_norm > 0.0, U / (r_norm + float(eps)), torch.zeros_like(U))
+        else:
+            c_norm = torch.linalg.norm(U, ord=2, dim=0, keepdim=True)
+            U = torch.where(c_norm > 0.0, U / (c_norm + float(eps)), torch.zeros_like(U))
+
+    delta = math.sqrt(float(n)) * U
+    return delta.to(dtype=orig_dtype)
+
+
+def head_wise_muon(
+    G: torch.Tensor,
+    num_heads: int = 1,
+    steps: Optional[int] = None,
+    eps: float = 1e-7,
+) -> torch.Tensor:
+    """
+    DeepSeek-V4.1 Head-Wise Muon:
+    Splits Q/K weight matrices into per-head blocks and applies independent
+    Newton-Schulz quintic polar orthogonalization to each head preconditioner.
+    """
+    if G.dim() != 2:
+        raise ValueError(f"head_wise_muon requires a 2D matrix, got shape {tuple(G.shape)}")
+    h = max(1, int(num_heads))
+    if h == 1:
+        return zeropower_via_newtonschulz5(G, steps=steps, eps=eps)
+
+    rows, cols = G.shape
+    if rows % h == 0 and (rows // h) >= 2:
+        chunks = torch.chunk(G, h, dim=0)
+        return torch.cat([zeropower_via_newtonschulz5(c, steps=steps, eps=eps) for c in chunks], dim=0)
+    if cols % h == 0 and (cols // h) >= 2:
+        chunks = torch.chunk(G, h, dim=1)
+        return torch.cat([zeropower_via_newtonschulz5(c, steps=steps, eps=eps) for c in chunks], dim=1)
+    return zeropower_via_newtonschulz5(G, steps=steps, eps=eps)
+
+
 class MuonOptimizer(Optimizer):
     """
     Momentum Orthogonalized by Newton-Schulz (Muon) Optimizer.
@@ -141,15 +217,30 @@ class MuonOptimizer(Optimizer):
         nesterov: bool = True,
         ns_steps: Optional[int] = None,
         weight_decay: float = 0.0,
-        scale_mode: str = "spectral"
+        scale_mode: str = "spectral",
+        use_sinkhorn: bool = False,
+        sinkhorn_steps: int = 5,
+        sinkhorn_tau: float = 0.05,
+        sinkhorn_gamma: float = 0.18,
+        head_wise: bool = False,
+        num_heads: int = 1,
+        head_wise_muon: Optional[bool] = None,
     ):
+        if head_wise_muon is not None:
+            head_wise = bool(head_wise_muon)
         defaults = dict(
             lr=lr,
             momentum=momentum,
             nesterov=nesterov,
             ns_steps=ns_steps,
             weight_decay=weight_decay,
-            scale_mode=scale_mode
+            scale_mode=scale_mode,
+            use_sinkhorn=use_sinkhorn,
+            sinkhorn_steps=sinkhorn_steps,
+            sinkhorn_tau=sinkhorn_tau,
+            sinkhorn_gamma=sinkhorn_gamma,
+            head_wise=head_wise,
+            num_heads=num_heads,
         )
         super().__init__(params, defaults)
 
@@ -169,6 +260,12 @@ class MuonOptimizer(Optimizer):
             ns_steps = group['ns_steps']
             weight_decay = group['weight_decay']
             scale_mode = group['scale_mode']
+            use_sinkhorn = group.get('use_sinkhorn', False)
+            sinkhorn_steps = group.get('sinkhorn_steps', 5)
+            sinkhorn_tau = group.get('sinkhorn_tau', 0.05)
+            sinkhorn_gamma = group.get('sinkhorn_gamma', 0.18)
+            head_wise = group.get('head_wise_muon') if group.get('head_wise_muon') is not None else group.get('head_wise', False)
+            num_heads = group.get('num_heads', 1)
 
             for p in group['params']:
                 if p.grad is None or p.numel() == 0:
@@ -187,8 +284,8 @@ class MuonOptimizer(Optimizer):
                 state['step'] += 1
                 buf = state['momentum_buffer']
 
-                # Decoupled weight decay
-                if weight_decay != 0.0:
+                # Decoupled weight decay (skipped for Sinkhorn-balanced embedding updates per DeepSeek-V4.1)
+                if weight_decay != 0.0 and not use_sinkhorn:
                     p.mul_(1.0 - lr * weight_decay)
 
                 # First moment update
@@ -199,17 +296,28 @@ class MuonOptimizer(Optimizer):
                 else:
                     update_matrix = buf
 
-                # Polar decomposition via Newton-Schulz iteration
+                # Polar decomposition via Newton-Schulz or Sinkhorn-balanced embedding update
                 if p.dim() == 2:
-                    ortho_update = zeropower_via_newtonschulz5(update_matrix, steps=ns_steps)
-                    if scale_mode == "spectral":
-                        # Standard Muon spectral norm calibration
-                        scale = max(1.0, math.sqrt(p.size(0) / max(1, p.size(1))))
-                    elif scale_mode == "frobenius":
-                        scale = math.sqrt(max(p.size(0), p.size(1)))
+                    if use_sinkhorn:
+                        delta = sinkhorn_balanced_update(
+                            update_matrix,
+                            steps=sinkhorn_steps,
+                            tau=sinkhorn_tau,
+                        )
+                        p.add_(delta, alpha=-lr * float(sinkhorn_gamma))
                     else:
-                        scale = 1.0
-                    p.add_(ortho_update, alpha=-lr * scale)
+                        if head_wise and int(num_heads) > 1:
+                            ortho_update = head_wise_muon(update_matrix, num_heads=int(num_heads), steps=ns_steps)
+                        else:
+                            ortho_update = zeropower_via_newtonschulz5(update_matrix, steps=ns_steps)
+                        if scale_mode == "spectral":
+                            # Standard Muon spectral norm calibration
+                            scale = max(1.0, math.sqrt(p.size(0) / max(1, p.size(1))))
+                        elif scale_mode == "frobenius":
+                            scale = math.sqrt(max(p.size(0), p.size(1)))
+                        else:
+                            scale = 1.0
+                        p.add_(ortho_update, alpha=-lr * scale)
                 else:
                     # Fallback for non-2D tensors if accidentally included
                     p.add_(update_matrix, alpha=-lr)
@@ -244,6 +352,10 @@ class MuonRicciHybridOptimizer(Optimizer):
         min_2d_dim: int = 8,
         enable_mdl_gate: bool = False,
         mdl_beta: float = 1.0,
+        head_wise_muon_flag: bool = False,
+        num_heads: int = 1,
+        use_sinkhorn_embeddings: bool = False,
+        sinkhorn_gamma: float = 0.18,
     ):
         self.fuse_chern_simons = fuse_chern_simons
         # Only bind engines that actually implement hardware Chern-Simons kernels
@@ -252,23 +364,32 @@ class MuonRicciHybridOptimizer(Optimizer):
         self.min_2d_dim = min_2d_dim
         self.enable_mdl_gate = enable_mdl_gate
         self.mdl_beta = mdl_beta
+        self.head_wise_muon_flag = head_wise_muon_flag
+        self.num_heads = max(1, int(num_heads))
+        self.use_sinkhorn_embeddings = use_sinkhorn_embeddings
+        self.sinkhorn_gamma = float(sinkhorn_gamma)
         self.last_mdl_metrics: Dict[str, Any] = {}
 
-        # Categorize parameters into Muon 2D group and Ricci 1D group
+        # Categorize parameters into Muon 2D group, optional Sinkhorn group, and Ricci 1D group
         param_list = list(params)
         muon_params = []
+        sinkhorn_params = []
         ricci_params = []
 
         for item in param_list:
             if isinstance(item, dict):
                 p_items = item.get('params', [])
+                item_sinkhorn = bool(item.get('use_sinkhorn', False))
             else:
                 p_items = [item]
+                item_sinkhorn = False
 
             for p in p_items:
                 if not isinstance(p, torch.Tensor) or not p.requires_grad:
                     continue
-                if p.dim() == 2 and min(p.shape) >= self.min_2d_dim:
+                if p.dim() == 2 and item_sinkhorn:
+                    sinkhorn_params.append(p)
+                elif p.dim() == 2 and min(p.shape) >= self.min_2d_dim:
                     muon_params.append(p)
                 else:
                     ricci_params.append(p)
@@ -283,20 +404,37 @@ class MuonRicciHybridOptimizer(Optimizer):
                 'ns_steps': ns_steps,
                 'weight_decay': weight_decay,
                 'seam_width': seam_width,
-                'is_muon': True
+                'is_muon': True,
+                'use_sinkhorn': False,
+                'head_wise': self.head_wise_muon_flag,
+                'num_heads': self.num_heads,
             },
-            {
-                'name': 'ricci_1d',
-                'params': ricci_params,
-                'lr': lr_1d,
-                'momentum': 0.9,
-                'beta2': 0.999,
-                'eps': 1e-8,
-                'weight_decay': weight_decay * 0.1,
-                'seam_width': seam_width,
-                'is_muon': False
-            }
         ]
+        if len(sinkhorn_params) > 0:
+            groups.append({
+                'name': 'sinkhorn_2d',
+                'params': sinkhorn_params,
+                'lr': lr,
+                'momentum': momentum,
+                'nesterov': nesterov,
+                'ns_steps': ns_steps,
+                'weight_decay': 0.0,
+                'seam_width': seam_width,
+                'is_muon': True,
+                'use_sinkhorn': True,
+                'sinkhorn_gamma': self.sinkhorn_gamma,
+            })
+        groups.append({
+            'name': 'ricci_1d',
+            'params': ricci_params,
+            'lr': lr_1d,
+            'momentum': 0.9,
+            'beta2': 0.999,
+            'eps': 1e-8,
+            'weight_decay': weight_decay * 0.1,
+            'seam_width': seam_width,
+            'is_muon': False
+        })
 
         defaults = dict(
             lr=lr,
@@ -379,9 +517,21 @@ class MuonRicciHybridOptimizer(Optimizer):
                     else:
                         u = buf
 
-                    # Newton-Schulz polar update
-                    ortho_update = zeropower_via_newtonschulz5(u, steps=ns_steps)
-                    scale = max(1.0, math.sqrt(p.size(0) / max(1, p.size(1))))
+                    # Newton-Schulz polar update or Sinkhorn-balanced update
+                    use_group_sinkhorn = group.get('use_sinkhorn', False) or self.use_sinkhorn_embeddings
+                    if use_group_sinkhorn:
+                        ortho_update = sinkhorn_balanced_update(u)
+                        scale = float(group.get('sinkhorn_gamma', self.sinkhorn_gamma))
+                    elif group.get('head_wise', self.head_wise_muon_flag) and int(group.get('num_heads', self.num_heads)) > 1:
+                        ortho_update = head_wise_muon(
+                            u,
+                            num_heads=int(group.get('num_heads', self.num_heads)),
+                            steps=ns_steps,
+                        )
+                        scale = max(1.0, math.sqrt(p.size(0) / max(1, p.size(1))))
+                    else:
+                        ortho_update = zeropower_via_newtonschulz5(u, steps=ns_steps)
+                        scale = max(1.0, math.sqrt(p.size(0) / max(1, p.size(1))))
                     eff_lr = lr
                     if self.enable_mdl_gate:
                         mdl_info = RicciFlowOptimizer.compute_prequential_mdl_step_scale(

@@ -177,7 +177,7 @@ These questions from the original plan have been resolved:
 | Q10.4 Elipsodistrophy Switching | [OK] Resolved (Decoupled continuous density tensor from 2D percolation threshold) |
 | Q10.5 Drucker-Prager Convexity | [OK] Resolved (Euler-Heisenberg cubic screening & Feshbach-Zeno boundary decay in `SolitonStabilityHealer`) |
 | Q10.6 SAR* Computability | [OK] Resolved (Derived from PAS_h, Atrophy, & Veto Count in src/core/veto_subspace.py) |
-| Q10.7 SLERP/LERP Mode Labeling | Near-resolved (Exposed in ZeitgeistRouter diagnostics table) |
+| Q10.7 SLERP/LERP Mode Labeling | Unresolved / Aliased (`mode` emits `'interior' \| 'grazing' \| 'switching' \| 'undefined'`; literal `'slerp' \| 'lerp' \| 'void'` alias open) |
 | Q10.8 Anti-Disentanglement | [OK] Resolved (System 2 Hyperbolic Unfolding) |
 | Q11.1 LSS Correlation Break | [OK] Implemented (Exponential suppression factor $\beta$) |
 | Q11.2 Fibonacci Multipoles | [OK] Implemented (FibonacciResonanceEntropy + CoherentPrimeResonance) |
@@ -256,7 +256,7 @@ When $\text{SAR} > 0.85 \cdot \text{SAR}^*$, the system triggers `preemptive_mis
 ### Q10.7  SLERP/LERP Mode Labeling in Diagnostic Payload
 Should the ZeitgeistRouter's diagnostic output explicitly label the current navigation style as SLERP (`interior`) vs. LERP (`grazing`) vs. wandering glitch (`undefined`) in the payload for downstream consumers? This would expose "interpolation glitch potential" to any system that uses the `nc_curvature` signal. Would this exposure constitute a Tripwire 4 violation (Silent Failure  no intermediate visibility) if `nc_curvature` is already in the payload?
 
-**Status**: Near-resolved. `nc_curvature` is already in the diagnostics table (`ZEITGEIST_ROUTER 7`). In [`src/core/zeitgeist_router.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/zeitgeist_router.py), `_build_diagnostics` currently emits discrete mode classifications (`'interior' | 'grazing' | 'switching' | 'undefined'`) alongside curvature metrics rather than literal `'slerp' | 'lerp' | 'void'` strings. Adding a semantic alias would expose human-readable state classification without adding scalar gradient leakage. Likely safe.
+**Status**: Unresolved / Aliased. `nc_curvature` is already in the diagnostics table (`ZEITGEIST_ROUTER` Section 12). In [`src/core/zeitgeist_router.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/zeitgeist_router.py), `_build_diagnostics` emits discrete mode classifications (`'interior' | 'grazing' | 'switching' | 'undefined'`) alongside `compute_affordance_dwell_gibbs_routing` (`dwell_occupation_probs`, `coexistence_beta_star`), `rp4_void_lazarus_play` (`speculative_routing_mode`), and `step_isogeny_kummer_walk` — rather than literal `'slerp' | 'lerp' | 'void'` strings. Whether to emit `'slerp' | 'lerp' | 'void'` as an explicit diagnostic alias remains an open semantic surface.
 
 ## 11. Resolved Open Questions (Phase 10)
 

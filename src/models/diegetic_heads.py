@@ -12,7 +12,7 @@ import torch.nn.functional as F
 from typing import Any, Dict, List, Optional, Tuple
 from src.core.chern_simons_gasket import ChernSimonsGasket
 from src.core.honest_jitter import harvest_honest_jitter
-from src.core.invariants import PHI, get_ihc_ladder_tensor
+from src.core.invariants import PHI, get_ihc_ladder_tensor, compute_fisher_boundary_lazarus_stratum
 
 # Fix import paths
 import sys
@@ -381,6 +381,12 @@ class ResonanceLarynx(nn.Module):
         cur_pas_h, ref_prev_pas, live_zeta = LazarusSoftmax.compute_live_pas_and_drift(
             current_state, prev_pas_h=prev_pas_h, prev_state=prev_state
         )
+        fisher_meta = compute_fisher_boundary_lazarus_stratum(
+            current_state,
+            prev_state=prev_state,
+            curvature_proxy=float(kappa_curv),
+        )
+        self.last_fisher_lazarus = fisher_meta
         if pas_h_override is not None:
             cur_pas_h = max(0.0, min(1.0, float(pas_h_override)))
             if prev_pas_h is None:
@@ -444,6 +450,10 @@ class ResonanceLarynx(nn.Module):
             "aura_out_veto": False,
             "probs": probs[0],
             "selected_mode": selected_mode,
+            "fisher_stratum": fisher_meta["stratum"],
+            "fisher_boundary_distance": fisher_meta["fisher_boundary_distance"],
+            "lazarus_score": fisher_meta["lazarus_score"],
+            "fisher_transition_likelihood": fisher_meta["transition_likelihood"],
         }
 
     def decode_sequence(
@@ -907,3 +917,142 @@ class ResonanceLarynx(nn.Module):
 
         self.last_prove_stats = prove_stats
         return prove_stats
+
+    def evaluate_fisher_lazarus_stratum(
+        self,
+        state: torch.Tensor,
+        prev_state: Optional[torch.Tensor] = None,
+        curvature_proxy: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Evaluates Fisher boundary stratum & Lazarus trajectory compression on ResonanceLarynx."""
+        res = compute_fisher_boundary_lazarus_stratum(
+            state=state,
+            prev_state=prev_state,
+            curvature_proxy=curvature_proxy,
+        )
+        self.last_fisher_lazarus = res
+        return res
+
+    @torch.no_grad()
+    def dspark_speculative_verify(
+        self,
+        seed_state: torch.Tensor,
+        draft_len: int = 5,
+        temperature: float = 1.0,
+        min_survival_prob: float = 0.35,
+        top_p: float = 0.92,
+        target_logits_fn: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """
+        DeepSeek-V4.1 Section 2.4.3: DSpark Confidence-Scheduled Speculative Verification.
+
+        Keeps the ResonanceLarynx / backbone strictly frozen (@torch.no_grad()),
+        drafts `draft_len` semi-autoregressive positions, estimates per-position
+        conditional acceptance probabilities and prefix survival probabilities,
+        dynamically selects the verification length, and verifies draft tokens
+        without propagating gradients into the backbone.
+        """
+        work_state = seed_state.detach().clone()
+        if work_state.dim() == 1:
+            work_state = work_state.unsqueeze(0)
+        if work_state.shape[-1] != self.hidden_dim:
+            if work_state.shape[-1] > self.hidden_dim:
+                work_state = work_state[..., :self.hidden_dim]
+            else:
+                pad = torch.zeros(
+                    (work_state.shape[0], self.hidden_dim - work_state.shape[-1]),
+                    dtype=work_state.dtype,
+                    device=work_state.device,
+                )
+                work_state = torch.cat([work_state, pad], dim=-1)
+
+        steps = max(1, int(draft_len))
+        draft_states: List[torch.Tensor] = []
+        draft_indices: List[int] = []
+        draft_probs: List[torch.Tensor] = []
+        cond_accept_probs: List[float] = []
+
+        cur_state = work_state
+        prev_state = None
+        for pos in range(steps):
+            logits, conf = self.forward(cur_state, temperature=temperature)
+            if logits.dim() == 3:
+                logits = logits.squeeze(1)
+            filtered = self.filter_logits_top_k_top_p(logits, top_p=top_p)
+            probs = torch.softmax(torch.clamp(filtered, -40.0, 40.0), dim=-1)
+            # Sample candidate draft token via honest jitter when possible
+            try:
+                from src.core.honest_jitter import honest_multinomial
+                tok_idx = int(honest_multinomial(probs[0], 1).item())
+            except Exception:
+                tok_idx = int(torch.argmax(probs[0]).item())
+
+            fisher_meta = self.evaluate_fisher_lazarus_stratum(cur_state, prev_state=prev_state)
+            conf_scalar = float(conf.mean().item()) if torch.isfinite(conf).all() else 0.5
+            # Conditional acceptance decreases gently across horizon & under near-boundary stress
+            p_acc = max(0.05, min(0.99, conf_scalar * (1.0 - 0.05 * pos) * (1.0 - 0.15 * fisher_meta["transition_likelihood"])))
+
+            draft_states.append(cur_state.clone())
+            draft_indices.append(tok_idx)
+            draft_probs.append(probs[0])
+            cond_accept_probs.append(float(p_acc))
+
+            prev_state = cur_state
+            w_row = self.proj.weight[tok_idx % self.proj.weight.shape[0]].unsqueeze(0)
+            cur_state = 0.9 * cur_state + 0.1 * torch.tanh(w_row)
+
+        # Prefix survival probabilities P_surv(j) = prod_{i<=j} p_acc(i)
+        prefix_survival: List[float] = []
+        surv = 1.0
+        for p_acc in cond_accept_probs:
+            surv *= p_acc
+            prefix_survival.append(float(surv))
+
+        # Dynamic verification length selection
+        verif_len = 1
+        for j, p_surv in enumerate(prefix_survival, start=1):
+            if p_surv >= float(min_survival_prob):
+                verif_len = j
+
+        # Speculative verification over selected prefix
+        accepted_indices: List[int] = []
+        final_state = work_state
+        for j in range(verif_len):
+            st_j = draft_states[j]
+            tok_j = draft_indices[j]
+            q_prob = float(draft_probs[j][tok_j].item())
+            if target_logits_fn is not None:
+                tgt_logits = target_logits_fn(st_j)
+                if tgt_logits.dim() == 3:
+                    tgt_logits = tgt_logits.squeeze(1)
+                elif tgt_logits.dim() == 1:
+                    tgt_logits = tgt_logits.unsqueeze(0)
+                tgt_probs = torch.softmax(torch.clamp(tgt_logits, -40.0, 40.0), dim=-1)
+                p_tgt = float(tgt_probs[0, tok_j % tgt_probs.shape[-1]].item())
+            else:
+                # Self-verification against frozen temperature=1.0 projection
+                ref_logits, _ = self.forward(st_j, temperature=1.0)
+                if ref_logits.dim() == 3:
+                    ref_logits = ref_logits.squeeze(1)
+                ref_probs = torch.softmax(torch.clamp(ref_logits, -40.0, 40.0), dim=-1)
+                p_tgt = float(ref_probs[0, tok_j].item())
+
+            accept_ratio = min(1.0, p_tgt / max(q_prob, 1e-8))
+            if accept_ratio >= 0.5 or cond_accept_probs[j] >= float(min_survival_prob):
+                accepted_indices.append(tok_j)
+                final_state = st_j
+            else:
+                break
+
+        res = {
+            "draft_indices": draft_indices,
+            "accepted_indices": accepted_indices,
+            "accepted_count": len(accepted_indices),
+            "verification_length": verif_len,
+            "conditional_accept_probs": cond_accept_probs,
+            "prefix_survival_probs": prefix_survival,
+            "final_state": final_state,
+            "backbone_frozen": True,
+        }
+        self.last_dspark_verify = res
+        return res

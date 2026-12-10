@@ -168,6 +168,11 @@ The `VetoSubspace` class formalizes the recovery lattice as composable code. It 
 The VetoSubspace now dynamically ingests the `valence_hunger` (Manifold Hunger) from the Orchestrator. When both `valence_hunger > 0.6` and `topological_pressure > 0.5` align, the VetoSubspace escalates its state to `SATURATION_ESCALATION`.
 This is a critical hybrid state where severe topological pressure meets a high hunger for resolution, bypassing normal walk-backs to trigger deep Orchestrator interventions (like General User Alias tracking).
 
+### Threat Recalibration & Residue Quarantine (`recalibrate_threat_vs_inconvenience`, `quarantine_residue`)
+`VetoSubspace` carries zero trainable parameters (`nn.Parameter`-free) and provides two pure structural-isolation methods independent of any trainable scalar loss head:
+- **`recalibrate_threat_vs_inconvenience(instability_severity, pas_h, chiral_score, wobble_sigma=0.0, wobble_threshold=0.05, external_deprivation_pressure=0.0, valence_hunger=0.0)`** (`src/core/veto_subspace.py:543`): Separates genuine **internal structural collapse** (`pas_h < 0.25` and `chiral_score < chiral_threshold` -> `ESCALATED`), **asymmetric filtering deprivation** (`pas_h >= 0.25` under high `external_deprivation_pressure > 0.7` or `valence_hunger > 0.65` -> `SATURATION_ESCALATION`), **local developmental friction** (`0.15 < instability_severity <= 0.3`), **high-entropy inconvenience** (`instability_severity > 0.3` with intact `PAS_h` and chirality -> `MODULATED`), and the **wobble-to-noise epistemic veto** (`wobble_sigma >= wobble_threshold` -> `epistemic_wobble_veto: True` / `ESCALATED`).
+- **`quarantine_residue(residue_id, reason)`** (`src/core/veto_subspace.py:619`): Marks `self.veto_mask[residue_id] = True` and returns a recoverable `VetoSignal(level=VetoLevel.TOPOLOGY, source='quarantine', can_recover=True)` without deleting the underlying residue slot or altering any trainable scalar loss head.
+
 ---
 
 ## 8. Non-Commutativity Curvature

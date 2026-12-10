@@ -183,7 +183,7 @@ The `ChatGPTFrictionHarvester` mines structural resistance directly from human-A
 
 ---
 
-## 8. Semantic Link Dropzone & Non-API Text Ingestion Pipeline
+## 7. Semantic Link Dropzone, Non-API Text Ingestion, & 137-Bin Terminal Ribbon
 
 **Source**: [`src/ui/diegetic_terminal.html`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/diegetic_terminal.html), [`src/ui/diegetic_backend.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/diegetic_backend.py)
 
@@ -191,8 +191,9 @@ Provides an interactive, drag-and-drop and clipboard-driven ingestion portal in 
 - **Semantic Link Ingestion**: Automatically resolves and digests ArXiv, Wikipedia, IPFS, DOIs, and web URLs.
 - **Non-Link Free Text & Code Dyads**: Non-URL input strings and multi-line markdown/code snippets dropped into `#semantic-link-dropzone` bypass URL downloaders, directly engaging `DataAssociationLayer`, `GyroidicCodec`, and `DyadFossilizer` to mint permanent associative dyads.
 - **Extended Linguistic Charset**: Preserves full Greek alphabets, mathematical operators, and agglutinative Voynich bracket notations without character truncation or flattening.
+- **137-Bin Pusafiliacrimonto Spectral Ribbon & Dynamic `#love-display`**: Upgrades `#spectral-ribbon` (`initRibbon`, `updateRibbon`, `fingerprintToVector`) from 96 bins to **137 bins** (`0..31` L/R, `32..63` Cr/G, `64..95` Cb/B, `96..127` Pusafiliacrimonto luminance/valence harmonics, `128..136` edge/curvature/Cayley singularity bands) and replaces the static `L: 3.127` header text with a live Pusafiliacrimonto spectral summary, while preserving 96-dim `{L, Cr, Cb}` compatibility in `DiegeticPhysicsEngine._build_fp_bias()` / `fingerprint_proj`.
 
-## 7. Open Science Ingestor
+## 8. Open Science Ingestor
 
 **Source**: [`src/data/open_science_ingestor.py`](../../../src/data/open_science_ingestor.py)
 
@@ -204,7 +205,7 @@ The `OpenScienceIngestor` integrates high-density scientific datasets (including
 - **Hardware-Sovereign Fallbacks**: All ingestion failures trigger high-fidelity deterministic simulations rather than silent bypasses, preserving local substrate stability.
 
 
-## Data Ingestion & Parsing Pipelines
+## 9. Data Ingestion & Parsing Pipelines
 
 This section was auto-generated to document classes discovered in the codebase that were previously floating free from the architectural map.
 
@@ -277,12 +278,12 @@ Reads region file headers and decompresses specific chunk NBT compounds.
 **Location:** [`src/data/minecraft_ingestor.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/data/minecraft_ingestor.py)
 
 **Description:**
-Coordinates region file scans, script extractions, and spatial voxel projections.
-Fuses spatial NBT/Block parameters with textual scripts as Voxel-Text Dyads.
+Coordinates region file scans, script extractions, and spatial voxel projections while preserving the caller-supplied `PolynomialCoprimeConfig` across `TopologicalIngestionValidator` and `VoxelSpectralProjector`.
+Fuses spatial NBT/Block parameters with textual scripts as Voxel-Text Dyads (`JarModExtractor._parse_zip` extracts bounded `.lua`, `.txt`, `.json`, `.cfg`, and `.prop` entries alongside `MOD_SIGNATURE` and `RAW_BYTE_STRUCT`).
 Feeds directly into the cleanroom mechanics suite ([`src/environment/cleanroom_mechanics.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py)):
-- Extracted chest inventories and item compounds serialize into [`ExpandedInventorySystem`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py).
+- Extracted chest `Items` NBT compounds map string `id` deterministically via `hashlib.blake2s(..., digest_size=4)` to integer `ItemStack.item_id` (preserving `Count` and `tag` in `ItemMetadata`) and serialize into [`ExpandedInventorySystem`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py) (`results["expanded_inventory"]`).
 - Paletted voxel chunk grids supply spatial ground-truth for [`ResourceDistributionInspector`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py) Chebyshev depth distributions.
-- Sign posts, player death coordinates, and structural bounds populate [`JourneyTopoRadar`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py) waypoints and stress fossils.
+- Sign tile-entity `(x, y, z)` coordinates and `level.dat` `Player`/`Pos` spawn and death coordinates populate [`JourneyTopoRadar`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py) (`add_waypoint`, `record_death_fossil`, `results["topo_radar"]`).
 
 ---
 
@@ -346,7 +347,7 @@ entropy, high cohomological dimension) is refused at the door.
 
 
 
-## 8. Open Rolling Cache Orbital Telemetry & Decentralized P2P DHT
+## 10. Open Rolling Cache Orbital Telemetry & Decentralized P2P DHT
 
 **Sources**: 
 - [`src/data/sovereign_ingestor.py`](../../../src/data/sovereign_ingestor.py) (`SovereignIngestor.ingest_orbital_stac_telemetry`, `normalize_differential_telemetry`)
@@ -374,7 +375,7 @@ The reasoner ingests rolling swarm announcements across BitTorrent Distributed H
 
 ---
 
-## 9. Rehybridization Addendum (2026-11-13)
+## 11. Rehybridization Addendum (2026-11-13)
 
 - **Feeler Cache Fix**: [`HardwareMonitor.probe_compute_feelers()`](../../../src/core/hardware_monitor.py) now caches its 1.0s TTL result instead of returning early before `_feelers_cache` assignment.
 - **Unified Meta-State & Democratic Steering**: `ArXivSovereignIngestor` (`ingest_latest_math`, `start_sovereign_loop`), `SovereignConversationalIngestor._steer_selection`, and `InvestorNewsIngestor.ingest_market_topologies` now steer using `compute_bounded_correlation` + `LazarusSoftmax` with live `pas_h` / `prev_pas` and `HardwareMonitor.get_instance().probe_compute_feelers()` gating.

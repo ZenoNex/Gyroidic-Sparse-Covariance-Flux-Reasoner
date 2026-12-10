@@ -70,17 +70,38 @@ class KingerConsolidation(nn.Module):
             
             # Replay memories via scar-preserving cosine attention (avoids ergodic mean flatlining)
             if self.memory_buffer:
-                mem_stack = torch.stack(self.memory_buffer)
-                mem_flat = mem_stack.reshape(mem_stack.shape[0], -1)
-                cur_flat = state.detach().reshape(1, -1)
-                if mem_flat.shape[1] == cur_flat.shape[1] and mem_stack.shape[0] > 1:
-                    sim = torch.nn.functional.cosine_similarity(mem_flat, cur_flat.expand_as(mem_flat), dim=-1)
-                    weights = torch.softmax(sim * 2.0, dim=0)
-                    while weights.dim() < mem_stack.dim():
-                        weights = weights.unsqueeze(-1)
-                    replay_tensor = (mem_stack * weights).sum(dim=0)
+                matching = [m for m in self.memory_buffer if m.shape == state.shape]
+                if len(matching) == len(self.memory_buffer):
+                    mem_stack = torch.stack(matching)
+                    mem_flat = mem_stack.reshape(mem_stack.shape[0], -1)
+                    cur_flat = state.detach().reshape(1, -1)
+                    if mem_flat.shape[1] == cur_flat.shape[1] and mem_stack.shape[0] > 1:
+                        sim = torch.nn.functional.cosine_similarity(mem_flat, cur_flat.expand_as(mem_flat), dim=-1)
+                        weights = torch.softmax(sim * 2.0, dim=0)
+                        while weights.dim() < mem_stack.dim():
+                            weights = weights.unsqueeze(-1)
+                        replay_tensor = (mem_stack * weights).sum(dim=0)
+                    else:
+                        replay_tensor = mem_stack.mean(dim=0)
                 else:
-                    replay_tensor = mem_stack.mean(dim=0)
+                    reduced = [
+                        m.reshape(-1, m.shape[-1]).mean(dim=0)
+                        for m in self.memory_buffer
+                        if m.dim() >= 1 and state.dim() >= 1 and m.shape[-1] == state.shape[-1]
+                    ]
+                    if reduced:
+                        mem_stack = torch.stack(reduced)
+                        cur_flat = state.detach().reshape(-1, state.shape[-1]).mean(dim=0).unsqueeze(0)
+                        if mem_stack.shape[0] > 1:
+                            sim = torch.nn.functional.cosine_similarity(mem_stack, cur_flat.expand_as(mem_stack), dim=-1)
+                            weights = torch.softmax(sim * 2.0, dim=0).unsqueeze(-1)
+                            replay_tensor = (mem_stack * weights).sum(dim=0)
+                        else:
+                            replay_tensor = mem_stack.mean(dim=0)
+                        if replay_tensor.shape != bridged_state.shape:
+                            replay_tensor = replay_tensor.expand_as(bridged_state)
+                    else:
+                        replay_tensor = bridged_state.detach()
                 
                 # Survivor's Guilt Trauma Loop: if a memory was recently lost (abstracted),
                 # Kinger obsessively biases towards the replay memory to "protect" what's left

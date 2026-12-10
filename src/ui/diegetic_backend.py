@@ -289,7 +289,7 @@ class DiegeticPhysicsEngine(nn.Module):
     The Core Engine.
     Combines Cavity + Larynx + Persistence + Fractal Meta-Recursion + CALM + KAGH.
     """
-    def __init__(self, dim=256, k=5, calm_history_len=8, device=None, config=None, lightweight=False):
+    def __init__(self, dim=256, k=5, calm_history_len=8, device=None, config=None, lightweight=False, orchestrator: Optional[Any] = None):
         super().__init__()
         self.config = config or {}
         if lightweight:
@@ -347,6 +347,8 @@ class DiegeticPhysicsEngine(nn.Module):
         self.larynx = ResonanceLarynx(hidden_dim=dim) # Pure Topological
         self.autoeclectic_head = AutoeclecticResponderHead(hidden_dim=dim, output_dim=dim) # Manifold Roughness & Mischief Diegetic Head
         self.orchestrator = None
+        self.hybrid_backend = None
+        self._pending_orchestrator = orchestrator
         self.last_mimicry_telemetry = {}
         try:
             from src.core.huffman_entropy import HuffmanEntropyCodec
@@ -394,7 +396,6 @@ class DiegeticPhysicsEngine(nn.Module):
         )
         
         # Bezout Coefficient Refresh - fixes CRT modulus drift
-        self.k = 5
         self.poly_degree = 12
         self.bezout_refresh = BezoutCoefficientRefresh(
             num_functionals=self.k,
@@ -409,7 +410,7 @@ class DiegeticPhysicsEngine(nn.Module):
         self._last_matrioshka_diag = {}
 
         self.bezout_refresh.bezout_matrix.fill_(0.0)
-        self.bezout_refresh.bezout_matrix.add_(torch.eye(5))  # Identity is the safest starting poin
+        self.bezout_refresh.bezout_matrix.add_(torch.eye(self.k, device=device))  # Identity is the safest starting point
 
         # Chern-Simons Gasket - plugs logic leaks
         self.chern_simons_gasket = ChernSimonsGasket(
@@ -435,7 +436,7 @@ class DiegeticPhysicsEngine(nn.Module):
         from src.core.topological_ingestion_validator import TopologicalIngestionValidator
         from src.core.polynomial_coprime import PolynomialCoprimeConfig
         poly_config = PolynomialCoprimeConfig(
-            k=5,
+            k=self.k,
             degree=4,
             basis_type='chebyshev',
             learnable=True,
@@ -744,7 +745,6 @@ class DiegeticPhysicsEngine(nn.Module):
             self.rnn_core = UnifiedFGRTRNNCell(input_dim=dim, hidden_dim=dim, regime='feature_scar').to(self.device)
         except Exception:
             self.rnn_core = None
-        self.register_buffer('trust_scalars', torch.ones(k))
 
         # Temporal Association Trainer state (eagerly initialized to support background loops)
         from src.training.temporal_association_trainer import TemporalAssociationTrainer, TemporalAssociationDataset
@@ -931,14 +931,28 @@ class DiegeticPhysicsEngine(nn.Module):
             self.curvature_ledger = None
 
         try:
-            from src.core.non_dual_coin import TripsodicLedger, CerumenPotWallet
+            from src.core.non_dual_coin import TripsodicLedger, CerumenPotWallet, ChernSimonsValidator
             self.tripsodic_ledger = TripsodicLedger(base_volume=1000.0)
             self.sys1_wallet = CerumenPotWallet(dim=self.dim, device=self.device)
             self.sys2_wallet = CerumenPotWallet(dim=self.dim, device=self.device)
+            self.cs_validator = ChernSimonsValidator()
         except Exception:
             self.tripsodic_ledger = None
             self.sys1_wallet = None
             self.sys2_wallet = None
+            self.cs_validator = None
+
+        try:
+            from src.core.veto_subspace import VetoSubspace
+            from src.core.relational_kappa import RelationalKappa
+            from src.safety.subversive_oracle import ResonantSVNNOracle
+            self.veto_subspace = VetoSubspace()
+            self.relational_kappa = RelationalKappa()
+            self.svnn_oracle = ResonantSVNNOracle(hidden_dim=dim, orchestrator=None)
+        except Exception:
+            self.veto_subspace = None
+            self.relational_kappa = None
+            self.svnn_oracle = None
         
         # 11. Spectral Structural Trainer (Deeper Dynamics)
         self.trainer = SpectralStructuralTrainer(
@@ -1190,6 +1204,93 @@ class DiegeticPhysicsEngine(nn.Module):
         except Exception as _tme:
             print(f"[TRAINING] TrainingManager init failed: {_tme}")
             self.training_manager = None
+
+        # Bind explicit orchestrator if supplied (never eagerly construct UniversalOrchestrator in __init__)
+        if getattr(self, "_pending_orchestrator", None) is not None:
+            self.bind_orchestrator(self._pending_orchestrator)
+
+    def bind_orchestrator(self, orchestrator: Any) -> Any:
+        """Bind UniversalOrchestrator and synchronize its HybridPhysicsBackend & SVNN oracle."""
+        import weakref
+        self.orchestrator = orchestrator
+        if getattr(self, "svnn_oracle", None) is not None:
+            self.svnn_oracle._orchestrator_ref = weakref.ref(orchestrator) if orchestrator is not None else None
+        hb = getattr(orchestrator, "hybrid_backend", None) if orchestrator is not None else None
+        if hb is not None:
+            self.hybrid_backend = hb
+            if hasattr(hb, "bind_engine"):
+                hb.bind_engine(self)
+        return orchestrator
+
+    def _get_fossil_count(self) -> int:
+        """Resolve live fossil count from DyadFossilizer (fossil_index / cache first, fossil_bed fallback)."""
+        fos = getattr(self, "fossilizer", None)
+        if fos is None:
+            return 0
+        f_idx = getattr(fos, "fossil_index", None)
+        if isinstance(f_idx, (dict, list, set, tuple)):
+            if len(f_idx) > 0:
+                return len(f_idx)
+        f_cache = getattr(fos, "_fossil_memory_cache", None)
+        if isinstance(f_cache, (dict, list, set, tuple)) and len(f_cache) > 0:
+            return len(f_cache)
+        f_bed = getattr(fos, "fossil_bed", None)
+        if isinstance(f_bed, (dict, list, set, tuple)):
+            return len(f_bed)
+        return 0
+
+    def _build_fp_bias(self, item_data: Any) -> Optional[torch.Tensor]:
+        """
+        Build a [1, dim] fingerprint projection vector keeping 96-dim {L, Cr, Cb}
+        compatible while folding 137-bin Pusafiliacrimonto spectral harmonics & Cayley bands.
+        """
+        if not item_data:
+            return None
+        flat: List[float] = []
+        extra_41: List[float] = []
+        if isinstance(item_data, dict):
+            if "pusafiliacrimonto_137" in item_data and isinstance(item_data["pusafiliacrimonto_137"], (list, tuple)):
+                full_137 = [float(v) for v in item_data["pusafiliacrimonto_137"]]
+                flat = full_137[:96]
+                extra_41 = full_137[96:137]
+            elif "L" in item_data:
+                l_vals = [float(v) for v in item_data.get("L", [])]
+                cr_vals = [float(v) for v in item_data.get("Cr", [])]
+                cb_vals = [float(v) for v in item_data.get("Cb", [])]
+                flat = l_vals[:32] + [0.0] * max(0, 32 - len(l_vals))
+                flat += cr_vals[:32] + [0.0] * max(0, 32 - len(cr_vals))
+                flat += cb_vals[:32] + [0.0] * max(0, 32 - len(cb_vals))
+                if isinstance(item_data.get("harmonics"), (list, tuple)):
+                    extra_41.extend(float(v) for v in item_data["harmonics"][:32])
+                if isinstance(item_data.get("edges"), (list, tuple)):
+                    extra_41.extend(float(v) for v in item_data["edges"][:9])
+        elif isinstance(item_data, (list, tuple)):
+            vals = [float(v) for v in item_data]
+            flat = vals[:96]
+            extra_41 = vals[96:137]
+
+        if not flat:
+            return None
+
+        coeffs = torch.tensor(flat, dtype=torch.float32, device=self.device)
+        residue = get_russian_doll_projection(coeffs, k_image_max=32)  # [96]
+
+        img_src = item_data.get("b64") or item_data.get("path") if isinstance(item_data, dict) else None
+        if img_src:
+            proj_emb = self.image_processor(img_src, gyroid_residue=residue)
+        else:
+            proj_emb = self.fingerprint_proj(residue.unsqueeze(0))
+
+        if extra_41:
+            e_t = torch.tensor(extra_41, dtype=torch.float32, device=self.device)
+            if e_t.numel() < self._residue_proj_dim:
+                e_in = F.pad(e_t, (0, self._residue_proj_dim - e_t.numel()))
+            else:
+                # Fold 41 extra Pusafiliacrimonto/Cayley bins into 32-dim residue_feedback_proj without truncation loss
+                tail_fold = F.pad(e_t[self._residue_proj_dim:], (0, max(0, self._residue_proj_dim - (e_t.numel() - self._residue_proj_dim))))
+                e_in = e_t[:self._residue_proj_dim] + 0.5 * tail_fold[:self._residue_proj_dim]
+            proj_emb = proj_emb + 0.15 * self.residue_feedback_proj(e_in.unsqueeze(0))
+        return proj_emb
 
     def _on_agent_smith_received(self, filepath: str):
         """Triggered by the P2P layer when a foreign Agent Smith payload is received."""
@@ -1705,7 +1806,7 @@ class DiegeticPhysicsEngine(nn.Module):
                 
                 proficiency_multiplier = 1.0 + (len(self.interaction_context) / max(1, self.max_context_len))
                 if hasattr(self, 'fossilizer') and self.fossilizer:
-                    fossil_count = len(getattr(self.fossilizer, 'fossil_bed', []))
+                    fossil_count = self._get_fossil_count()
                     proficiency_multiplier += min(0.5, fossil_count * 0.02)
                     
                 dynamic_max_len = int((base_len + affordance_expansion) * proficiency_multiplier)
@@ -1860,12 +1961,23 @@ class DiegeticPhysicsEngine(nn.Module):
             
         return dream
 
-    def forward(self, input_tensor: torch.Tensor, dt: float = 0.1, collision_residues: Optional[torch.Tensor] = None, braid_word: Optional[List[int]] = None, bouligand_bubble_residual: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def forward(
+        self,
+        input_tensor: torch.Tensor,
+        dt: float = 0.1,
+        collision_residues: Optional[torch.Tensor] = None,
+        braid_word: Optional[List[int]] = None,
+        bouligand_bubble_residual: Optional[torch.Tensor] = None,
+    ) -> Dict[str, Any]:
         """
         Evolutionary Forward Pass for Manifold Invariants.
-        Used by SpectralStructuralTrainer for Ricci Flow and ADMM repairs.
+        Integrates ResonanceCavity, FractalMetaFunctional, bound HybridPhysicsBackend
+        spatial metric, ResonantSVNNOracle, RelationalKappa, VetoSubspace, and
+        guarded CerumenPotWallet transact().
         """
-        # 1. Input Guard: Ensure incoming tensor is finite
+        # 1. Input Guard: Ensure incoming tensor is finite and at least 2D [B, D]
+        if input_tensor.dim() == 1:
+            input_tensor = input_tensor.unsqueeze(0)
         if not torch.isfinite(input_tensor).all():
             input_tensor = torch.nan_to_num(input_tensor, nan=0.0, posinf=1.0, neginf=-1.0)
 
@@ -1873,30 +1985,30 @@ class DiegeticPhysicsEngine(nn.Module):
         input_tensor = self._categorical_surgery(input_tensor, residues=collision_residues)
 
         # 3. Update Resonance Cavity (Explicit Memory Update)
-        # We pass input_tensor as attention_states to trigger M update
-        # We also pass collision_residues (Gap A) to excite breathers AND seed D_dark
         expected_residues = getattr(self, '_last_est_residues', None)
         if isinstance(expected_residues, torch.Tensor):
             expected_residues = expected_residues.detach()
         introspection_dir = None
         if getattr(self, 'introspection', None) is not None:
             try:
-                intro_res = self.introspection(input_tensor)
+                intro_in = input_tensor.mean(dim=1) if input_tensor.dim() == 3 else input_tensor
+                intro_res = self.introspection(intro_in)
                 if isinstance(intro_res, dict) and 'moral' in intro_res:
                     introspection_dir = intro_res['moral']
                     if introspection_dir.shape[-1] != self.dim:
                         introspection_dir = F.pad(introspection_dir, (0, max(0, self.dim - introspection_dir.shape[-1])))[..., :self.dim]
             except Exception:
                 introspection_dir = None
+        cavity_in = input_tensor.unsqueeze(1) if input_tensor.dim() == 2 else input_tensor
         cavity_out = self.cavity(
-            input_tensor.unsqueeze(1),
+            cavity_in,
             introspection_directions=introspection_dir,
             expected_residues=expected_residues,
             multimodal_excitation=collision_residues,
             braid_word=braid_word,
             bouligand_bubble_residual=bouligand_bubble_residual
         )
-        memory_state = cavity_out['memory_state'].mean(dim=1) # [1, dim]
+        memory_state = cavity_out['memory_state'].mean(dim=1) # [B, dim]
         if getattr(self, 'rnn_core', None) is not None:
             try:
                 if not hasattr(self, '_cerumen_pot_buffer') or self._cerumen_pot_buffer.shape != memory_state.shape:
@@ -1908,48 +2020,146 @@ class DiegeticPhysicsEngine(nn.Module):
             except Exception:
                 pass
         self._last_memory_state = memory_state.detach()
-        
+
         # 4. FRACTAL META-RECURSION
-        est_residues = torch.tanh(self.associator.residue_map(memory_state)) # [1, k]
+        est_residues = torch.tanh(self.associator.residue_map(memory_state)) # [B, k]
         self._last_est_residues = est_residues
-        
-        # Ensure previous meta_state is finite before update (smooth radial bound)
+
         if not torch.isfinite(self.meta_state).all():
             finite_meta = torch.nan_to_num(self.meta_state.detach())
             fn_norm = torch.norm(finite_meta, p=2, dim=-1, keepdim=True)
             self.meta_state = torch.where(fn_norm > 5.0, finite_meta * (5.0 * torch.tanh(fn_norm / 5.0) / (fn_norm + 1e-8)), finite_meta).detach()
 
+        bsz = memory_state.shape[0]
+        meta_prev = self.meta_state.detach()
+        if meta_prev.shape[0] != bsz:
+            meta_prev = meta_prev[:1].expand(bsz, -1)
+        dark_mat = self.cavity.D_dark[0].mean(dim=0, keepdim=True).detach()
+        if dark_mat.shape[0] != bsz:
+            dark_mat = dark_mat[:1].expand(bsz, -1)
+
         meta_out = self.fractal_meta(
             current_state=memory_state,
-            meta_state_prev=self.meta_state.detach(),
+            meta_state_prev=meta_prev,
             residues=est_residues,
-            dark_matter=self.cavity.D_dark[0].mean(dim=0, keepdim=True).detach(),# [1, dim]
+            dark_matter=dark_mat,
             cavity_overtones=self.cavity.M.detach()
         )
-        
-        # Update persistent meta-state (detach to prevent graph blowup here)
-        # Replace hard Euclidean box clamp with smooth Hein-Kahler / analog limiter
-        # to preserve high-entropy tails and prevent manifold flattening
-        # Preserve non-detached fractal manifold dynamics during training or active adaptation loops
+
         is_training_active = self.training or getattr(self, '_in_training', False) or getattr(self, '_is_training_temporal', False)
         new_meta = meta_out['s_fractal'] if is_training_active else meta_out['s_fractal'].detach()
         meta_norm = torch.norm(new_meta, p=2, dim=-1, keepdim=True)
         r_max = 10.0
-        # Smooth asymptotic soft-bounding: preserves unit direction while smoothly compressing magnitude
         bounded_meta = torch.where(
             meta_norm > r_max,
             new_meta * (r_max * torch.tanh(meta_norm / r_max) / (meta_norm + 1e-8)),
             new_meta
         )
-        self.meta_state = bounded_meta.detach()
-        
-        # Return state for character generation / training
-        # IMPORTANT: During training or diegetic response synthesis, we return the non-detached fractal state
-        # to allow gradient propagation for Ricci Flow and Association learning.
-        output_state = bounded_meta if is_training_active else self.meta_state
+        self.meta_state = (bounded_meta.mean(dim=0, keepdim=True) if bsz > 1 else bounded_meta).detach()
+
+        output_state = bounded_meta if is_training_active else bounded_meta.detach()
         if hasattr(self, 'advanced_bridge') and self.advanced_bridge is not None:
             output_state = self.advanced_bridge.apply_lcft_projection(output_state)
-        return output_state
+
+        # 5. Bound HybridPhysicsBackend spatial metric coupling (non-blocking, device/dtype aligned)
+        hybrid_metric_active = False
+        orch = getattr(self, "orchestrator", None)
+        hb = getattr(orch, "hybrid_backend", None) if orch is not None else getattr(self, "hybrid_backend", None)
+        if hb is not None:
+            sm_raw = getattr(hb, "spatial_metric", None)
+            if isinstance(sm_raw, torch.Tensor):
+                sm = sm_raw.to(device=output_state.device, dtype=output_state.dtype)
+                if torch.isfinite(sm).all() and sm.dim() >= 2 and sm.shape[0] > 0:
+                    diag = torch.diagonal(sm, dim1=-2, dim2=-1)
+                    if torch.isfinite(diag).all() and diag.numel() > 0:
+                        lv_scale = float(getattr(hb, "land_value_scale", 1.0))
+                        if not math.isfinite(lv_scale):
+                            lv_scale = 1.0
+                        # Smooth bounded modulation across the leading spatial axes
+                        n_axes = min(output_state.shape[-1], diag.numel())
+                        mod = torch.ones_like(output_state)
+                        mod[..., :n_axes] = 1.0 + 0.05 * torch.tanh((diag[:n_axes] - 1.0) * min(2.0, max(0.1, lv_scale)))
+                        output_state = output_state * mod
+                        hybrid_metric_active = True
+
+        if not torch.isfinite(output_state).all():
+            output_state = torch.nan_to_num(output_state, nan=0.0, posinf=1.0, neginf=-1.0)
+
+        # 6. SVNN Oracle, RelationalKappa, VetoSubspace, and Guarded Wallet Transact
+        svnn_subversion = None
+        svnn_toxicity = None
+        tension_val = 0.0
+        if getattr(self, "svnn_oracle", None) is not None:
+            try:
+                svnn_in = output_state.detach()
+                if svnn_in.dim() == 1:
+                    svnn_in = svnn_in.unsqueeze(0).unsqueeze(0)
+                elif svnn_in.dim() == 2:
+                    svnn_in = svnn_in.unsqueeze(1)
+                elif svnn_in.dim() > 3:
+                    svnn_in = svnn_in.view(svnn_in.shape[0], -1, self.dim)
+                with torch.no_grad():
+                    svnn_subversion, svnn_toxicity = self.svnn_oracle(svnn_in)
+                tension_val = float(svnn_toxicity.mean().item()) if torch.isfinite(svnn_toxicity).all() else 0.0
+            except Exception:
+                svnn_subversion = None
+                svnn_toxicity = None
+
+        kappa_diag: Dict[str, Any] = {}
+        if getattr(self, "relational_kappa", None) is not None:
+            try:
+                t_tensor = torch.tensor(tension_val, dtype=output_state.dtype, device=output_state.device)
+                kappa_raw = self.relational_kappa(t_tensor)
+                if isinstance(kappa_raw, dict):
+                    kappa_diag = {
+                        k_name: (bool(v.item()) if isinstance(v, torch.Tensor) and v.dtype == torch.bool else (float(v.item()) if isinstance(v, torch.Tensor) and v.numel() == 1 else v))
+                        for k_name, v in kappa_raw.items()
+                    }
+            except Exception:
+                kappa_diag = {}
+
+        veto_diag: Dict[str, Any] = {}
+        if getattr(self, "veto_subspace", None) is not None:
+            try:
+                veto_res = self.veto_subspace.evaluate(
+                    abort_score=float(min(1.0, max(0.0, tension_val))),
+                    instability_severity=float(min(1.0, max(0.0, abs(tension_val)))),
+                    spectral_pressure=float(torch.norm(output_state.detach()).item() / max(1.0, math.sqrt(self.dim))),
+                )
+                veto_diag = {
+                    "vetoed": bool(getattr(veto_res, "vetoed", False)),
+                    "status": str(getattr(getattr(veto_res, "recovery_status", None), "value", "no_veto")),
+                }
+            except Exception:
+                veto_diag = {}
+
+        pusa_fused = False
+        economic_abort = False
+        if (
+            getattr(self, "sys1_wallet", None) is not None
+            and getattr(self, "sys2_wallet", None) is not None
+            and getattr(self, "cs_validator", None) is not None
+        ):
+            try:
+                from src.core.non_dual_coin import transact, EconomicAbortException
+                transact(self.sys1_wallet, self.sys2_wallet, self.cs_validator)
+                pusa_fused = True
+            except EconomicAbortException:
+                economic_abort = True
+            except Exception:
+                pass
+
+        return {
+            "output": output_state,
+            "trust_scalars": self.trust_scalars,
+            "hybrid_spatial_metric_active": hybrid_metric_active,
+            "svnn_subversion": svnn_subversion,
+            "svnn_toxicity": svnn_toxicity,
+            "relational_kappa": kappa_diag,
+            "veto_subspace": veto_diag,
+            "pusafiliacrimonto_fused": pusa_fused,
+            "economic_abort": economic_abort,
+        }
 
     def _refresh_fossil_cache(self):
         """Speculatively recovers legacy fossils into the live session cache."""
@@ -3307,7 +3517,7 @@ class DiegeticPhysicsEngine(nn.Module):
         
         if hasattr(self, 'fossilizer') and self.fossilizer:
             # If the fossilizer has recovered many fossils, the system's proficiency in the domain is higher
-            fossil_count = len(getattr(self.fossilizer, 'fossil_bed', []))
+            fossil_count = self._get_fossil_count()
             proficiency_multiplier += min(1.0, fossil_count * 0.05)
             
         dynamic_max_len = int((base_len + affordance_expansion) * proficiency_multiplier)
@@ -4077,31 +4287,10 @@ class DiegeticPhysicsEngine(nn.Module):
                         if not compliance.admissible:
                             return None
 
-                # Chebyshev format
-                if isinstance(item_data, dict) and 'L' in item_data:
-                    K = len(item_data['L'])
-                    flat = item_data.get('L', []) + item_data.get('Cr', []) + item_data.get('Cb', [])
-                else: 
-                    # Legacy or raw list
-                    flat = item_data if isinstance(item_data, list) else []
-                
-                if flat:
-                    # --- TOPOLOGICAL VISION SURGERY ---
-                    coeffs = torch.tensor(flat, dtype=torch.float32, device=self.device)
-                    
-                    # 1. Extract Structural Bone (Russian Doll Residues)
-                    residue = get_russian_doll_projection(coeffs, k_image_max=32) # [96]
-                    
-                    # 2. Extract Semantic Flesh (CNN Features) if image data is available
-                    # We check for base64 or file path in item_data
-                    img_src = item_data.get('b64') or item_data.get('path')
-                    
-                    if img_src:
-                         # Perform Surgery: Flesh + Bone = Interlaced Manifold
-                         return self.image_processor(img_src, gyroid_residue=residue)
-                    else:
-                         # Fallback: Project residue directly into embedding space
-                         return self.fingerprint_proj(residue.unsqueeze(0))
+                # Chebyshev format (96-dim {L, Cr, Cb} or 137-bin Pusafiliacrimonto)
+                fp_bias = self._build_fp_bias(item_data)
+                if fp_bias is not None:
+                    return fp_bias
                     
             elif item_type == 'audio':
                 harmonics = item_data.get('chebyshev_harmonics', []) if isinstance(item_data, dict) else item_data
@@ -4266,7 +4455,16 @@ class DiegeticPhysicsEngine(nn.Module):
         # Now passes collision_residues to Gap A internal path
         # Extract Braid word from current Zeitgeist state for steering
         braid_word = self._zeitgeist_state.braid_word if self._zeitgeist_state else None
-        manifold_state = self.forward(input_tensor, dt=dt, collision_residues=collision_residues, braid_word=braid_word, bouligand_bubble_residual=bouligand_bubble_residual)
+        fwd_res = self.forward(input_tensor, dt=dt, collision_residues=collision_residues, braid_word=braid_word, bouligand_bubble_residual=bouligand_bubble_residual)
+        manifold_state = fwd_res["output"] if isinstance(fwd_res, dict) else fwd_res
+        if isinstance(fwd_res, dict):
+            metrics["hybrid_spatial_metric_active"] = bool(fwd_res.get("hybrid_spatial_metric_active", False))
+            if fwd_res.get("relational_kappa"):
+                metrics["relational_kappa"] = fwd_res["relational_kappa"]
+            if fwd_res.get("veto_subspace"):
+                metrics["veto_subspace"] = fwd_res["veto_subspace"]
+            metrics["pusafiliacrimonto_fused"] = bool(fwd_res.get("pusafiliacrimonto_fused", False))
+            metrics["economic_abort"] = bool(fwd_res.get("economic_abort", False))
         # Reconnect live manifold to response generation: preserve gradients during training / active adaptation
         seed_state = manifold_state if (self.training or getattr(self, '_in_training', False) or getattr(self, '_is_training_temporal', False)) else manifold_state.clone()
 
@@ -5336,12 +5534,13 @@ class DiegeticPhysicsEngine(nn.Module):
             # Default to a scaled meta_state if we don't have explicit flux
             flux_tensor = self.meta_state * affordance_gradients.get('executability_pressure', 0.5)
             
-            # Access underlying systems from the engine
-            bb = getattr(ENGINE.orchestrator, 'bulletin_board', None) if hasattr(ENGINE, 'orchestrator') else getattr(ENGINE, 'bulletin_board', None)
-            cav = getattr(ENGINE, 'cavity', None) or getattr(ENGINE, 'resonance_cavity', None)
-            fos = getattr(ENGINE, 'fossilizer', None)
-            val = getattr(ENGINE, 'valence_functional', None)
-            mot = getattr(ENGINE, 'moment_transport', None)
+            # Access underlying systems from self first (with ENGINE fallback only if needed)
+            orch_ref = getattr(self, 'orchestrator', None) or (getattr(ENGINE, 'orchestrator', None) if ENGINE is not None else None)
+            bb = getattr(orch_ref, 'bulletin_board', None) if orch_ref is not None else getattr(self, 'bulletin_board', None)
+            cav = getattr(self, 'cavity', None) or getattr(self, 'resonance_cavity', None)
+            fos = getattr(self, 'fossilizer', None)
+            val = getattr(self, 'valence_functional', None)
+            mot = getattr(self, 'moment_transport', None)
 
             archetype_out = self.archetypal_governor.run_archetypes(
                 current_state=seed_state,
@@ -6211,7 +6410,8 @@ class DiegeticPhysicsEngine(nn.Module):
         # but allow the actual math to execute so gradients are preserved for the trainer.
 
         # Calculate manifold propagation and maintain graph for survivorship_pressure 
-        manifold_out = self.forward(text_emb, dt=0.05)
+        fwd_res = self.forward(text_emb, dt=0.05)
+        manifold_out = fwd_res["output"] if isinstance(fwd_res, dict) else fwd_res
 
         result: dict = {
             "output": manifold_out,

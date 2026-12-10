@@ -195,3 +195,54 @@ class CyclotomicTDACompressor(nn.Module):
         rank_k = self.rref_mod_p(boundary_k)[1] if boundary_k is not None and boundary_k.numel() > 0 else 0
         rank_k1 = self.rref_mod_p(boundary_k_plus_1)[1] if boundary_k_plus_1 is not None and boundary_k_plus_1.numel() > 0 else 0
         return max(0, int(dim_ck) - rank_k - rank_k1)
+
+    def verify_cyclotomic_pairing_seal(
+        self,
+        symbol_pt: tuple = (5, 11),
+        chirality_pt: tuple = (5, 11),
+        ancestry_pt: tuple = (5, 11),
+        anchor_pt: tuple = (5, 11),
+        p_curve: int = 103,
+        r: int = 13,
+        k: int = 2,
+        a: int = 1,
+        b: int = 0,
+        homology_state: torch.Tensor = None,
+    ) -> dict:
+        """
+        Bridge 2 (Esoteric Elliptic Cryptography):
+        Links the r-th cyclotomic polynomial Phi_r(x) mod p and mu_r roots of unity
+        to OptimalAtePairingSeal bilinear GLYPHLOCK verification:
+            e(S_symbol, C_chirality) * e(H_ancestry, -G_anchor) == 1 mod p_curve.
+        """
+        from src.safety.esoteric_elliptic_crypto import OptimalAtePairingSeal
+
+        phi_r = self.get_phi_n(int(r))
+        seal = OptimalAtePairingSeal(
+            p=int(p_curve),
+            r=int(r),
+            k=int(k),
+            a=int(a),
+            b=int(b),
+        )
+        ok, prod = seal.verify_glyphlock_pairing(
+            tuple(symbol_pt),
+            tuple(chirality_pt),
+            tuple(ancestry_pt),
+            tuple(anchor_pt),
+        )
+        shielded_norm = None
+        if homology_state is not None:
+            shielded = self.cyclotomic_quantization(homology_state)
+            shielded_norm = float(torch.norm(shielded).item())
+
+        return {
+            "verified": bool(ok),
+            "pairing_product": int(prod),
+            "mu_r_order": int(r),
+            "curve_prime": int(p_curve),
+            "tda_prime": int(self.p),
+            "phi_r_mod_p": phi_r,
+            "phi_r_degree": int((phi_r != 0).sum().item()),
+            "shielded_norm": shielded_norm,
+        }

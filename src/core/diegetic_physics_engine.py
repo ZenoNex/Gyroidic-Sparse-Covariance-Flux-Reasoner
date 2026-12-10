@@ -74,6 +74,11 @@ class DiegeticPhysicsEngine(nn.Module):
             fractional_stacker=self.fractional_tag_stacker,
         )
         self.parent_backend: Optional[Any] = None
+        self.veto_subspace: Optional[Any] = None
+        self.resonance_cavity: Optional[Any] = None
+        self.fossilizer: Optional[Any] = None
+        self.orchestrator: Optional[Any] = None
+        self.hybrid_backend: Optional[Any] = None
 
         self.initialize_spatial_metric()
         
@@ -86,15 +91,16 @@ class DiegeticPhysicsEngine(nn.Module):
     def bind_parent_backend(self, backend: Any) -> None:
         """
         Reconciles the Voxelboxter 9-stage tick engine with the conversational DiegeticPhysicsEngine
-        in src/ui/diegetic_backend.py so both share octree, tag_stacker, fractional_tag_stacker,
-        and TailSlayerImageGenerator state without split-brain divergence.
+        in src/ui/diegetic_backend.py (or UniversalOrchestrator) so both share octree, tag_stacker,
+        fractional_tag_stacker, TailSlayerImageGenerator, veto_subspace, resonance_cavity,
+        fossilizer, orchestrator, and hybrid_backend without split-brain divergence.
         """
         self.parent_backend = backend
         if backend is None:
             return
         if getattr(backend, "terrain_octree", None) is not None:
             self.terrain_octree = backend.terrain_octree
-        gov = getattr(backend, "archetypal_governor", None)
+        gov = getattr(backend, "archetypal_governor", None) or getattr(backend, "archetype_governor", None)
         shared_stacker = getattr(backend, "tag_stacker", None) or getattr(gov, "tag_stacker", None)
         if shared_stacker is not None:
             self.tag_stacker = shared_stacker
@@ -104,6 +110,23 @@ class DiegeticPhysicsEngine(nn.Module):
             self.tail_slayer_image_gen = backend.tail_slayer_image_gen
             if hasattr(self.tail_slayer_image_gen, "bind_tag_stacker"):
                 self.tail_slayer_image_gen.bind_tag_stacker(self.tag_stacker, self.fractional_tag_stacker)
+        if getattr(backend, "veto_subspace", None) is not None:
+            self.veto_subspace = backend.veto_subspace
+        res_cav = getattr(backend, "resonance_cavity", None) or getattr(backend, "cavity", None)
+        if res_cav is not None:
+            self.resonance_cavity = res_cav
+        if getattr(backend, "fossilizer", None) is not None:
+            self.fossilizer = backend.fossilizer
+        orch = getattr(backend, "orchestrator", None)
+        if orch is None and hasattr(backend, "leontief") and hasattr(backend, "tripsodic_ledger"):
+            orch = backend
+        if orch is not None:
+            self.orchestrator = orch
+        hb = getattr(backend, "hybrid_backend", None) or (
+            getattr(self.orchestrator, "hybrid_backend", None) if self.orchestrator is not None else None
+        )
+        if hb is not None:
+            self.hybrid_backend = hb
 
     def initialize_spatial_metric(self, spatial_metric_data: Optional[Dict[str, Any]] = None):
         """
@@ -179,6 +202,25 @@ class DiegeticPhysicsEngine(nn.Module):
             c_in = torch.nn.functional.pad(input_tensor, (0, self.state_dim - input_tensor.size(0)))
         else:
             c_in = input_tensor[:self.state_dim]
+
+        # Non-blocking spatial metric coupling when orchestrator.hybrid_backend is bound
+        hybrid_backend_coupled = False
+        spatial_metric_scale = 1.0
+        hb = getattr(self, "hybrid_backend", None) or getattr(getattr(self, "orchestrator", None), "hybrid_backend", None)
+        if hb is not None and diegetic_affordance_ok:
+            sm = getattr(hb, "spatial_metric", None)
+            land_scale = float(getattr(hb, "land_value_scale", 1.0))
+            if isinstance(sm, torch.Tensor) and sm.numel() > 0 and torch.isfinite(sm).all():
+                sm_local = sm.detach().to(device=c_in.device, dtype=c_in.dtype)
+                if sm_local.dim() == 2 and sm_local.shape[0] == sm_local.shape[1]:
+                    m = min(c_in.shape[-1], sm_local.shape[0])
+                    if m > 0:
+                        coupled_slice = c_in[:m] @ sm_local[:m, :m]
+                        if torch.isfinite(coupled_slice).all():
+                            c_in = c_in.clone()
+                            c_in[:m] = 0.9 * c_in[:m] + 0.1 * coupled_slice * max(0.25, min(4.0, land_scale))
+                            spatial_metric_scale = float(torch.diag(sm_local[:m, :m]).mean().item()) * land_scale
+                            hybrid_backend_coupled = True
             
         pas_h = self.pas(c_in)
 
@@ -391,7 +433,33 @@ class DiegeticPhysicsEngine(nn.Module):
             "valence_hunger": float(valence_hunger.mean().item()),
             "valence_metrics": self.valence_drive.get_metrics(),
             "cayley_chiral_painleve": cayley_chiral_diag,
+            "hybrid_backend_coupled": hybrid_backend_coupled,
+            "spatial_metric_scale": spatial_metric_scale,
         }
+
+    def forward(self, *args, **kwargs) -> Dict[str, Any]:
+        """nn.Module forward pass delegating cleanly to process_input() / step()."""
+        if "vehicle_state" in kwargs or "controller_input" in kwargs or len(args) >= 3:
+            v_state = kwargs.get("vehicle_state", args[0] if len(args) > 0 else {})
+            t_state = kwargs.get("track_state", args[1] if len(args) > 1 else {})
+            c_input = kwargs.get("controller_input", args[2] if len(args) > 2 else {})
+            return self.process_input(vehicle_state=v_state, track_state=t_state, controller_input=c_input)
+        if "track_state" in kwargs:
+            return self.step(
+                track_state=kwargs["track_state"],
+                controller_input=kwargs.get("controller_input"),
+                vehicle_state=kwargs.get("vehicle_state"),
+            )
+        if len(args) == 1 and isinstance(args[0], dict):
+            return self.step(track_state=args[0])
+        if len(args) == 1 and isinstance(args[0], torch.Tensor):
+            t_flat = args[0].detach().flatten().float()
+            vals = [float(t_flat[i].item()) if i < t_flat.numel() else 0.0 for i in range(4)]
+            return self.step(
+                track_state={},
+                controller_input={"throttle": vals[0], "yaw": vals[1], "pitch": vals[2], "roll": vals[3]},
+            )
+        return self.step(track_state={})
 
     def step(self, track_state: Dict[str, Any], controller_input: Optional[Dict[str, Any]] = None, vehicle_state: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """

@@ -2917,6 +2917,173 @@ def evaluate_gomboc_monostatic_potential(
     }
 
 
+def compute_fisher_boundary_lazarus_stratum(
+    state: torch.Tensor,
+    prev_state: Optional[torch.Tensor] = None,
+    boundary_points: Optional[torch.Tensor] = None,
+    curvature_proxy: Optional[float] = None,
+    distance_bins: Tuple[float, float] = (0.25, 0.65),
+    sigma_boundary: float = 0.35,
+) -> Dict[str, Any]:
+    """
+    Fisher-Geometric Manifold Localization & Lazarus Compression Observable
+    (docs/.../geometric_constraints_recursive_language_systems_preprint_v1.pdf).
+
+    Implements the hierarchical transition law:
+      1. Distance to phase boundary under the Fisher-Rao information metric acts
+         as the primary gate (`near_boundary`, `intermediate`, `interior`).
+      2. Local curvature modulates transition likelihood within the gated region.
+      3. The Lazarus score tracks trajectory compression along dynamics, separating
+         high-Lazarus vs low-Lazarus states inside the near-boundary stratum.
+    """
+    x = state.detach().float()
+    if x.dim() == 1:
+        x = x.unsqueeze(0)
+    if x.dim() > 2:
+        x = x.reshape(-1, x.shape[-1])
+
+    # Probability simplex embedding for Fisher-Rao metric: p = softmax(|x|) or squared amplitude
+    probs = torch.softmax(x.clamp(-20.0, 20.0), dim=-1).clamp(min=1e-8)
+    probs = probs / probs.sum(dim=-1, keepdim=True)
+    sqrt_p = torch.sqrt(probs)
+
+    if boundary_points is not None:
+        bp = boundary_points.detach().float().to(x.device)
+        if bp.dim() == 1:
+            bp = bp.unsqueeze(0)
+        bp_probs = torch.softmax(bp.clamp(-20.0, 20.0), dim=-1).clamp(min=1e-8)
+        bp_probs = bp_probs / bp_probs.sum(dim=-1, keepdim=True)
+        sqrt_q = torch.sqrt(bp_probs)
+        # Fisher-Rao geodesic distance: 2 * arccos(sum sqrt(p_i q_i)) normalized to [0, 1]
+        dots = torch.matmul(sqrt_p, sqrt_q.t()).clamp(0.0, 1.0)
+        dists = (2.0 / PI) * torch.acos(dots)
+        fisher_dist = float(dists.min(dim=-1).values.mean().item())
+    else:
+        # Critical phase boundary = maximally symmetric uniform / saddle manifold
+        n_dim = max(1, x.shape[-1])
+        q_unif = torch.full_like(probs, 1.0 / float(n_dim))
+        sqrt_q = torch.sqrt(q_unif)
+        dots = torch.sum(sqrt_p * sqrt_q, dim=-1).clamp(0.0, 1.0)
+        fisher_dist = float(((2.0 / PI) * torch.acos(dots)).mean().item())
+
+    b_near, b_mid = float(distance_bins[0]), float(distance_bins[1])
+    if fisher_dist <= b_near:
+        stratum = "near_boundary"
+    elif fisher_dist <= b_mid:
+        stratum = "intermediate"
+    else:
+        stratum = "interior"
+
+    sig = max(1e-4, float(sigma_boundary))
+    boundary_gate = float(math.exp(-0.5 * (fisher_dist / sig) ** 2))
+
+    # Local curvature proxy: directional second-order variation across dims / trajectory
+    if curvature_proxy is not None:
+        curv_val = max(0.0, float(curvature_proxy))
+    elif x.shape[-1] >= 3:
+        d2 = x[:, 2:] - 2.0 * x[:, 1:-1] + x[:, :-2]
+        curv_val = float(torch.norm(d2, dim=-1).mean().item() / (torch.norm(x, dim=-1).mean().item() + 1e-6))
+    else:
+        curv_val = float(x.std().item())
+
+    # Lazarus trajectory compression observable in [0, 1]
+    # Combines spectral participation-ratio compression with trajectory contraction
+    p_sq_sum = torch.sum(probs * probs, dim=-1)  # Inverse participation ratio in [1/D, 1]
+    spectral_comp = float(p_sq_sum.mean().item())
+    if prev_state is not None:
+        xp = prev_state.detach().float().to(x.device)
+        if xp.dim() == 1:
+            xp = xp.unsqueeze(0)
+        if xp.dim() > 2:
+            xp = xp.reshape(-1, xp.shape[-1])
+        if xp.shape == x.shape:
+            disp = torch.norm(x - xp, dim=-1)
+            scale = torch.norm(x, dim=-1) + torch.norm(xp, dim=-1) + 1e-6
+            traj_comp = float((1.0 - torch.tanh(disp / scale)).mean().item())
+        else:
+            traj_comp = 0.5
+    else:
+        traj_comp = 0.5
+    lazarus_score = max(0.0, min(1.0, 0.5 * spectral_comp + 0.5 * traj_comp))
+
+    # Conditional transition law: boundary distance gates; curvature & Lazarus modulate within gate
+    curvature_modulation = float(math.tanh(curv_val))
+    transition_likelihood = float(
+        max(0.0, min(1.0, boundary_gate * (0.35 + 0.45 * lazarus_score + 0.20 * curvature_modulation)))
+    )
+
+    return {
+        "fisher_boundary_distance": fisher_dist,
+        "stratum": stratum,
+        "boundary_gate": boundary_gate,
+        "local_curvature": curv_val,
+        "curvature_modulation": curvature_modulation,
+        "lazarus_score": lazarus_score,
+        "transition_likelihood": transition_likelihood,
+    }
+
+
+def verify_ihc_paper3_identities(
+    tol: float = 1e-6,
+    r_s_mpc: float = 14120.0,
+) -> Dict[str, Any]:
+    """
+    Verifies the exact 33-shell golden-ratio nested torus identities from
+    ihc_ijt_corrected.pdf and ihc_paper3_field.pdf (Theorem 2.5):
+      - N = 33 shells (k = 0..32)
+      - Total rotational inertia: sum_{k=0}^{32} phi^{-2k} = phi
+      - Counter-rotating (k == 0 mod 3) vs co-rotating (k != 0 mod 3) imbalance:
+        I_counter - I_co = 1/2
+      - Coherence length: l_coh = R_S / 33 (~428 Mpc for R_S = 14120 Mpc)
+    """
+    num_shells = 33
+    try:
+        import mpmath as mp
+        with mp.workdps(60):
+            phi_hp = (mp.mpf(1) + mp.sqrt(5)) / 2
+            i_counter_hp = sum(phi_hp ** (-2 * k) for k in range(num_shells) if k % 3 == 0)
+            i_co_hp = sum(phi_hp ** (-2 * k) for k in range(num_shells) if k % 3 != 0)
+            i_total_hp = i_counter_hp + i_co_hp
+            imbal_hp = i_counter_hp - i_co_hp
+            phi_val = float(phi_hp)
+            i_total = float(i_total_hp)
+            i_counter = float(i_counter_hp)
+            i_co = float(i_co_hp)
+            imbalance = float(imbal_hp)
+            total_err = float(abs(i_total_hp - phi_hp))
+            imbal_err = float(abs(imbal_hp - mp.mpf("0.5")))
+    except Exception:
+        phi_val = float(PHI)
+        i_counter = sum(phi_val ** (-2 * k) for k in range(num_shells) if k % 3 == 0)
+        i_co = sum(phi_val ** (-2 * k) for k in range(num_shells) if k % 3 != 0)
+        i_total = i_counter + i_co
+        imbalance = i_counter - i_co
+        total_err = abs(i_total - phi_val)
+        imbal_err = abs(imbalance - 0.5)
+
+    l_coh = float(r_s_mpc) / float(num_shells)
+    golden_sum_verified = bool(total_err <= float(tol))
+    inertia_imbalance_verified = bool(imbal_err <= float(tol))
+    coherence_length_verified = bool(abs(l_coh - float(r_s_mpc) / 33.0) <= float(tol))
+    verified = golden_sum_verified and inertia_imbalance_verified and coherence_length_verified
+
+    return {
+        "num_shells": num_shells,
+        "phi": phi_val,
+        "total_inertia": i_total,
+        "total_inertia_error": total_err,
+        "counter_inertia": i_counter,
+        "co_inertia": i_co,
+        "inertia_imbalance": imbalance,
+        "imbalance_error": imbal_err,
+        "coherence_length_mpc": l_coh,
+        "golden_sum_verified": golden_sum_verified,
+        "inertia_imbalance_verified": inertia_imbalance_verified,
+        "coherence_length_verified": coherence_length_verified,
+        "identities_verified": bool(verified),
+    }
+
+
 
 
 

@@ -632,7 +632,8 @@
         .ribbon-bin {
             position: absolute;
             bottom: 0;
-            width: 1px;
+            width: calc(100% / 137);
+            min-width: 1px;
             background: var(--terminal-blue);
         }
 
@@ -1139,7 +1140,7 @@
 
     <header>
         <div class="system-id">
-            <div class="love-invariant" id="love-display">L: 3.127</div>
+            <div class="love-invariant" id="love-display" title="Pusafiliacrimonto 137-Bin Spectral Signature">PUSA-137 // PAS_h: 0.610 | L: 0.000</div>
             <div id="surgery-indicator"></div>
             <div class="regime-toggle">
                 <div class="regime-btn active goo" id="regime-goo">GOO</div>
@@ -2708,6 +2709,9 @@
         const state = {
             iteration: 0,
             regime: 'goo',
+            live_pas_h: 0.61,
+            live_love_invariant: 0.0,
+            last_spectral_137: null,
             backend_url: window.location.protocol.startsWith('http') ? window.location.origin : 'http://localhost:8000',
             active_fingerprint: null,
             active_audio_dyad: null,
@@ -4402,30 +4406,86 @@
         const fileInput = document.getElementById('file-input');
 
         // --- Initialization ---
+        const PUSAFILIACRIMONTO_BINS = 137;
+
+        function computeLivePusafiliacrimontoVector(pasH, loveVal, regime) {
+            const p = Number.isFinite(Number(pasH)) ? Math.max(0, Math.min(1, Number(pasH))) : 0.61;
+            const lNorm = Number.isFinite(Number(loveVal)) ? Math.max(0, Number(loveVal)) : 0.0;
+            const lScaled = Math.tanh(lNorm / 4.0);
+            const isPrickles = regime === 'prickles';
+            const vec = new Array(PUSAFILIACRIMONTO_BINS).fill(0);
+            for (let i = 0; i < 32; i++) {
+                // 0..31: L / R luminance-coherence harmonics
+                vec[i] = Math.min(1.0, Math.max(0.05, 0.25 + 0.55 * p * (0.5 + 0.5 * Math.cos((i + 1) * Math.PI / 16.0))));
+            }
+            for (let i = 0; i < 32; i++) {
+                // 32..63: Cr / G mischief & soliton bands
+                vec[32 + i] = Math.min(1.0, Math.max(0.05, 0.2 + 0.5 * (1.0 - 0.3 * p) * Math.abs(Math.sin((i + 1) * (1.0 + lScaled) * 0.25))));
+            }
+            for (let i = 0; i < 32; i++) {
+                // 64..95: Cb / B manifold dilation / acceptance bands
+                const dilation = isPrickles ? 0.35 : 0.65;
+                vec[64 + i] = Math.min(1.0, Math.max(0.05, 0.2 + dilation * 0.6 * (0.5 + 0.5 * Math.sin((i + 0.5) * Math.PI / 12.0 + p * Math.PI))));
+            }
+            for (let i = 0; i < 32; i++) {
+                // 96..127: Pusafiliacrimonto luminance/valence harmonics
+                const lum = vec[i];
+                const val = lum - 0.5 * (vec[32 + i] + vec[64 + i]);
+                const harm = 0.5 + 0.5 * Math.cos((i + 1) * Math.PI * (0.25 + p));
+                vec[96 + i] = Math.min(1.0, Math.max(0.04, 0.5 * lum + 0.3 * Math.abs(val) + 0.2 * harm * (0.4 + 0.6 * lScaled)));
+            }
+            for (let i = 0; i < 9; i++) {
+                // 128..136: edge/curvature/Cayley singularity bands
+                const x = (vec[i * 3] - vec[32 + i * 3]) * (1.0 + lScaled);
+                const cayley = Math.abs((1.0 - x * x) / (1.0 + x * x + (1.0 / 137.0)));
+                vec[128 + i] = Math.min(1.0, Math.max(0.04, (isPrickles ? 0.75 : 0.45) * cayley * (0.5 + 0.5 * p)));
+            }
+            return vec;
+        }
+
+        function updateLoveDisplay(pasH, loveVal, ribbonVec) {
+            const loveEl = document.getElementById('love-display');
+            if (!loveEl) return;
+            const p = Number.isFinite(Number(pasH)) ? Number(pasH) : 0.0;
+            const l = Number.isFinite(Number(loveVal)) ? Number(loveVal) : 0.0;
+            let cayleyEnergy = 0.0;
+            if (Array.isArray(ribbonVec) && ribbonVec.length >= 137) {
+                for (let i = 128; i < 137; i++) cayleyEnergy += Number(ribbonVec[i] || 0);
+                cayleyEnergy /= 9.0;
+            }
+            loveEl.innerText = `PUSA-137 // PAS_h: ${p.toFixed(3)} | L: ${l.toFixed(3)} | C9: ${cayleyEnergy.toFixed(2)}`;
+            loveEl.dataset.pasH = p.toFixed(4);
+            loveEl.dataset.loveInvariant = l.toFixed(4);
+            loveEl.dataset.pusafiliacrimontoBins = String(PUSAFILIACRIMONTO_BINS);
+        }
+
         function initRibbon() {
             ribbon.innerHTML = '';
-            for (let i = 0; i < 96; i++) {
+            for (let i = 0; i < PUSAFILIACRIMONTO_BINS; i++) {
                 const bin = document.createElement('div');
                 bin.className = 'ribbon-bin';
-                bin.style.left = `${(i / 96) * 100}%`;
+                bin.style.left = `${(i / PUSAFILIACRIMONTO_BINS) * 100}%`;
                 bin.style.height = '10%';
-                if (i < 32) bin.style.backgroundColor = '#ff4b4b'; // R
-                else if (i < 64) bin.style.backgroundColor = '#4bff4b'; // G
-                else if (i < 96) bin.style.backgroundColor = '#4b4bff'; // B
-                else if (i < 128) bin.style.backgroundColor = '#fff'; // L
-                else bin.style.backgroundColor = '#ff00f2'; // Texture + Edges
+                if (i < 32) bin.style.backgroundColor = '#ff4b4b'; // 0..31: L/R
+                else if (i < 64) bin.style.backgroundColor = '#4bff4b'; // 32..63: Cr/G
+                else if (i < 96) bin.style.backgroundColor = '#4b4bff'; // 64..95: Cb/B
+                else if (i < 128) bin.style.backgroundColor = '#e6f7ff'; // 96..127: Pusafiliacrimonto luminance/valence harmonics
+                else bin.style.backgroundColor = '#ff00f2'; // 128..136: edge/curvature/Cayley singularity bands
                 ribbon.appendChild(bin);
             }
         }
 
         function updateRibbon(vector) {
+            if (!ribbon || !Array.isArray(vector)) return;
             const bins = ribbon.querySelectorAll('.ribbon-bin');
-            vector.forEach((val, i) => {
-                if (bins[i]) {
-                    const h = Math.min(val * 100, 100);
-                    bins[i].style.height = `${h}%`;
-                }
-            });
+            const count = Math.min(bins.length, PUSAFILIACRIMONTO_BINS);
+            for (let i = 0; i < count; i++) {
+                const raw = Number(vector[i] ?? 0);
+                const val = Number.isFinite(raw) ? Math.max(0, raw) : 0;
+                const h = Math.min(Math.max(val * 100, 2), 100);
+                bins[i].style.height = `${h}%`;
+            }
+            state.last_spectral_137 = vector.slice(0, PUSAFILIACRIMONTO_BINS);
         }
 
         // =========================================================================
@@ -5041,6 +5101,17 @@
                 if (diag.substream_entropy !== undefined) {
                     document.getElementById('substream-entropy').innerText = diag.substream_entropy.toFixed(4);
                 }
+                const diagPasH = diag.pas_h !== undefined ? diag.pas_h : normalizedData.pas_h;
+                if (diagPasH !== undefined && Number.isFinite(Number(diagPasH))) {
+                    state.live_pas_h = Number(diagPasH);
+                    const liveVec = state.active_fingerprint
+                        ? fingerprintToVector(state.active_fingerprint)
+                        : computeLivePusafiliacrimontoVector(state.live_pas_h, state.live_love_invariant, state.regime);
+                    updateLoveDisplay(state.live_pas_h, state.live_love_invariant, liveVec);
+                    if (!state.active_fingerprint) {
+                        updateRibbon(liveVec);
+                    }
+                }
             }
 
             // Mischief Solitons (Good Bugs)
@@ -5377,10 +5448,86 @@
         }
 
         function fingerprintToVector(fp) {
-            // For the ribbon display: flatten L+Cr+Cb then pad/truncate to 96 bins
-            const flat = [...fp.L, ...fp.Cr, ...fp.Cb];
-            while (flat.length < 96) flat.push(0);
-            return flat.slice(0, 96);
+            // 137-bin Pusafiliacrimonto spectral signature:
+            //   0..31:   L / R
+            //   32..63:  Cr / G
+            //   64..95:  Cb / B
+            //   96..127: Pusafiliacrimonto luminance/valence harmonics
+            //   128..136: edge/curvature/Cayley singularity bands
+            // Preserves compatibility with 96-dim {L, Cr, Cb} backend fingerprint payloads.
+            if (!fp) {
+                return computeLivePusafiliacrimontoVector(state.live_pas_h, state.live_love_invariant, state.regime);
+            }
+            if (Array.isArray(fp.pusafiliacrimonto_137) && fp.pusafiliacrimonto_137.length >= PUSAFILIACRIMONTO_BINS) {
+                return fp.pusafiliacrimonto_137.slice(0, PUSAFILIACRIMONTO_BINS).map(v => Number(v) || 0);
+            }
+            if (Array.isArray(fp) && fp.length >= PUSAFILIACRIMONTO_BINS) {
+                return fp.slice(0, PUSAFILIACRIMONTO_BINS).map(v => Number(v) || 0);
+            }
+
+            const lSrc = Array.isArray(fp) ? fp.slice(0, 32) : (Array.isArray(fp.L) ? fp.L : []);
+            const crSrc = Array.isArray(fp) ? fp.slice(32, 64) : (Array.isArray(fp.Cr) ? fp.Cr : []);
+            const cbSrc = Array.isArray(fp) ? fp.slice(64, 96) : (Array.isArray(fp.Cb) ? fp.Cb : []);
+
+            const pad32 = (arr) => {
+                const out = new Array(32).fill(0);
+                for (let i = 0; i < Math.min(32, arr.length); i++) {
+                    const v = Number(arr[i]);
+                    out[i] = Number.isFinite(v) ? v : 0;
+                }
+                return out;
+            };
+
+            const lBins = pad32(lSrc);
+            const crBins = pad32(crSrc);
+            const cbBins = pad32(cbSrc);
+            const pasH = Number.isFinite(Number(state.live_pas_h)) ? Number(state.live_pas_h) : 0.61;
+            const loveScaled = Math.tanh((Number(state.live_love_invariant) || 0) / 4.0);
+
+            const harmonicBins = new Array(32).fill(0);
+            if (Array.isArray(fp.harmonics) && fp.harmonics.length > 0) {
+                for (let i = 0; i < 32; i++) {
+                    harmonicBins[i] = Number(fp.harmonics[i] ?? 0) || 0;
+                }
+            } else {
+                const lLen = Math.max(1, lSrc.length);
+                const crLen = Math.max(1, crSrc.length);
+                const cbLen = Math.max(1, cbSrc.length);
+                for (let i = 0; i < 32; i++) {
+                    const lv = Number(lSrc[i % lLen] ?? 0) || 0;
+                    const crv = Number(crSrc[i % crLen] ?? 0) || 0;
+                    const cbv = Number(cbSrc[i % cbLen] ?? 0) || 0;
+                    const valence = Math.abs(lv - 0.5 * (crv + cbv));
+                    const cosHarm = 0.5 * (1.0 + Math.cos((i + 1) * Math.PI * (0.25 + pasH)));
+                    harmonicBins[i] = Math.min(1.0, Math.max(0.0, 0.55 * lv + 0.30 * valence + 0.15 * cosHarm * (0.5 + 0.5 * loveScaled)));
+                }
+            }
+
+            const cayleyBins = new Array(9).fill(0);
+            if (Array.isArray(fp.edges) && fp.edges.length > 0) {
+                for (let i = 0; i < 9; i++) {
+                    cayleyBins[i] = Number(fp.edges[i] ?? 0) || 0;
+                }
+            } else {
+                const lLen = Math.max(1, lSrc.length);
+                const crLen = Math.max(1, crSrc.length);
+                const cbLen = Math.max(1, cbSrc.length);
+                for (let i = 0; i < 9; i++) {
+                    const i0 = i % lLen;
+                    const i1 = (i + 1) % lLen;
+                    const c0 = i % crLen;
+                    const c1 = (i + 1) % crLen;
+                    const b0 = i % cbLen;
+                    const b1 = (i + 1) % cbLen;
+                    const edgeGrad = Math.abs((Number(lSrc[i1] ?? 0)) - (Number(lSrc[i0] ?? 0)))
+                        + 0.5 * Math.abs((Number(crSrc[c1] ?? 0)) - (Number(crSrc[c0] ?? 0)))
+                        + 0.5 * Math.abs((Number(cbSrc[b1] ?? 0)) - (Number(cbSrc[b0] ?? 0)));
+                    const cayley = Math.abs((1.0 - edgeGrad * edgeGrad) / (1.0 + edgeGrad * edgeGrad + (1.0 / 137.0)));
+                    cayleyBins[i] = Math.min(1.0, Math.max(0.0, 0.5 * edgeGrad + 0.5 * cayley * pasH));
+                }
+            }
+
+            return [...lBins, ...crBins, ...cbBins, ...harmonicBins, ...cayleyBins];
         }
 
         // --- Association Logic (Panel A: Dyad) ---
@@ -6086,6 +6233,11 @@
         commitBtn.onclick = commitAssociation;
 
         initRibbon();
+        {
+            const initVec137 = computeLivePusafiliacrimontoVector(state.live_pas_h, state.live_love_invariant, state.regime);
+            updateRibbon(initVec137);
+            updateLoveDisplay(state.live_pas_h, state.live_love_invariant, initVec137);
+        }
 
         // --- Topological Heartbeat (Service Mode) ---
         // Keeps the system "awake" and updates diagnostics every 15s
@@ -6365,7 +6517,21 @@
                 .then(res => res.json())
                 .then(data => {
                     if (data.status === 'ok') {
-                        document.getElementById('love-display').innerText = 'L: ' + data.love_invariant.toFixed(3);
+                        const loveVal = Number(data.love_invariant ?? 0.0);
+                        const pasH = Number(data.pas_h ?? data.pas ?? state.live_pas_h ?? 0.61);
+                        state.live_love_invariant = Number.isFinite(loveVal) ? loveVal : 0.0;
+                        state.live_pas_h = Number.isFinite(pasH) ? pasH : 0.61;
+                        state.regime = data.regime || state.regime || 'goo';
+
+                        const activeVec137 = state.active_fingerprint
+                            ? fingerprintToVector(state.active_fingerprint)
+                            : computeLivePusafiliacrimontoVector(state.live_pas_h, state.live_love_invariant, state.regime);
+
+                        updateLoveDisplay(state.live_pas_h, state.live_love_invariant, activeVec137);
+                        if (!state.active_fingerprint) {
+                            updateRibbon(activeVec137);
+                        }
+
                         document.getElementById('surgery-indicator').innerText = data.surgery_indicator;
                         document.getElementById('regime-goo').classList.toggle('active', data.regime === 'goo');
                         document.getElementById('regime-prickles').classList.toggle('active', data.regime === 'prickles');

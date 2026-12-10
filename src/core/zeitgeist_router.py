@@ -970,6 +970,24 @@ class ZeitgeistRouter(nn.Module):
                 new_cs_phase=new_cs_phase,
             )
 
+        #  3b. Supersingular Isogeny Kummer Walk on 'switching' transitions (Bridge 1)  #
+        isogeny_trace: Optional[Dict[str, object]] = None
+        if mode == 'switching':
+            try:
+                odd_primes = [int(m) for m in self.moduli if int(m) >= 3]
+                if not odd_primes:
+                    from src.core.invariants import get_prime_ladder
+                    odd_primes = [int(p.item()) for p in get_prime_ladder(6) if int(p.item()) >= 3]
+                if new_state.braid_word:
+                    path_ells = [odd_primes[abs(g_idx) % len(odd_primes)] for g_idx in new_state.braid_word[:6]]
+                else:
+                    path_ells = odd_primes[:min(3, len(odd_primes))]
+                seed_x = max(2, (int(new_state.crt_index) + int(new_state.step)) % 431)
+                isogeny_trace = self.step_isogeny_kummer_walk(seed_x=seed_x, path_ells=path_ells, p=431)
+                self._last_isogeny_trace = isogeny_trace
+            except Exception:
+                isogeny_trace = None
+
         #  4. ManifoldClock tick (breathing time) & Speculative Routing Timings  #
         # High switching pressure  smaller dt (seriousness)
         # Interior / low pressure  larger dt (play)
@@ -1087,6 +1105,7 @@ class ZeitgeistRouter(nn.Module):
             grazing_pressure=grazing_pressure,
             proper_time_tau=proper_time_tau,
             spec_timing=spec_timing,
+            isogeny_trace=isogeny_trace,
         )
         self._current_state = new_state
         out_steered = x_steered.squeeze(0) if is_1d and x_steered.dim() == 2 and x_steered.shape[0] == 1 else x_steered
@@ -1108,6 +1127,7 @@ class ZeitgeistRouter(nn.Module):
         grazing_pressure: float = 0.0,
         proper_time_tau: Optional[float] = None,
         spec_timing: Optional[Dict] = None,
+        isogeny_trace: Optional[Dict] = None,
     ) -> Dict:
         """Build the diagnostics dictionary embedded in the metrics payload."""
         spec_timing = spec_timing or {}
@@ -1153,6 +1173,11 @@ class ZeitgeistRouter(nn.Module):
             'coexistence_beta_star': gibbs.get('coexistence_beta_star', 0.0),
             'partition_clock_z0': gibbs.get('partition_clock_z0', 1.0),
             'helmholtz_free_energy': gibbs.get('helmholtz_free_energy', 0.0),
+            # Supersingular Isogeny Kummer Walk (Bridge 1)
+            'isogeny_walk': isogeny_trace,
+            'isogeny_final_x': isogeny_trace.get('final_x') if isogeny_trace else None,
+            'isogeny_final_A': isogeny_trace.get('final_A') if isogeny_trace else None,
+            'isogeny_non_commutative_signature': isogeny_trace.get('non_commutative_signature') if isogeny_trace else None,
             # Serialised state for payload
         }
         d['state'] = new_state.to_dict()

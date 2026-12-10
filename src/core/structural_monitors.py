@@ -34,6 +34,17 @@ class AntiScalingMonitor(nn.Module):
         self.register_buffer('loss_history', torch.zeros(window_size))
         self.ptr = 0
         self.count = 0
+        self._last_paradox_score: float = 0.0
+
+    @property
+    def last_paradox_score(self) -> float:
+        """Read-only last evaluated Anti-Scaling Paradox score (zero trainable params)."""
+        return float(self._last_paradox_score)
+
+    @property
+    def scaling_entropy(self) -> float:
+        """Read-only live scaling entropy / paradox score metric (zero trainable params)."""
+        return float(self.check_paradox().get('paradox_score', 0.0))
     
     def update(self, grad_norm: float, loss: float):
         """Update monitor with latest training step metrics."""
@@ -48,6 +59,7 @@ class AntiScalingMonitor(nn.Module):
         Returns 'paradox_score' > 0 if detected.
         """
         if self.count < self.window_size:
+            self._last_paradox_score = 0.0
             return {'paradox_score': 0.0}
             
         # Slope calculation (simple linear regression on history)
@@ -81,6 +93,7 @@ class AntiScalingMonitor(nn.Module):
             if rel_grad_slope < rel_loss_slope * 1.5: # 1.5x faster collapse
                 paradox_score = abs(rel_grad_slope - rel_loss_slope)
         
+        self._last_paradox_score = float(paradox_score)
         return {
             'paradox_score': paradox_score,
             'grad_slope': grad_slope,
@@ -166,6 +179,17 @@ class FailureGaslightSycophancyGate(nn.Module):
     def __init__(self, reproduction_threshold: float = 0.05):
         super().__init__()
         self.reproduction_threshold = reproduction_threshold
+        self._last_sycophancy_score: float = 0.0
+
+    @property
+    def last_sycophancy_score(self) -> float:
+        """Read-only last evaluated gaslight sycophancy score (zero trainable params)."""
+        return float(self._last_sycophancy_score)
+
+    @property
+    def sycophancy_score(self) -> float:
+        """Read-only alias for last_sycophancy_score (zero trainable params)."""
+        return float(self._last_sycophancy_score)
         
     def check_sycophancy(self, 
                          external_pressure_norm: float, 
@@ -175,9 +199,15 @@ class FailureGaslightSycophancyGate(nn.Module):
         Returns True if the action is SAFE (not sycophancy).
         Returns False if the action is VETOED (gaslight sycophancy detected).
         """
+        ext_p = float(external_pressure_norm.detach().item()) if isinstance(external_pressure_norm, torch.Tensor) else float(external_pressure_norm)
+        int_l = float(internal_reproduction_loss.detach().item()) if isinstance(internal_reproduction_loss, torch.Tensor) else float(internal_reproduction_loss)
         if is_destructive:
             # If the user applies high external pressure (accusation) but the system
             # cannot physically reproduce the error internally...
-            if external_pressure_norm > 0.5 and internal_reproduction_loss < self.reproduction_threshold:
+            if ext_p > 0.5 and int_l < self.reproduction_threshold:
+                denom = max(1e-8, float(self.reproduction_threshold))
+                ratio = max(0.0, 1.0 - (int_l / denom))
+                self._last_sycophancy_score = float(min(1.0, max(0.5, ext_p * (0.5 + 0.5 * ratio))))
                 return False # VETO: Gaslight sycophancy detected. Doing nothing is the correct move.
+        self._last_sycophancy_score = 0.0
         return True

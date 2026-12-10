@@ -807,7 +807,7 @@ class ArchetypalSynthesisEngine(nn.Module):
     Combines both the Unified Theory and TADC Lore mechanics into a single 
     Governor of Interpretation block to route psychological realities.
     """
-    def __init__(self, state_dim: int):
+    def __init__(self, state_dim: int, tag_stacker: Optional[SuperposedTagStacker] = None):
         super().__init__()
         # UT Gaps
         self.billy = NoncommutativeManifoldPerturber(state_dim)
@@ -832,8 +832,8 @@ class ArchetypalSynthesisEngine(nn.Module):
         self.caine_wrap = self.picture_gallery
         self.abstraction = EgoDeathThresholdMonitor(abstraction_limit=1.0, sensitivity=0.6)
         
-        # Superposed Vector Stacker (Ganbreeder-style)
-        self.tag_stacker = SuperposedTagStacker(state_dim)
+        # Superposed Vector Stacker (Ganbreeder-style, shared when injected)
+        self.tag_stacker = tag_stacker if tag_stacker is not None else SuperposedTagStacker(state_dim)
         
         # The new Multi-Scale Temporal Homeostasis biological layer
         self.bio_governor = BioArchetypalGovernor(state_dim)

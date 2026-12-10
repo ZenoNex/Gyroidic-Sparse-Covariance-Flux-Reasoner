@@ -207,9 +207,11 @@ class NonEulerShamirTopologySharing:
     from any >= t reachable traffic points.
     """
 
-    def __init__(self, scale_factor: float = 65536.0):
+    def __init__(self, scale_factor: float = 65536.0, threshold: int = 2, num_shares: int = 3):
         self.shamir = ShamirThresholdSharing()
         self.scale_factor = scale_factor
+        self.threshold = int(threshold)
+        self.num_shares = int(num_shares)
 
     @staticmethod
     def _verify_non_trivial_closure(coords: List[List[float]], min_span: float = 1e-4) -> Dict[str, Any]:
@@ -252,6 +254,8 @@ class NonEulerShamirTopologySharing:
         closure = self._verify_non_trivial_closure(cycle_coords)
         if not closure["is_nontrivial"]:
             raise ValueError("Cannot share a trivial/Euler-collapsed topology; require non-trivial closed cycle")
+        self.threshold = int(threshold)
+        self.num_shares = int(num_shares)
 
         puncture_ratio = 0.0
         coords_to_encode = [[round(float(c), 6) for c in pt] for pt in cycle_coords]
@@ -312,6 +316,8 @@ class NonEulerShamirTopologySharing:
         closure = self._verify_non_trivial_closure(cycle_coords)
         if not closure["is_nontrivial"]:
             raise ValueError("Require non-trivial closed cycle for PQC Shamir distribution")
+        self.threshold = int(threshold)
+        self.num_shares = int(len(recipient_bundles))
 
         raw = json.dumps({"coords": [[round(float(c), 6) for c in pt] for pt in cycle_coords], "closure": closure}).encode("utf-8")
         vss_signer = signer or PQCSignatureIdentity()

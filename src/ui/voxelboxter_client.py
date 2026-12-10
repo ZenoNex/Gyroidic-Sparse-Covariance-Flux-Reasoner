@@ -19,6 +19,7 @@ import logging
 import threading
 import requests
 from enum import Enum, auto
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     import pybevy
@@ -575,8 +576,8 @@ def simulate_engine(state: 'ResMut[PatchStateResource]', commands: 'Commands'):
                 # Grow Pirangi Cashew Tree periodically into the live voxel graph
                 if not hasattr(state, "_pirangi_tree"):
                     try:
-                        from src.ui.voxelboxter_simulation import CashewTreeOfPirangi
-                        state._pirangi_tree = CashewTreeOfPirangi(root_pos=(0, 3, 0), seed=int(state.worldgen_config.seed))
+                        from src.ui.voxelboxter_simulation import PirangiCashewTree
+                        state._pirangi_tree = PirangiCashewTree(root_cell=(0, 0, 3), ground_z=0)
                     except Exception:
                         state._pirangi_tree = None
                 tree = getattr(state, "_pirangi_tree", None)
@@ -789,8 +790,8 @@ def render_dirty_chunks(state: 'ResMut[PatchStateResource]'):
                 state.mesh_dirty = False
 
 
-def _make_procedural_voxel_png(mat_id: int, size: int = 64, texture_dsp=None) -> bytes:
-    """Generate a crisp procedural 64x64 PNG texture for a Voxelboxter material ID, optionally modulated by TextureDSPEngine."""
+def _make_procedural_voxel_png(mat_id: int, size: int = 64, texture_dsp=None, fossil_phase: float = 0.0) -> bytes:
+    """Generate a crisp procedural 64x64 PNG texture modulated by TextureDSPEngine & ResonanceCavity fossil phase."""
     import numpy as np
     import cv2
 
@@ -805,26 +806,32 @@ def _make_procedural_voxel_png(mat_id: int, size: int = 64, texture_dsp=None) ->
     yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
     u = xx / float(size)
     v = yy / float(size)
-    # Gyroidal / crystalline micro-pattern + optional TextureDSPEngine cyclotomic taper
-    wave = 0.5 + 0.5 * np.sin(u * np.pi * 6.0 + 0.7 * np.cos(v * np.pi * 6.0) + float(mat_id))
+    # Gyroidal / crystalline micro-pattern + fossil phase + TextureDSPEngine spectral + cyclotomic taper
+    wave = 0.5 + 0.5 * np.sin(u * np.pi * 6.0 + 0.7 * np.cos(v * np.pi * 6.0) + float(mat_id) + float(fossil_phase))
     if texture_dsp is not None:
         try:
             with torch.no_grad():
                 if hasattr(texture_dsp, "apply_cyclotomic_taper_window"):
                     w_t = torch.from_numpy(wave).unsqueeze(0).unsqueeze(0).float()
                     tapered, _ = texture_dsp.apply_cyclotomic_taper_window(w_t, window_type="cyclotomic", prime_p=17)
-                    wave = np.clip(0.75 * wave + 0.25 * tapered.squeeze().cpu().numpy(), 0.0, 1.0)
+                    wave = np.clip(0.80 * wave + 0.20 * tapered.squeeze().cpu().numpy(), 0.0, 1.0)
         except Exception:
             pass
     grain = (((xx.astype(np.int32) * 73856093) ^ (yy.astype(np.int32) * 19349663) ^ (int(mat_id) * 83492791)) & 15) / 15.0
     blend = np.clip(0.65 * wave + 0.35 * grain, 0.0, 1.0)[..., None]
     rgb = np.array(c0, dtype=np.float32) * (1.0 - blend) + np.array(c1, dtype=np.float32) * blend
-    if texture_dsp is not None and hasattr(texture_dsp, "apply_conjugate_color_filter"):
+    if texture_dsp is not None:
         try:
             with torch.no_grad():
-                rgb_t = torch.from_numpy(rgb / 255.0).unsqueeze(0).float()
-                cc_t = texture_dsp.apply_conjugate_color_filter(rgb_t, kappa=0.08)
-                rgb = np.clip(cc_t.squeeze(0).cpu().numpy() * 255.0, 0.0, 255.0)
+                if hasattr(texture_dsp, "apply_spectral_filter"):
+                    rgb_chw = torch.from_numpy(rgb / 255.0).permute(2, 0, 1).unsqueeze(0).float()
+                    spec_chw = texture_dsp.apply_spectral_filter(rgb_chw, cutoff_freq=0.65, window_type="hann")
+                    spec_hwc = spec_chw.squeeze(0).permute(1, 2, 0).cpu().numpy()
+                    rgb = np.clip(0.70 * rgb + 0.30 * np.clip(spec_hwc * 255.0, 0.0, 255.0), 0.0, 255.0)
+                if hasattr(texture_dsp, "apply_conjugate_color_filter"):
+                    rgb_t = torch.from_numpy(rgb / 255.0).unsqueeze(0).float()
+                    cc_t = texture_dsp.apply_conjugate_color_filter(rgb_t, kappa=0.06)
+                    rgb = np.clip(cc_t.squeeze(0).cpu().numpy() * 255.0, 0.0, 255.0)
         except Exception:
             pass
     border = (xx < 1) | (xx >= size - 1) | (yy < 1) | (yy >= size - 1)
@@ -1332,6 +1339,53 @@ def sync_pybevy_voxel_meshes(
                                 pass
             state._last_lod_chunk_xz = (lod_pcx, lod_pcz)
 
+        # Keep player-centered non-block B-spline road ribbons continuously updated even when mesh_dirty is False
+        from pybevy.mesh import PrimitiveTopology
+        last_spline_cx_cz = getattr(state, "_last_spline_center_xz", None)
+        if getattr(state, "_pybevy_palette", None) is not None and (
+            last_spline_cx_cz is None or max(abs(lod_pcx - last_spline_cx_cz[0]), abs(lod_pcz - last_spline_cx_cz[1])) >= 2
+        ):
+            for old_r_ent in getattr(state, "_spline_road_entities", []):
+                try:
+                    commands.entity(old_r_ent).despawn()
+                except Exception:
+                    pass
+            try:
+                from src.ui.voxelboxter_simulation import evaluate_bspline_corridor_points
+                cx_m = float(lod_pcx) * 16.0
+                cz_m = float(lod_pcz) * 16.0
+                ew_pts, _, split_up_pts, _ = evaluate_bspline_corridor_points(
+                    seed=int(state.worldgen_config.seed), t_start=cx_m - 48.0, t_end=cx_m + 48.0, step=0.5
+                )
+                _, ns_pts, _, split_dn_pts = evaluate_bspline_corridor_points(
+                    seed=int(state.worldgen_config.seed), t_start=cz_m - 48.0, t_end=cz_m + 48.0, step=0.5
+                )
+                state._bspline_ew_pts = ew_pts
+                state._bspline_ns_pts = ns_pts
+                state._bspline_all_pts = [(ew_pts, 0), (ns_pts, 2), (split_up_pts, 0), (split_dn_pts, 2)]
+                road_mat = state._pybevy_palette.get(3, state._pybevy_palette[1])
+                new_road_ents = []
+                for r_pts in (ew_pts, ns_pts, split_up_pts, split_dn_pts):
+                    rib = _build_bspline_ribbon_mesh(r_pts, half_width=1.15, thickness=0.16)
+                    if rib is not None:
+                        rp, rn, ru, rc, ri = rib
+                        r_mesh = Mesh(PrimitiveTopology.TriangleList)
+                        r_mesh.insert_attribute(Mesh.ATTRIBUTE_POSITION, rp)
+                        r_mesh.insert_attribute(Mesh.ATTRIBUTE_NORMAL, rn)
+                        r_mesh.insert_attribute(Mesh.ATTRIBUTE_UV_0, ru)
+                        r_mesh.insert_attribute(Mesh.ATTRIBUTE_COLOR, rc)
+                        r_mesh.insert_indices(ri)
+                        new_road_ents.append(
+                            commands.spawn(
+                                Mesh3d(meshes.add(r_mesh)),
+                                MeshMaterial3d(road_mat),
+                            ).id()
+                        )
+                state._spline_road_entities = new_road_ents
+                state._last_spline_center_xz = (lod_pcx, lod_pcz)
+            except Exception:
+                pass
+
         if getattr(state, "_pybevy_meshes_spawned", False) and not state.mesh_dirty:
             return
         from pybevy.image import Image as PyBevyImage, ImageAddressMode, ImageSampler, ImageSamplerDescriptor
@@ -1404,7 +1458,11 @@ def sync_pybevy_voxel_meshes(
                 )
                 try:
                     dsp_eng = getattr(state.engine, "texture_dsp", None) if state.engine is not None else None
-                    tex_bytes = _make_procedural_voxel_png(mid, size=64, texture_dsp=dsp_eng)
+                    f_phase = 0.0
+                    cav = getattr(state.engine, "resonance_cavity", None) if state.engine is not None else None
+                    if cav is not None and isinstance(getattr(cav, "memory_traces", None), torch.Tensor):
+                        f_phase = float(cav.memory_traces.detach().float().mean().item()) * 0.25
+                    tex_bytes = _make_procedural_voxel_png(mid, size=64, texture_dsp=dsp_eng, fossil_phase=f_phase)
                     img_obj = PyBevyImage.from_buffer(tex_bytes, is_srgb=True)
                     desc = ImageSamplerDescriptor.linear()
                     desc.address_mode_u = ImageAddressMode.Repeat
@@ -1552,29 +1610,24 @@ def sync_pybevy_voxel_meshes(
         if dirty_chunks is None:
             state._dirty_cubic_chunks = set()
 
-        # Spawn / update continuous non-block B-spline curved cave road ribbons
-        last_spline_cx_cz = getattr(state, "_last_spline_center_xz", None)
-        if last_spline_cx_cz is None or max(abs(cur_pcx - last_spline_cx_cz[0]), abs(cur_pcz - last_spline_cx_cz[1])) >= 2:
-            for old_r_ent in getattr(state, "_spline_road_entities", []):
-                try:
-                    commands.entity(old_r_ent).despawn()
-                except Exception:
-                    pass
+        # Ensure non-block B-spline cave road ribbons exist on initial boot once palette is built
+        if not getattr(state, "_spline_road_entities", None):
             try:
                 from src.ui.voxelboxter_simulation import evaluate_bspline_corridor_points
                 cx_m = float(cur_pcx) * 16.0
                 cz_m = float(cur_pcz) * 16.0
-                ew_pts, _ = evaluate_bspline_corridor_points(
+                ew_pts, _, split_up_pts, _ = evaluate_bspline_corridor_points(
                     seed=int(state.worldgen_config.seed), t_start=cx_m - 48.0, t_end=cx_m + 48.0, step=0.5
                 )
-                _, ns_pts = evaluate_bspline_corridor_points(
+                _, ns_pts, _, split_dn_pts = evaluate_bspline_corridor_points(
                     seed=int(state.worldgen_config.seed), t_start=cz_m - 48.0, t_end=cz_m + 48.0, step=0.5
                 )
                 state._bspline_ew_pts = ew_pts
                 state._bspline_ns_pts = ns_pts
+                state._bspline_all_pts = [(ew_pts, 0), (ns_pts, 2), (split_up_pts, 0), (split_dn_pts, 2)]
                 road_mat = palette.get(3, default_mat)
                 new_road_ents = []
-                for r_pts in (ew_pts, ns_pts):
+                for r_pts in (ew_pts, ns_pts, split_up_pts, split_dn_pts):
                     rib = _build_bspline_ribbon_mesh(r_pts, half_width=1.15, thickness=0.16)
                     if rib is not None:
                         rp, rn, ru, rc, ri = rib
@@ -1588,7 +1641,6 @@ def sync_pybevy_voxel_meshes(
                             commands.spawn(
                                 Mesh3d(meshes.add(r_mesh)),
                                 MeshMaterial3d(road_mat),
-                                VisibilityRange.abrupt(0.0, 112.0),
                             ).id()
                         )
                 state._spline_road_entities = new_road_ents
@@ -1729,12 +1781,16 @@ def animate_pybevy_world_system(
                 if eb in hb_bits:
                     b_col.set_all(sel_col if hb_bits[eb] == cur_slot else idle_col)
 
-    # Cursor lock / hide on Left-click; Escape key unlocks & shows cursor
+    # Cursor lock / hide on first Left-click; subsequent Left-clicks mine/destroy; Escape unlocks
+    left_click_mine = False
     if mouse_btns.just_pressed(MouseButton.Left()):
-        state._cursor_locked = True
-        for cur in q_cursor:
-            cur.grab_mode = CursorGrabMode.Locked
-            cur.visible = False
+        if not getattr(state, "_cursor_locked", False):
+            state._cursor_locked = True
+            for cur in q_cursor:
+                cur.grab_mode = CursorGrabMode.Locked
+                cur.visible = False
+        else:
+            left_click_mine = True
     if keys.just_pressed(KeyCode.Escape):
         state._cursor_locked = False
         for cur in q_cursor:
@@ -1782,25 +1838,42 @@ def animate_pybevy_world_system(
     px, py, pz = state._fps_pos
     occ = state.graph.blocks
 
-    def _spline_road_height_at(wx: float, wz: float):
-        # Continuous linearly-interpolated non-block B-spline road surface check (half-width 1.25m)
+    def _spline_road_height_at(wx: float, wz: float, ref_feet_y: float = None):
+        # Branch-coherent closest-segment projection in 2D XZ curve-normal coordinates
         best_y = None
-        for pts, axis_idx in ((getattr(state, "_bspline_ew_pts", None), 0), (getattr(state, "_bspline_ns_pts", None), 2)):
+        best_score = None
+        branches = getattr(state, "_bspline_all_pts", None)
+        if not branches:
+            branches = ((getattr(state, "_bspline_ew_pts", None), 0), (getattr(state, "_bspline_ns_pts", None), 2))
+        for pts, _axis_idx in branches:
             if not pts or len(pts) < 2:
                 continue
-            coord = wx if axis_idx == 0 else wz
-            t0 = pts[0][axis_idx]
-            f_idx = (coord - t0) / 0.5
-            idx = int(math.floor(f_idx))
-            if 0 <= idx < len(pts) - 1:
-                frac = max(0.0, min(1.0, f_idx - idx))
+            for idx in range(len(pts) - 1):
                 p_a, p_b = pts[idx], pts[idx + 1]
-                rx = p_a[0] + (p_b[0] - p_a[0]) * frac
-                ry = p_a[1] + (p_b[1] - p_a[1]) * frac
-                rz = p_a[2] + (p_b[2] - p_a[2]) * frac
-                lat_d = abs(wz - rz) if axis_idx == 0 else abs(wx - rx)
-                if lat_d <= 1.25:
-                    if best_y is None or ry > best_y:
+                ax, ay, az = p_a[0], p_a[1], p_a[2]
+                bx, by, bz = p_b[0], p_b[1], p_b[2]
+                dx_seg = bx - ax
+                dz_seg = bz - az
+                seg_len_sq = dx_seg * dx_seg + dz_seg * dz_seg
+                if seg_len_sq < 1e-8:
+                    continue
+                t_proj = ((wx - ax) * dx_seg + (wz - az) * dz_seg) / seg_len_sq
+                if t_proj < 0.0:
+                    t_proj = 0.0
+                elif t_proj > 1.0:
+                    t_proj = 1.0
+                cx = ax + dx_seg * t_proj
+                cz = az + dz_seg * t_proj
+                perp_dist = math.hypot(wx - cx, wz - cz)
+                if perp_dist <= 1.25:
+                    ry = ay + (by - ay) * t_proj
+                    if ref_feet_y is not None:
+                        # Prefer the branch surface closest to the player's current elevation
+                        score = abs(ry - ref_feet_y) + 0.05 * perp_dist
+                    else:
+                        score = -ry + 0.05 * perp_dist
+                    if best_score is None or score < best_score:
+                        best_score = score
                         best_y = ry
         return best_y
 
@@ -1809,9 +1882,6 @@ def animate_pybevy_world_system(
 
     def _body_collides(wx: float, eye_y: float, wz: float) -> bool:
         feet_y = eye_y - 0.78
-        s_y = _spline_road_height_at(wx, wz)
-        if s_y is not None and (s_y - 0.55) <= feet_y <= (s_y + 0.02):
-            return True
         for dx in (-0.14, 0.14):
             for dz in (-0.14, 0.14):
                 for dy in (0.04, 0.28, 0.52, 0.78):
@@ -1821,21 +1891,39 @@ def animate_pybevy_world_system(
 
     def _has_ground_support(wx: float, eye_y: float, wz: float) -> bool:
         feet_y = eye_y - 0.78
-        s_y = _spline_road_height_at(wx, wz)
-        if s_y is not None and (s_y - 0.55) <= feet_y <= (s_y + 0.26):
-            return True
-        for dx in (-0.14, 0.14):
-            for dz in (-0.14, 0.14):
-                if _is_solid_at(wx + dx, feet_y - 0.22, wz + dz):
+        for dx in (0.0, -0.14, 0.14):
+            for dz in (0.0, -0.14, 0.14):
+                s_y = _spline_road_height_at(wx + dx, wz + dz, ref_feet_y=feet_y)
+                if s_y is not None and (s_y - 0.55) <= feet_y <= (s_y + 0.26):
                     return True
-        return False
         for dx in (-0.14, 0.14):
             for dz in (-0.14, 0.14):
                 if _is_solid_at(wx + dx, feet_y - 0.22, wz + dz):
                     return True
         return False
 
+    def _spline_footprint_height_at(wx: float, wz: float, ref_feet_y: float = None):
+        """Sample center and player footprint corners, picking the highest walkable deck within step-up range."""
+        best_y = _spline_road_height_at(wx, wz, ref_feet_y=ref_feet_y)
+        for fx_off, fz_off in ((-0.14, -0.14), (0.14, -0.14), (-0.14, 0.14), (0.14, 0.14)):
+            cand_y = _spline_road_height_at(wx + fx_off, wz + fz_off, ref_feet_y=ref_feet_y)
+            if cand_y is None:
+                continue
+            if best_y is None:
+                best_y = cand_y
+            elif ref_feet_y is not None:
+                # Prefer the highest surface within step-up reach (<= ref_feet_y + 0.85)
+                if cand_y <= ref_feet_y + 0.85 and (best_y > ref_feet_y + 0.85 or cand_y > best_y):
+                    best_y = cand_y
+            elif cand_y > best_y:
+                best_y = cand_y
+        return best_y
+
     def _depenetrate(wx: float, eye_y: float, wz: float):
+        feet_y = eye_y - 0.78
+        s_y = _spline_footprint_height_at(wx, wz, ref_feet_y=feet_y)
+        if s_y is not None and (s_y - 0.65) <= feet_y <= (s_y + 0.14):
+            eye_y = s_y + 0.78
         if not _body_collides(wx, eye_y, wz):
             return wx, eye_y, wz
         # Prefer tiny upward micro-nudges first so terrain steps never rubberband horizontally
@@ -1948,7 +2036,16 @@ def animate_pybevy_world_system(
 
         nx = px + eff_vx * dt
         if _chunk_ready(nx, py, pz):
-            if not _body_collides(nx, py, pz):
+            cur_feet = py - 0.78
+            s_step_x = _spline_footprint_height_at(nx, pz, ref_feet_y=cur_feet)
+            if s_step_x is not None and cur_feet < s_step_x <= cur_feet + 0.85 and not _body_collides(nx, s_step_x + 0.78, pz):
+                # Smoothly ride up steep spline road slopes without jumping
+                px = nx
+                py = s_step_x + 0.78
+                state._fps_on_ground = True
+                if float(state._fps_vel_y) < 0.0:
+                    state._fps_vel_y = 0.0
+            elif not _body_collides(nx, py, pz):
                 if not sneaking or not state._fps_on_ground or _has_ground_support(nx, py, pz):
                     px = nx
             elif not sneaking and state._fps_on_ground and not _body_collides(nx, py + 0.52, pz):
@@ -1960,7 +2057,16 @@ def animate_pybevy_world_system(
 
         nz = pz + eff_vz * dt
         if _chunk_ready(px, py, nz):
-            if not _body_collides(px, py, nz):
+            cur_feet = py - 0.78
+            s_step_z = _spline_footprint_height_at(px, nz, ref_feet_y=cur_feet)
+            if s_step_z is not None and cur_feet < s_step_z <= cur_feet + 0.85 and not _body_collides(px, s_step_z + 0.78, nz):
+                # Smoothly ride up steep spline road slopes without jumping
+                pz = nz
+                py = s_step_z + 0.78
+                state._fps_on_ground = True
+                if float(state._fps_vel_y) < 0.0:
+                    state._fps_vel_y = 0.0
+            elif not _body_collides(px, py, nz):
                 if not sneaking or not state._fps_on_ground or _has_ground_support(px, py, nz):
                     pz = nz
             elif not sneaking and state._fps_on_ground and not _body_collides(px, py + 0.52, nz):
@@ -1970,7 +2076,7 @@ def animate_pybevy_world_system(
                 wall_contact = True
                 wall_nz = -1.0 if eff_vz > 0.0 else 1.0
 
-        # Source PM_ClipVelocity + TopologicalGyrocompass laminar wall-riding
+        # Source PM_ClipVelocity + Half-Life wallstrafing tangent re-try + TopologicalGyrocompass
         wall_riding = False
         if wall_contact and not sneaking and wish_len > 1e-3:
             w_nlen = max(1e-6, math.hypot(wall_nx, wall_nz))
@@ -1979,6 +2085,17 @@ def animate_pybevy_world_system(
             if backoff < 0.0:
                 svx -= wnx_u * backoff
                 svz -= wnz_u * backoff
+            # Cap Half-Life wallstrafe speed smoothly at 11.5 m/s and re-project position along tangent
+            t_spd = math.hypot(svx, svz)
+            if t_spd > 11.5:
+                svx *= 11.5 / t_spd
+                svz *= 11.5 / t_spd
+            nx_t = px + svx * dt * 0.5
+            nz_t = pz + svz * dt * 0.5
+            if _chunk_ready(nx_t, py, pz) and not _body_collides(nx_t, py, pz):
+                px = nx_t
+            if _chunk_ready(px, py, nz_t) and not _body_collides(px, py, nz_t):
+                pz = nz_t
             if not state._fps_on_ground:
                 wall_riding = True
                 try:
@@ -2024,7 +2141,23 @@ def animate_pybevy_world_system(
                     eff_vy *= p_scale
                     break
         ny = py + eff_vy * dt
-        if not _chunk_ready(px, ny, pz):
+        prev_feet_y = py - 0.78
+        next_feet_y = ny - 0.78
+        s_y_now = _spline_footprint_height_at(px, pz, ref_feet_y=prev_feet_y)
+        swept_hit = (
+            s_y_now is not None
+            and float(state._fps_vel_y) <= 0.0
+            and (
+                (s_y_now - 0.75) <= next_feet_y <= (s_y_now + 0.16)
+                or (prev_feet_y >= (s_y_now - 0.35) and next_feet_y <= (s_y_now + 0.16))
+            )
+        )
+        if swept_hit:
+            # Smoothly ride the curved B-spline road surface without 0.52m step-up pops or frame tunneling
+            py = s_y_now + 0.78
+            state._fps_on_ground = True
+            state._fps_vel_y = 0.0
+        elif not _chunk_ready(px, ny, pz):
             # Hold gently at loaded chunk boundary while streaming vertical chunks below/above
             state._fps_vel_y = 0.0
         elif not _body_collides(px, ny, pz):
@@ -2037,9 +2170,28 @@ def animate_pybevy_world_system(
 
     state._fps_pos = [px, py, pz]
 
-    # Place / break bridge blocks via fine-voxel DDA raycast (Right-click or E = place, Q/F = break)
+    # Landscape searching (KeyCode.KeyG): Willmore/Ricci attractor scan + JourneyTopoRadar waypoint
+    if keys.just_pressed(KeyCode.KeyG):
+        try:
+            vx_c, vy_c, vz_c = int(round(px / vs)), int(round(py / vs)), int(round(pz / vs))
+            local_bounds = (vx_c - 20, vx_c + 20, vy_c - 12, vy_c + 16, vz_c - 20, vz_c + 20)
+            attractors = _find_ricci_attractor_targets(occ, state.graph.blocks, bounds=local_bounds)
+            if attractors:
+                state._ricci_targets = attractors
+                state._ricci_target_idx = min(1, len(attractors) - 1)
+                tx_a, ty_a, tz_a = attractors[0]
+                if state.engine is not None and hasattr(state.engine, "radar"):
+                    state.engine.radar.record_death_fossil(
+                        "landscape_probe", (float(tx_a) * vs, float(ty_a) * vs, float(tz_a) * vs), "ricci_landmark"
+                    )
+                state._last_landscape_search = (float(tx_a) * vs, float(ty_a) * vs, float(tz_a) * vs)
+                logging.info("[Landscape Search] Nearest Ricci/Willmore landmark at (%.1fm, %.1fm, %.1fm)", tx_a * vs, ty_a * vs, tz_a * vs)
+        except Exception:
+            pass
+
+    # Place / mine blocks via fine-voxel DDA raycast (Right-click or E = place, Left-click while locked or Q/F = mine/destroy)
     place_req = bool(mouse_btns.just_pressed(MouseButton.Right()) or keys.just_pressed(KeyCode.KeyE))
-    break_req = bool(keys.just_pressed(KeyCode.KeyQ) or keys.just_pressed(KeyCode.KeyF))
+    break_req = bool(left_click_mine or keys.just_pressed(KeyCode.KeyQ) or keys.just_pressed(KeyCode.KeyF))
     if place_req or break_req:
         from src.ui.voxelboxter_simulation import Block
         eye_y_ray = py - (0.14 if sneaking else 0.0)
@@ -2092,30 +2244,42 @@ def animate_pybevy_world_system(
                     state._dirty_cubic_chunks = dirty_set
                 state.mesh_dirty = True
         elif break_req and hit_cell is not None and hit_cell in state.graph.blocks:
-            mined = False
-            if state.engine is not None and hasattr(state.engine, "multi_mine"):
-                try:
-                    mined = bool(
-                        state.engine.multi_mine.mine_block(
-                            hit_cell,
-                            1.0,
-                            octree=getattr(state.engine, "terrain_octree", None),
-                            graph=state.graph,
-                            inventory=state.local_inventory,
+            hit_blk = state.graph.blocks.get(hit_cell)
+            hit_tags = getattr(hit_blk, "tags", ()) if hit_blk is not None else ()
+            is_unbreakable_road = (
+                getattr(hit_blk, "parent_id", "") == "p2p_patch_road"
+                or "p2p_road" in hit_tags
+                or "bspline_road" in hit_tags
+            )
+            if not is_unbreakable_road:
+                # CREATION: instant destruction (1.0); PLAY: progressive MultiMineMemory (0.35/hit)
+                dmg = 1.0 if state.mode == EngineMode.CREATION else 0.35
+                mined = False
+                if state.engine is not None and hasattr(state.engine, "multi_mine"):
+                    try:
+                        mined = bool(
+                            state.engine.multi_mine.mine_block(
+                                hit_cell,
+                                dmg,
+                                octree=getattr(state.engine, "terrain_octree", None),
+                                graph=state.graph,
+                                inventory=state.local_inventory,
+                            )
                         )
-                    )
-                except Exception:
-                    mined = False
-            if not mined:
-                state.graph.blocks.pop(hit_cell, None)
-            ck_hit = (hit_cell[0] // 32, hit_cell[1] // 32, hit_cell[2] // 32)
-            if getattr(state, "_pybevy_meshes_spawned", False):
-                dirty_set = getattr(state, "_dirty_cubic_chunks", None)
-                if dirty_set is None:
-                    dirty_set = set()
-                dirty_set.add(ck_hit)
-                state._dirty_cubic_chunks = dirty_set
-            state.mesh_dirty = True
+                    except Exception:
+                        mined = False
+                elif state.mode == EngineMode.CREATION:
+                    state.graph.blocks.pop(hit_cell, None)
+                    mined = True
+                if mined:
+                    ck_hit = (hit_cell[0] // 32, hit_cell[1] // 32, hit_cell[2] // 32)
+                    if getattr(state, "_pybevy_meshes_spawned", False):
+                        dirty_set = getattr(state, "_dirty_cubic_chunks", None)
+                        if dirty_set is None:
+                            dirty_set = set()
+                        dirty_set.add(ck_hit)
+                        state._dirty_cubic_chunks = dirty_set
+                    state.mesh_dirty = True
 
     # Decay transient thermal load smoothly on the main loop; all chunk generation + greedy
     # meshing runs asynchronously in _background_chunk_streamer_loop to eliminate vertical/horizontal stalls.
@@ -2243,6 +2407,37 @@ def abeb_lifecycle_system(state: 'ResMut[PatchStateResource]'):
         state.engine.tick(0.016)
 
 
+def _audit_and_execute_voxel_command(state: Any, code: str, is_exec: bool = False) -> Dict[str, Any]:
+    """
+    Audits untrusted /eval or /exec code through ResonantSVNNOracle.audit_untrusted_code_and_state()
+    before execution. Refuses blocked escape attempts cleanly without mutating state.
+    """
+    svnn_oracle = getattr(state, "svnn_oracle", None)
+    if svnn_oracle is not None:
+        import hashlib
+        hidden_dim = int(getattr(svnn_oracle, "hidden_dim", 32) or 32)
+        digest = hashlib.blake2s(code.encode("utf-8"), digest_size=32).digest()
+        vals = [((digest[i % len(digest)] / 255.0) * 2.0 - 1.0) for i in range(hidden_dim)]
+        voxel_state = torch.tensor(vals, dtype=torch.float32).view(1, 1, hidden_dim)
+        audit_res = svnn_oracle.audit_untrusted_code_and_state(
+            code=code,
+            voxel_state=voxel_state,
+            entry_fn="run_flow",
+        )
+        sb = audit_res.get("sandbox_result", {}) if isinstance(audit_res, dict) else {}
+        if audit_res.get("escape_blocked", False) or sb.get("status") == "BLOCKED_ESCAPE_ATTEMPT":
+            violations = sb.get("audit", {}).get("violations", ["escape_attempt"])
+            logging.warning(f"[SVNN Oracle Refusal] Blocked unsafe {'exec' if is_exec else 'eval'}: {violations}")
+            return {"executed": False, "blocked": True, "audit": audit_res, "result": None}
+
+    scope = {"state": state, "torch": torch, "logging": logging}
+    if is_exec:
+        exec(code, scope)
+        return {"executed": True, "blocked": False, "result": None}
+    res = eval(code, scope)
+    return {"executed": True, "blocked": False, "result": res}
+
+
 def monitor_chat_system(state: 'ResMut[PatchStateResource]'):
     """
     ECS System: Polls the chat queue and applies the SVNN Oracle for 
@@ -2252,9 +2447,6 @@ def monitor_chat_system(state: 'ResMut[PatchStateResource]'):
         while state.chat_queue:
             chat_voxel_embed = state.chat_queue.pop(0)
             
-            if chat_voxel_embed.dim() == 2:
-                chat_voxel_embed = chat_voxel_embed.unsqueeze(0)
-                
             # If the chat message is a string command (simulated by checking if it's a string, though it's typically an embed)
             # We'll allow strings in the queue for the command parser
             if isinstance(chat_voxel_embed, str):
@@ -2319,9 +2511,9 @@ def monitor_chat_system(state: 'ResMut[PatchStateResource]'):
                     if role in (Role.ADMIN, Role.BUILDER):
                         expr = cmd[6:].strip()
                         try:
-                            # Sovereign Execution: full eval privileges
-                            res = eval(expr, {"state": state, "torch": torch, "logging": logging})
-                            logging.info(f"[Sovereign Scripting] Evaluated: {expr} -> {res}")
+                            out = _audit_and_execute_voxel_command(state, expr, is_exec=False)
+                            if out["executed"]:
+                                logging.info(f"[Sovereign Scripting] Evaluated: {expr} -> {out['result']}")
                         except Exception as e:
                             logging.error(f"[Sovereign Scripting] Eval Error: {e}")
                     else:
@@ -2330,14 +2522,17 @@ def monitor_chat_system(state: 'ResMut[PatchStateResource]'):
                     if role in (Role.ADMIN, Role.BUILDER):
                         stmt = cmd[6:].strip()
                         try:
-                            # Sovereign Execution: full exec privileges
-                            exec(stmt, {"state": state, "torch": torch, "logging": logging})
-                            logging.info(f"[Sovereign Scripting] Executed: {stmt}")
+                            out = _audit_and_execute_voxel_command(state, stmt, is_exec=True)
+                            if out["executed"]:
+                                logging.info(f"[Sovereign Scripting] Executed: {stmt}")
                         except Exception as e:
                             logging.error(f"[Sovereign Scripting] Exec Error: {e}")
                     else:
                         logging.warning("[Unified Terminal] Permission Denied. Need ADMIN or BUILDER for exec.")
                 continue # Skip oracle for explicit commands
+
+            if isinstance(chat_voxel_embed, torch.Tensor) and chat_voxel_embed.dim() == 2:
+                chat_voxel_embed = chat_voxel_embed.unsqueeze(0)
                 
             # Maintain a rolling window for chat history (last 50 messages)
             state.chat_history.append(chat_voxel_embed)

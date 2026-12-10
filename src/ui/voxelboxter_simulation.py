@@ -1265,6 +1265,147 @@ class FaunaISN(torch.nn.Module):
             "chirality_phase": fauna.chirality_phase
         }
 
+    def step_murmuration(
+        self,
+        fauna_list: List[FaunaComponent],
+        k_neighbors: int = 7,
+        separation_radius: float = 2.0,
+        cohesion_weight: float = 0.25,
+        alignment_weight: float = 0.5,
+        separation_weight: float = 1.2,
+        wave_canon_phase_lag: float = math.pi / 4.0,
+        max_speed: float = 6.0,
+        external_stimulus: float = 0.0,
+        local_gyroid_potential: float = 0.0,
+        dt: float = 0.05,
+        canon_tick: int = 0,
+    ) -> Dict[str, Any]:
+        """
+        Embodied Group Murmuration Dynamics (docs/2610.35487v1.pdf):
+        - Topological k-nearest neighbor subset interaction (starling murmuration).
+        - Instantaneous collision-avoidance separation inside separation_radius.
+        - Wave-canon phase propagation across rows with 90-degree (pi/2) rotational
+          symmetry coupling between perpendicular plane axes.
+        """
+        active = [f for f in fauna_list if getattr(f, "is_active", True)]
+        n_active = len(active)
+        if n_active == 0:
+            return {
+                "active_count": 0,
+                "min_pair_distance": float("inf"),
+                "collision_avoidance_events": 0,
+                "wave_canon_coherence": 1.0,
+                "mean_ei_ratio": 1.0,
+            }
+
+        k_eff = max(1, min(int(k_neighbors), max(1, n_active - 1)))
+        min_pair_dist = float("inf")
+        collision_events = 0
+        canon_phases: List[float] = []
+        ei_ratios: List[float] = []
+        new_velocities: List[Tuple[float, float, float]] = []
+
+        for idx, fi in enumerate(active):
+            px, py, pz = fi.position
+            vx, vy, vz = fi.velocity
+
+            # Pairwise distances to find topological k-nearest peer subset
+            dists: List[Tuple[float, int, float, float, float]] = []
+            for jdx, fj in enumerate(active):
+                if idx == jdx:
+                    continue
+                dx = px - fj.position[0]
+                dy = py - fj.position[1]
+                dz = pz - fj.position[2]
+                d = math.sqrt(dx * dx + dy * dy + dz * dz)
+                if d < min_pair_dist:
+                    min_pair_dist = d
+                dists.append((d, jdx, dx, dy, dz))
+            dists.sort(key=lambda item: item[0])
+            neighbors = dists[:k_eff]
+
+            sep_x = sep_y = sep_z = 0.0
+            coh_x = coh_y = coh_z = 0.0
+            ali_x = ali_y = ali_z = 0.0
+            if neighbors:
+                for d, jdx, dx, dy, dz in neighbors:
+                    fj = active[jdx]
+                    coh_x += fj.position[0]
+                    coh_y += fj.position[1]
+                    coh_z += fj.position[2]
+                    ali_x += fj.velocity[0]
+                    ali_y += fj.velocity[1]
+                    ali_z += fj.velocity[2]
+                    if d < separation_radius:
+                        collision_events += 1
+                        if d > 1e-6:
+                            inv = (separation_radius - d) / (d * separation_radius)
+                            sep_x += dx * inv
+                            sep_y += dy * inv
+                            sep_z += dz * inv
+                        else:
+                            # Deterministic symmetry-breaking separation when coincident
+                            ang = (idx + 1) * (math.pi / 2.0)
+                            sep_x += math.cos(ang)
+                            sep_y += math.sin(ang)
+                inv_k = 1.0 / float(len(neighbors))
+                coh_x = coh_x * inv_k - px
+                coh_y = coh_y * inv_k - py
+                coh_z = coh_z * inv_k - pz
+                ali_x = ali_x * inv_k - vx
+                ali_y = ali_y * inv_k - vy
+                ali_z = ali_z * inv_k - vz
+
+            # Wave-canon symmetry: sequential phase lag + 90-degree (pi/2) rotational coupling
+            theta_canon = idx * wave_canon_phase_lag - float(canon_tick) * dt * 2.0
+            canon_phases.append(theta_canon)
+            canon_cos = math.cos(theta_canon)
+            canon_sin = math.sin(theta_canon)
+            # 90-degree orthogonal sweep coupling in (x, y) and wave lift in z
+            wave_x = 0.15 * canon_cos
+            wave_y = 0.15 * canon_sin
+            wave_z = 0.20 * math.sin(theta_canon + math.pi / 2.0)
+
+            nvx = vx + dt * (separation_weight * sep_x + cohesion_weight * coh_x + alignment_weight * ali_x + wave_x)
+            nvy = vy + dt * (separation_weight * sep_y + cohesion_weight * coh_y + alignment_weight * ali_y + wave_y)
+            nvz = vz + dt * (separation_weight * sep_z + cohesion_weight * coh_z + alignment_weight * ali_z + wave_z)
+
+            speed = math.sqrt(nvx * nvx + nvy * nvy + nvz * nvz)
+            if speed > max_speed:
+                scale = max_speed / speed
+                nvx *= scale
+                nvy *= scale
+                nvz *= scale
+            new_velocities.append((nvx, nvy, nvz))
+
+        for fi, (nvx, nvy, nvz) in zip(active, new_velocities):
+            fi.velocity = (nvx, nvy, nvz)
+            fi.position = (
+                fi.position[0] + nvx * dt,
+                fi.position[1] + nvy * dt,
+                fi.position[2] + nvz * dt,
+            )
+            pop_res = self.step_population(
+                fi,
+                external_stimulus=external_stimulus + (0.05 if collision_events > 0 else 0.0),
+                local_gyroid_potential=local_gyroid_potential,
+                dt=dt,
+            )
+            ei_ratios.append(pop_res["ei_ratio"])
+
+        # Wave-canon phase coherence (circular resultant magnitude of canon phase difference)
+        mean_cos = sum(math.cos(t - i * wave_canon_phase_lag) for i, t in enumerate(canon_phases)) / n_active
+        mean_sin = sum(math.sin(t - i * wave_canon_phase_lag) for i, t in enumerate(canon_phases)) / n_active
+        canon_coherence = math.sqrt(mean_cos * mean_cos + mean_sin * mean_sin)
+
+        return {
+            "active_count": n_active,
+            "min_pair_distance": min_pair_dist if min_pair_dist < float("inf") else 0.0,
+            "collision_avoidance_events": collision_events,
+            "wave_canon_coherence": canon_coherence,
+            "mean_ei_ratio": sum(ei_ratios) / max(1, len(ei_ratios)),
+        }
+
 
 # ==========================================
 # EMERGENT BAKING ENGINE
@@ -2795,7 +2936,7 @@ class VoxelboxterWorldGenerator:
         eff_density = max(0.18, min(0.42, cfg.density_threshold + 0.08 * perc_margin))
 
         x0, y0, z0 = cx_chunk * chunk_size, cy_chunk * chunk_size, cz_chunk * chunk_size
-        on_road_chunk = (cy_chunk == 0) and (cx_chunk in (-1, 0) or cz_chunk in (-1, 0))
+        on_road_chunk = (cy_chunk in (-1, 0, 1))
 
         # Evaluate at 0.5x fine-voxel scale (2x resolution per world unit)
         fine_cfg = WorldGenConfig(
@@ -2997,73 +3138,66 @@ class VoxelboxterWorldGenerator:
         pave_blocks: bool = False,
     ) -> int:
         """
-        Carves arched topology-aware B-spline P2P cave corridors across infinite
-        chunk coordinates, seamlessly pinned at 64-voxel (32m) patch portals.
+        Carves arched topology-aware B-spline cave corridors using the EXACT
+        agentic gyroid-void-seeking paths from evaluate_bspline_corridor_points
+        so the non-block road ribbons never undershoot into solid blocks.
         """
         x0, y0, z0 = cx_chunk * chunk_size, cy_chunk * chunk_size, cz_chunk * chunk_size
-        with torch.random.fork_rng():
-            torch.manual_seed(int(seed) & 0x7FFFFFFF)
-            spline_mod = BSplineCompiledMod(name="p2p_road_spline", latent_dim=2, resolution=32, spline_degree=3)
+        x1, y1, z1 = x0 + chunk_size, y0 + chunk_size, z0 + chunk_size
+        # Pad evaluation range by +-2.0m and use finer 0.25m step so sharp turns and steep slopes
+        # never skip intermediate voxels or clip into chunk-boundary blocks.
+        ew_pts, _, split_up_pts, _ = evaluate_bspline_corridor_points(
+            seed=seed, t_start=float(x0) * 0.5 - 2.0, t_end=float(x1) * 0.5 + 2.0, step=0.25
+        )
+        _, ns_pts, _, split_dn_pts = evaluate_bspline_corridor_points(
+            seed=seed, t_start=float(z0) * 0.5 - 2.0, t_end=float(z1) * 0.5 + 2.0, step=0.25
+        )
 
         added = 0
-        def _carve_arch_and_step(gx: int, cz: int, ry: int, w: int):
-            nonlocal added
-            if pave_blocks and y0 <= ry < y0 + chunk_size and (gx, ry, cz) not in graph.blocks:
-                has_support = any((gx + dx, ry - 1, cz + dz) in graph.blocks for dx in (-1, 0, 1) for dz in (-1, 0, 1))
-                if has_support or abs(w) == 0:
-                    graph.add_block(
-                        Block(
-                            local_cell=(gx, ry, cz),
-                            rotation=(0, 0, 0, 1),
-                            material_id=3 if abs(w) == 0 else 1,
-                            health=150.0,
-                            parent_id="p2p_patch_road",
-                            tags=["p2p_road", "transit_corridor", "bspline_road"],
-                            public_domain_tags=["voxelboxter", "p2p_road"],
-                        )
-                    )
-                    added += 1
-            # Arched/chamfered cave clearance (center 5 blocks high, shoulders 4)
-            arch_h = max(3, min_clearance - (1 if abs(w) > 0 else 0))
-            for dy in range(0 if not pave_blocks else 1, arch_h + 1):
-                graph.blocks.pop((gx, ry + dy, cz), None)
-
-        # Evaluate E/W corridor (along X) when chunk overlaps Z in [-8, 8]
-        if cz_chunk in (-1, 0):
-            t_vals = list(range(x0, x0 + chunk_size))
-            u_t = torch.tensor([((t % 64) / 64.0) for t in t_vals], dtype=torch.float32)
-            with torch.no_grad():
-                sp_t = spline_mod.evaluate_curve(u_t).detach().cpu()
-            for idx, gx in enumerate(t_vals):
-                u_norm = float(u_t[idx].item())
-                pin_env = math.sin(math.pi * u_norm)
-                sp_val = sp_t[idx].view(-1)
-                lat_off = int(round(float(sp_val[0].item()) * 3.0 * pin_env + 2.5 * math.sin(2.0 * math.pi * u_norm) * pin_env))
-                elev_off = int(round(float(sp_val[1 % len(sp_val)].item()) * 2.0 * pin_env))
-                for w in (-2, -1, 0, 1, 2):
-                    gz = lat_off + w
-                    if not (z0 <= gz < z0 + chunk_size):
-                        continue
-                    _carve_arch_and_step(gx, gz, elev_off, w)
-
-        # Evaluate N/S corridor (along Z) when chunk overlaps X in [-8, 8]
-        if cx_chunk in (-1, 0):
-            t_vals = list(range(z0, z0 + chunk_size))
-            u_t = torch.tensor([((t % 64) / 64.0) for t in t_vals], dtype=torch.float32)
-            with torch.no_grad():
-                sp_t = spline_mod.evaluate_curve(u_t).detach().cpu()
-            for idx, gz in enumerate(t_vals):
-                u_norm = float(u_t[idx].item())
-                pin_env = math.sin(math.pi * u_norm)
-                sp_val = sp_t[idx].view(-1)
-                lat_off = int(round(float(sp_val[0].item()) * 3.0 * pin_env + 2.5 * math.sin(2.0 * math.pi * u_norm) * pin_env))
-                elev_off = int(round(float(sp_val[1 % len(sp_val)].item()) * 2.0 * pin_env))
-                for w in (-2, -1, 0, 1, 2):
-                    gx = lat_off + w
-                    if not (x0 <= gx < x0 + chunk_size):
-                        continue
-                    _carve_arch_and_step(gx, gz, elev_off, w)
+        for branch_pts in (ew_pts, ns_pts, split_up_pts, split_dn_pts):
+            if not branch_pts:
+                continue
+            # Subdivide any segment where turning or steep slope spans > 0.25m between samples
+            dense_pts = [branch_pts[0]]
+            for idx in range(len(branch_pts) - 1):
+                ax_m, ay_m, az_m = branch_pts[idx]
+                bx_m, by_m, bz_m = branch_pts[idx + 1]
+                seg_dist = math.sqrt((bx_m - ax_m) ** 2 + (by_m - ay_m) ** 2 + (bz_m - az_m) ** 2)
+                n_sub = max(1, int(math.ceil(seg_dist / 0.25)))
+                for s_i in range(1, n_sub + 1):
+                    t_s = s_i / float(n_sub)
+                    dense_pts.append((
+                        ax_m + (bx_m - ax_m) * t_s,
+                        ay_m + (by_m - ay_m) * t_s,
+                        az_m + (bz_m - az_m) * t_s,
+                    ))
+            for (px_m, py_m, pz_m) in dense_pts:
+                vx = int(round(px_m * 2.0))
+                vz = int(round(pz_m * 2.0))
+                # Carve from just below the ribbon underside (-0.25m) up through full headroom
+                vy_floor = int(math.floor((py_m - 0.25) * 2.0))
+                if not (x0 - 4 <= vx < x1 + 4 and z0 - 4 <= vz < z1 + 4):
+                    continue
+                if not (y0 - (min_clearance + 3) <= vy_floor < y1 + 3):
+                    continue
+                for dx in (-3, -2, -1, 0, 1, 2, 3):
+                    for dz in (-3, -2, -1, 0, 1, 2, 3):
+                        r_sq = dx * dx + dz * dz
+                        if r_sq > 9:
+                            continue
+                        gx, gz = vx + dx, vz + dz
+                        if not (x0 <= gx < x1 and z0 <= gz < z1):
+                            continue
+                        r_lat = max(abs(dx), abs(dz))
+                        arch_h = (min_clearance + 2) if r_lat <= 1 else (min_clearance + 1 if r_lat == 2 else max(4, min_clearance))
+                        for dy in range(0, arch_h + 1):
+                            gy = vy_floor + dy
+                            if y0 <= gy < y1:
+                                graph.blocks.pop((gx, gy, gz), None)
         return added
+
+
+_ROAD_SPLINE_CACHE: Dict[int, BSplineCompiledMod] = {}
 
 
 def evaluate_bspline_corridor_points(
@@ -3071,31 +3205,73 @@ def evaluate_bspline_corridor_points(
     t_start: float = -32.0,
     t_end: float = 32.0,
     step: float = 0.5,
-) -> Tuple[List[Tuple[float, float, float]], List[Tuple[float, float, float]]]:
+) -> Tuple[
+    List[Tuple[float, float, float]],
+    List[Tuple[float, float, float]],
+    List[Tuple[float, float, float]],
+    List[Tuple[float, float, float]],
+]:
     """
-    Evaluates smooth continuous E/W and N/S B-spline road centerlines in world meters
-    using BSplineCompiledMod pinned at 32m patch boundaries for non-block ribbon meshing.
+    Evaluates 4 independent, agentic gyroid-void-seeking B-spline road centerlines
+    using distinct BSplineCompiledMod instances, coprime periods (48m, 64m, 80m, 56m),
+    and analytical Schoen Gyroid void-gradient steering (G * grad G) so branches
+    wander through natural caves & arches without reconverging every 16m.
     """
-    with torch.random.fork_rng():
-        torch.manual_seed(int(seed) & 0x7FFFFFFF)
-        spline_mod = BSplineCompiledMod(name="p2p_road_spline", latent_dim=2, resolution=32, spline_degree=3)
     n_pts = max(2, int(round((t_end - t_start) / max(0.1, step))) + 1)
     ts = [t_start + i * step for i in range(n_pts)]
-    # 32m period matches 64-voxel period at 0.5m/voxel
-    u_t = torch.tensor([((t / 32.0) % 1.0) for t in ts], dtype=torch.float32)
-    with torch.no_grad():
-        sp_t = spline_mod.evaluate_curve(u_t).detach().cpu()
-    ew_pts: List[Tuple[float, float, float]] = []
-    ns_pts: List[Tuple[float, float, float]] = []
-    for idx, tw in enumerate(ts):
-        u_norm = float(u_t[idx].item())
-        pin_env = math.sin(math.pi * u_norm)
-        sp_val = sp_t[idx].view(-1)
-        lat_m = 0.5 * (float(sp_val[0].item()) * 3.0 * pin_env + 2.5 * math.sin(2.0 * math.pi * u_norm) * pin_env)
-        elev_m = 0.5 * (float(sp_val[1 % len(sp_val)].item()) * 2.0 * pin_env) + 0.28
-        ew_pts.append((tw, elev_m, lat_m))
-        ns_pts.append((lat_m, elev_m, tw))
-    return ew_pts, ns_pts
+    k_g = 0.19  # Schoen Gyroid world-meter frequency (0.19 * 0.5 / 0.5)
+
+    def _gyroid_void_nudge(wx: float, wy: float, wz: float) -> Tuple[float, float]:
+        # G(x,y,z) = sin(kx)cos(ky) + sin(ky)cos(kz) + sin(kz)cos(kx)
+        # grad(0.5 * G^2) = G * grad(G) points away from solid surface (G=0) into open cave centers
+        sx, sy, sz = k_g * wx, k_g * wy, k_g * wz
+        g = math.sin(sx) * math.cos(sy) + math.sin(sy) * math.cos(sz) + math.sin(sz) * math.cos(sx)
+        dg_dx = k_g * (math.cos(sx) * math.cos(sy) - math.sin(sz) * math.sin(sx))
+        dg_dy = k_g * (-math.sin(sx) * math.sin(sy) + math.cos(sy) * math.cos(sz))
+        dg_dz = k_g * (-math.sin(sy) * math.sin(sz) + math.cos(sz) * math.cos(sx))
+        # Return bounded (void_nudge_y, void_nudge_lat)
+        return max(-1.8, min(1.8, g * dg_dy * 6.5)), max(-2.2, min(2.2, g * (dg_dx + dg_dz) * 5.0))
+
+    def _eval_branch(branch_seed: int, period_m: float, base_y: float, lat_amp: float, elev_amp: float, swap_xz: bool, lat_bias: float = 0.0):
+        sp_table = _ROAD_SPLINE_CACHE.get(int(branch_seed))
+        if sp_table is None:
+            with torch.random.fork_rng():
+                torch.manual_seed(int(branch_seed) & 0x7FFFFFFF)
+                s_mod = BSplineCompiledMod(name=f"road_{branch_seed}", latent_dim=2, resolution=32, spline_degree=3)
+            u_grid = torch.linspace(0.0, 1.0, 65, dtype=torch.float32)
+            with torch.no_grad():
+                sp_table = s_mod.evaluate_curve(u_grid).detach().cpu()
+            _ROAD_SPLINE_CACHE[int(branch_seed)] = sp_table
+        pts: List[Tuple[float, float, float]] = []
+        n_tab = sp_table.shape[0] - 1
+        for tw in ts:
+            u_norm = (tw / period_m) % 1.0
+            f_idx = u_norm * n_tab
+            i0 = int(math.floor(f_idx))
+            i1 = min(n_tab, i0 + 1)
+            frac = f_idx - i0
+            sp_val = (sp_table[i0] * (1.0 - frac) + sp_table[i1] * frac).view(-1)
+            ang = 2.0 * math.pi * u_norm
+            lat_raw = lat_bias + float(sp_val[0].item()) * lat_amp + 1.8 * math.sin(ang + branch_seed * 0.1)
+            elev_raw = base_y + float(sp_val[1 % len(sp_val)].item()) * elev_amp + 1.4 * math.cos(ang * 0.5 + branch_seed * 0.05)
+            # Pin spawn hub at (-14, 0.28, 0) for primary E/W and N/S only near origin
+            if lat_bias == 0.0 and abs(tw) < 4.0:
+                hub_blend = abs(tw) / 4.0
+                lat_raw *= hub_blend
+                elev_raw = 0.28 + (elev_raw - 0.28) * hub_blend
+            if swap_xz:
+                ny, nlat = _gyroid_void_nudge(lat_raw, elev_raw, tw)
+                pts.append((lat_raw + nlat * 0.35, elev_raw + ny * 0.35, tw))
+            else:
+                ny, nlat = _gyroid_void_nudge(tw, elev_raw, lat_raw)
+                pts.append((tw, elev_raw + ny * 0.35, lat_raw + nlat * 0.35))
+        return pts
+
+    ew_pts = _eval_branch(seed, 48.0, base_y=0.35, lat_amp=3.6, elev_amp=2.6, swap_xz=False, lat_bias=0.0)
+    ns_pts = _eval_branch(seed + 101, 64.0, base_y=0.35, lat_amp=3.8, elev_amp=2.8, swap_xz=True, lat_bias=0.0)
+    split_up_pts = _eval_branch(seed + 211, 80.0, base_y=3.8, lat_amp=5.2, elev_amp=3.0, swap_xz=False, lat_bias=5.5)
+    split_dn_pts = _eval_branch(seed + 307, 56.0, base_y=-3.2, lat_amp=5.0, elev_amp=2.4, swap_xz=True, lat_bias=-5.5)
+    return ew_pts, ns_pts, split_up_pts, split_dn_pts
 
 
 def ensure_patch_roads_and_clearance(
@@ -4080,9 +4256,20 @@ class VoxelboxterEngine:
                     self.terrain_octree.remove_voxel(vx, vy, vz)
                 self._deform_terrain_mesh_pybevy()
 
-        # 2. Tick Fauna ISN Dynamics
-        for fid, (fauna, isn) in self.fauna_populations.items():
-            if fauna.is_active:
+        # 2. Tick Fauna ISN Dynamics & Embodied Murmuration (2610.35487v1.pdf)
+        self._murmuration_tick_counter = getattr(self, "_murmuration_tick_counter", 0) + 1
+        active_fauna_pairs = [(fauna, isn) for _, (fauna, isn) in self.fauna_populations.items() if fauna.is_active]
+        if len(active_fauna_pairs) >= 2:
+            lead_isn = active_fauna_pairs[0][1]
+            self.last_murmuration_metrics = lead_isn.step_murmuration(
+                [f for f, _ in active_fauna_pairs],
+                external_stimulus=0.05,
+                local_gyroid_potential=0.1,
+                dt=dt,
+                canon_tick=self._murmuration_tick_counter,
+            )
+        else:
+            for fauna, isn in active_fauna_pairs:
                 isn.step_population(fauna, external_stimulus=0.05, local_gyroid_potential=0.1, dt=dt)
 
         # 3. Tick Active Flora (Pirangi Cashew mutation expansion)

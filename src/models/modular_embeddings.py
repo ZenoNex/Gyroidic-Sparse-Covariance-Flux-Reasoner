@@ -19,6 +19,7 @@ Author: William Matthew Bryant / Architecture Alignment
 Created: January 2026 / Rehybridized 2026
 """
 
+import math
 import os
 import sys
 from typing import Dict, Optional, List, Tuple, Union, Any
@@ -528,3 +529,191 @@ def get_canonical_embedder(**kwargs):
     """Bridge to the canonical polynomial functional embedder."""
     from src.models.polynomial_embeddings import PolynomialFunctionalEmbedder
     return PolynomialFunctionalEmbedder(**kwargs)
+
+
+class EngramConditionalMemory(nn.Module):
+    """
+    DeepSeek-V4.1 Engram Conditional Memory Module (Section 2.4.2).
+
+    Decouples N-gram memorization from backbone computation using:
+      - N-gram orders {2, 3, 4}
+      - Multi-head prime-sized embedding tables derived dynamically from
+        get_prime_ladder (no hardcoded prime lists)
+      - Deterministic xxHash / Blake2s N-gram hashing (never built-in hash())
+      - Context-aware RMSNorm gating (causal convolution omitted per DeepSeek-V4.1)
+      - Optional Sinkhorn-balanced embedding updates via muon_hybrid.sinkhorn_balanced_update
+    """
+
+    def __init__(
+        self,
+        hidden_dim: int,
+        ngram_orders: Tuple[int, ...] = (2, 3, 4),
+        num_heads: int = 8,
+        head_dim: Optional[int] = None,
+        min_table_prime: int = 101,
+        prime_offset: int = 24,
+        device: Optional[torch.device] = None,
+    ):
+        super().__init__()
+        self.hidden_dim = int(hidden_dim)
+        self.ngram_orders = tuple(sorted(set(max(2, int(n)) for n in ngram_orders)))
+        self.num_heads = max(1, int(num_heads))
+
+        engram_dim = max(self.num_heads * 4, int(head_dim) * self.num_heads if head_dim is not None else self.hidden_dim)
+        self.head_dim = max(2, engram_dim // self.num_heads)
+        self.engram_dim = self.head_dim * self.num_heads
+
+        # Derive distinct prime table sizes from canonical PrimeResonanceLadder
+        total_tables = len(self.ngram_orders) * self.num_heads
+        ladder = get_prime_ladder(prime_offset + total_tables * 2)
+        prime_pool = [int(p.item()) for p in ladder if int(p.item()) >= int(min_table_prime)]
+        if len(prime_pool) < total_tables:
+            # Extend via larger prime ladder slice (still dynamically generated, never hardcoded)
+            ladder_big = get_prime_ladder(prime_offset + total_tables * 8)
+            prime_pool = [int(p.item()) for p in ladder_big if int(p.item()) >= int(min_table_prime)]
+        selected_primes = prime_pool[:total_tables]
+
+        self.table_primes: Dict[Tuple[int, int], int] = {}
+        self.tables = nn.ModuleDict()
+        idx_cursor = 0
+        for order in self.ngram_orders:
+            for head_i in range(self.num_heads):
+                p_size = int(selected_primes[idx_cursor])
+                idx_cursor += 1
+                key = f"n{order}_h{head_i}"
+                self.table_primes[(order, head_i)] = p_size
+                emb = nn.Embedding(p_size, self.head_dim, device=device)
+                nn.init.normal_(emb.weight, std=0.02)
+                self.tables[key] = emb
+
+        total_engram_width = len(self.ngram_orders) * self.engram_dim
+        self.key_proj = nn.Linear(total_engram_width, self.hidden_dim, bias=False, device=device)
+        self.value_proj = nn.Linear(total_engram_width, self.hidden_dim, bias=False, device=device)
+        self.query_rms_weight = nn.Parameter(torch.ones(self.hidden_dim, device=device))
+        self.key_rms_weight = nn.Parameter(torch.ones(self.hidden_dim, device=device))
+
+    @staticmethod
+    def _hash_ngram_deterministic(ngram_vals: Tuple[int, ...], order: int, head_idx: int, table_prime: int) -> int:
+        import hashlib
+        import struct
+
+        try:
+            import xxhash as _xx
+        except ImportError:
+            _xx = None
+
+        payload = struct.pack(f">{len(ngram_vals) + 2}q", order, head_idx, *ngram_vals)
+        if _xx is not None:
+            digest_u64 = _xx.xxh64_intdigest(payload)
+        else:
+            digest = hashlib.blake2s(payload, digest_size=8).digest()
+            digest_u64 = struct.unpack("<Q", digest)[0]
+        return int(digest_u64 % table_prime)
+
+    def _rms_norm(self, x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+        rms = torch.sqrt(torch.mean(x * x, dim=-1, keepdim=True) + 1e-6)
+        return (x / rms) * weight
+
+    def compute_ngram_indices(self, token_ids: torch.Tensor) -> Dict[Tuple[int, int], torch.Tensor]:
+        """Deterministically maps [B, S] token_ids to prime-table indices per (order, head)."""
+        ids_cpu = token_ids.detach().long().cpu()
+        bsz, seq_len = ids_cpu.shape
+        out: Dict[Tuple[int, int], torch.Tensor] = {}
+
+        for order in self.ngram_orders:
+            for head_i in range(self.num_heads):
+                p_size = self.table_primes[(order, head_i)]
+                idx_mat = torch.zeros((bsz, seq_len), dtype=torch.long)
+                for b in range(bsz):
+                    row = ids_cpu[b].tolist()
+                    for t in range(seq_len):
+                        start = t - order + 1
+                        window = tuple(0 if pos < 0 else int(row[pos]) for pos in range(start, t + 1))
+                        idx_mat[b, t] = self._hash_ngram_deterministic(window, order, head_i, p_size)
+                out[(order, head_i)] = idx_mat.to(token_ids.device)
+        return out
+
+    def get_sinkhorn_param_group(self, lr: float = 0.02, sinkhorn_gamma: float = 0.18) -> Dict[str, Any]:
+        """Returns optimizer parameter group configured for Sinkhorn-balanced updates."""
+        return {
+            "params": [emb.weight for emb in self.tables.values()],
+            "lr": float(lr),
+            "use_sinkhorn": True,
+            "sinkhorn_gamma": float(sinkhorn_gamma),
+            "weight_decay": 0.0,
+        }
+
+    @torch.no_grad()
+    def apply_sinkhorn_balanced_step(self, lr: float = 0.02, gamma: float = 0.18, steps: int = 5):
+        """Applies DeepSeek-V4.1 Algorithm 1 Sinkhorn balancing directly to table gradients."""
+        from src.optimization.muon_hybrid import sinkhorn_balanced_update
+
+        for emb in self.tables.values():
+            if emb.weight.grad is not None:
+                delta = sinkhorn_balanced_update(emb.weight.grad, steps=steps)
+                emb.weight.add_(delta, alpha=-float(lr) * float(gamma))
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        token_ids: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """
+        Args:
+            hidden_states: [B, S, hidden_dim] float hidden states, or integer token IDs [B, S] / [B]
+            token_ids: Optional [B, S] integer tokens; if omitted and hidden_states is float,
+                       deterministically quantizes hidden_states into surrogate token IDs.
+        Returns:
+            gated_memory: [B, S, hidden_dim] (or [B, hidden_dim] if 1D/2D input squeezed)
+        """
+        int_dtypes = (torch.int8, torch.int16, torch.int32, torch.int64, torch.uint8)
+        squeezed = False
+        token_only_mode = False
+
+        if hidden_states.dtype in int_dtypes and token_ids is None:
+            token_only_mode = True
+            token_ids = hidden_states
+            if token_ids.dim() == 1:
+                token_ids = token_ids.unsqueeze(1)
+                squeezed = True
+            out_dtype = self.value_proj.weight.dtype
+            out_device = self.value_proj.weight.device
+            h = torch.zeros(
+                (token_ids.shape[0], token_ids.shape[1], self.hidden_dim),
+                dtype=out_dtype,
+                device=out_device,
+            )
+        else:
+            h = hidden_states
+            if h.dim() == 2:
+                h = h.unsqueeze(1)
+                squeezed = True
+
+            if token_ids is None:
+                # Deterministic quantization from hidden state into discrete token IDs
+                token_ids = torch.round(h.detach().float().mean(dim=-1) * 1000.0).long()
+            elif token_ids.dim() == 1:
+                token_ids = token_ids.unsqueeze(1)
+
+            out_dtype = h.dtype if h.is_floating_point() else self.value_proj.weight.dtype
+            out_device = h.device
+
+        idx_map = self.compute_ngram_indices(token_ids)
+        order_chunks: List[torch.Tensor] = []
+        for order in self.ngram_orders:
+            head_vecs = []
+            for head_i in range(self.num_heads):
+                emb_layer = self.tables[f"n{order}_h{head_i}"]
+                head_vecs.append(emb_layer(idx_map[(order, head_i)]))
+            order_chunks.append(torch.cat(head_vecs, dim=-1))
+
+        e_t = torch.cat(order_chunks, dim=-1).to(dtype=out_dtype, device=out_device)
+        if token_only_mode:
+            out = self.value_proj(e_t)
+        else:
+            k_t = self._rms_norm(self.key_proj(e_t), self.key_rms_weight)
+            q_t = self._rms_norm(h, self.query_rms_weight)
+            gate_logits = (q_t * k_t).sum(dim=-1, keepdim=True) / math.sqrt(float(self.hidden_dim))
+            alpha_t = torch.sigmoid(gate_logits)
+            out = alpha_t * self.value_proj(e_t)
+        return out.squeeze(1) if squeezed else out
