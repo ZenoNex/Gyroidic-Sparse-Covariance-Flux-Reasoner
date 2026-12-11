@@ -188,20 +188,37 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     current_node_count = len(getattr(graph_mgr, 'nodes', []))
                     last_scan_lim = int(getattr(graph_mgr, '_last_scan_limit', 0) or 0)
                     snapshot_exhausted = bool(getattr(graph_mgr, '_snapshot_exhausted', False))
+                    is_procedural = query.get('procedural', ['false'])[0].lower() in ('true', '1')
                     has_sufficient_nodes = (current_node_count > 0) and (
-                        last_scan_lim >= limit or current_node_count >= min(limit, 1500) or snapshot_exhausted
+                        is_procedural or last_scan_lim >= limit or current_node_count >= min(limit, 1500) or snapshot_exhausted
                     )
-                    if force_reload or not has_sufficient_nodes:
-                        # Reload with specified limit and bounded scan window (guarded by 2.5s latency cap)
+                    load_lock = getattr(graph_mgr, '_load_lock', None)
+                    lock_busy = bool(load_lock is not None and load_lock.locked())
+                    if (force_reload or not has_sufficient_nodes) and not (lock_busy and current_node_count > 0):
+                        # Procedural bootstrap: cap initial synchronous scan so first horizon render never stalls
+                        boot_limit = min(limit, 400) if (is_procedural and not force_reload and current_node_count == 0) else limit
+                        boot_scan = min(max(300, (boot_limit * 2) if boot_limit else 800), 800 if (is_procedural and not force_reload) else 4000)
                         graph_mgr.load_fossils(
-                            limit=limit,
-                            scan_limit=min(max(500, (limit * 2) if limit else 1000), 4000),
+                            limit=boot_limit,
+                            scan_limit=boot_scan,
                             use_snapshot=not force_reload
                         )
                         graph_mgr._snapshot_exhausted = True
+                    elif is_procedural and not force_reload and current_node_count < min(limit, 1500) and not snapshot_exhausted and not getattr(graph_mgr, '_bg_expanding', False) and not lock_busy:
+                        # Non-blocking background expansion so procedural requests return immediately
+                        import threading
+                        graph_mgr._bg_expanding = True
+                        def _bg_expand(gm=graph_mgr, target_lim=min(limit, 1500)):
+                            try:
+                                gm.load_fossils(limit=target_lim, scan_limit=min(target_lim * 2, 3000), use_snapshot=True)
+                                gm._snapshot_exhausted = True
+                            except Exception:
+                                pass
+                            finally:
+                                gm._bg_expanding = False
+                        threading.Thread(target=_bg_expand, daemon=True).start()
 
                     # Check for Procedural Load Mode (Geometry Cones, Render Distance, Shear Planes, Occlusion)
-                    is_procedural = query.get('procedural', ['false'])[0].lower() in ('true', '1')
                     if is_procedural and hasattr(graph_mgr, 'query_procedural_graph'):
                         try:
                             cx = float(query.get('cam_x', [0.0])[0])

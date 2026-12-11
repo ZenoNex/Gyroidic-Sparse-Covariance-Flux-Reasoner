@@ -3611,17 +3611,37 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
                     except (ValueError, TypeError, IndexError):
                         limit = 1500
                     force_reload = query.get('force', ['false'])[0].lower() in ('true', '1')
+                    is_procedural = query.get('procedural', ['false'])[0].lower() in ('true', '1')
                     gm = AI_SYSTEM.graph_manager
+                    current_node_count = len(getattr(gm, 'nodes', []))
                     last_scan_lim = int(getattr(gm, '_last_scan_limit', 0) or 0)
                     snapshot_exhausted = bool(getattr(gm, '_snapshot_exhausted', False))
-                    if force_reload or len(getattr(gm, 'nodes', [])) == 0 or (last_scan_lim < limit and not snapshot_exhausted):
+                    load_lock = getattr(gm, '_load_lock', None)
+                    lock_busy = bool(load_lock is not None and load_lock.locked())
+                    has_sufficient = (current_node_count > 0) and (
+                        is_procedural or last_scan_lim >= limit or current_node_count >= min(limit, 1500) or snapshot_exhausted
+                    )
+                    if (force_reload or not has_sufficient) and not (lock_busy and current_node_count > 0):
+                        boot_limit = min(limit, 400) if (is_procedural and not force_reload and current_node_count == 0) else limit
+                        boot_scan = min(max(300, (boot_limit * 2) if boot_limit else 800), 800 if (is_procedural and not force_reload) else 4000)
                         gm.load_fossils(
-                            limit=limit,
-                            scan_limit=min(max(500, limit * 2), 4000),
+                            limit=boot_limit,
+                            scan_limit=boot_scan,
                             use_snapshot=not force_reload,
                         )
                         gm._snapshot_exhausted = True
-                    is_procedural = query.get('procedural', ['false'])[0].lower() in ('true', '1')
+                    elif is_procedural and not force_reload and current_node_count < min(limit, 1500) and not snapshot_exhausted and not getattr(gm, '_bg_expanding', False) and not lock_busy:
+                        import threading
+                        gm._bg_expanding = True
+                        def _bg_expand_hb(target_gm=gm, target_lim=min(limit, 1500)):
+                            try:
+                                target_gm.load_fossils(limit=target_lim, scan_limit=min(target_lim * 2, 3000), use_snapshot=True)
+                                target_gm._snapshot_exhausted = True
+                            except Exception:
+                                pass
+                            finally:
+                                target_gm._bg_expanding = False
+                        threading.Thread(target=_bg_expand_hb, daemon=True).start()
                     if is_procedural and hasattr(gm, 'query_procedural_graph'):
                         cx = float(query.get('cam_x', [0.0])[0])
                         cy = float(query.get('cam_y', [0.0])[0])

@@ -7,8 +7,13 @@
     <title>Gyroidic Diegetic Terminal // Structural Honesty</title>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;500;700&family=Fira+Code:wght@400&display=swap"
         rel="stylesheet">
-    <script src="https://unpkg.com/three"></script>
-    <script src="https://unpkg.com/3d-force-graph"></script>
+    <script src="https://unpkg.com/three@0.158.0/build/three.min.js"></script>
+    <script src="https://unpkg.com/3d-force-graph@1.73.3/dist/3d-force-graph.min.js"></script>
+    <script>
+        if (typeof window.ForceGraph3D === 'undefined') {
+            document.write('<script src="https://cdn.jsdelivr.net/npm/3d-force-graph@1.73.3/dist/3d-force-graph.min.js"><\/script>');
+        }
+    </script>
     <script src="https://unpkg.com/graphology@0.25.4/dist/graphology.umd.min.js"></script>
     <script src="https://unpkg.com/sigma@2.4.0/build/sigma.min.js"></script>
     <style>
@@ -1395,7 +1400,7 @@
                     <button id="btn-graph-force-refresh" onclick="refreshGraph(true)"
                         style="background: rgba(255, 0, 128, 0.15); border: 1px solid #ff0080; color: #ff0080; padding: 4px 8px; border-radius: 4px; font-family: var(--font-mono); font-size: 0.7rem; cursor: pointer; transition: all 0.2s;" title="Force re-scan fossils from disk">RESCAN DISK</button>
 
-                    <span style="font-family: var(--font-mono); font-size: 0.65rem; color: #666; margin-left: auto;">[DRAG: Rotate | SHIFT+DRAG / RIGHT-DRAG: Pan | WHEEL: Fast Zoom]</span>
+                    <span style="font-family: var(--font-mono); font-size: 0.65rem; color: #666; margin-left: auto;">[WASD: Fly | Q/E: Down/Up | Shift: Boost | Drag: Rotate | Right-Drag: Pan | Wheel: Zoom | H: Home]</span>
                 </div>
                 <div id="graph-container"
                     style="flex: 1; position: relative; overflow: hidden; display: flex; flex-direction: column; min-height: 400px; height: 100%;">
@@ -3529,6 +3534,10 @@
 
             // Concurrency guard: avoid overlapping redundant dense graph fetches
             if (window._isFetchingGraph) {
+                if (isCameraStream) {
+                    window._pendingProceduralStream = true;
+                    return;
+                }
                 if (graphProceduralLoad || forceReload) {
                     if (window._graphAbortController) {
                         try { window._graphAbortController.abort('SUPERSEDED'); } catch(e) {}
@@ -3603,6 +3612,10 @@
             if (!isCameraStream) {
                 renderLoadingProgress();
                 loadingOverlay.style.display = 'block';
+                if (window._graphLoadTicker) {
+                    clearInterval(window._graphLoadTicker);
+                    window._graphLoadTicker = null;
+                }
                 window._graphLoadTicker = setInterval(() => {
                     scanSec += 0.5;
                     renderLoadingProgress();
@@ -3617,9 +3630,10 @@
             let procPromptTimer = null;
             const myController = new AbortController();
             window._graphAbortController = myController;
-            window._graphFetchTimeout = setTimeout(() => {
+            const myTimeout = setTimeout(() => {
                 try { myController.abort('TIMEOUT'); } catch(e) {}
             }, 25000);
+            window._graphFetchTimeout = myTimeout;
 
             try {
                 const limit = limitEl ? parseInt(limitEl.value) || 250 : 250;
@@ -3676,8 +3690,8 @@
                 }
 
                 const response = await fetch(url, { signal: myController.signal });
-                if (window._graphFetchTimeout) {
-                    clearTimeout(window._graphFetchTimeout);
+                clearTimeout(myTimeout);
+                if (window._graphFetchTimeout === myTimeout) {
                     window._graphFetchTimeout = null;
                 }
                 if (procPromptTimer) clearTimeout(procPromptTimer);
@@ -3834,13 +3848,7 @@
 
                 // Initialize or update ForceGraph3D
                 if (window.Graph) {
-                    const prevData = window.Graph.graphData ? window.Graph.graphData() : null;
-                    if (isCameraStream && gData.nodes.length === 0 && prevData && prevData.nodes && prevData.nodes.length > 0) {
-                        // Do not wipe the 3D scene to black when camera-streaming outside the cone/horizon;
-                        // keep existing landmarks visible so the user can still orient and steer.
-                        return;
-                    }
-                    // Update data while respecting physics freeze state
+                    // Update data while respecting physics freeze state (unloads behind-camera nodes cleanly)
                     if (graphPhysicsFrozen) {
                         gData.nodes.forEach(n => {
                             if (n.x !== undefined) {
@@ -3856,7 +3864,7 @@
                     }
                     window.Graph.graphData(gData);
                 } else {
-                    if (typeof Sigma !== 'undefined' && typeof graphology !== 'undefined' && (window._useSigmaWebGL || (gData.nodes && gData.nodes.length >= 2500) || typeof ForceGraph3D === 'undefined')) {
+                    if (typeof Sigma !== 'undefined' && typeof graphology !== 'undefined' && (window._useSigmaWebGL === true || typeof ForceGraph3D === 'undefined')) {
                         renderSigmaWebGLGraph(container, gData);
                         return;
                     }
@@ -3946,8 +3954,115 @@
                         if (controls.addEventListener) {
                             controls.addEventListener('change', () => {
                                 updateProceduralHudTelemetry();
+                                if (typeof scheduleProceduralStream === 'function') scheduleProceduralStream();
                             });
                         }
+                    }
+
+                    // Debounced Procedural Horizon Streaming when camera moves or rotates
+                    if (!window._proceduralStreamBound) {
+                        window._proceduralStreamBound = true;
+                        window._procStreamTimer = null;
+                        window.scheduleProceduralStream = function() {
+                            if (!graphProceduralLoad || !window.Graph || !window.Graph.camera) return;
+                            const cam = window.Graph.camera();
+                            if (!cam || !cam.position) return;
+                            const last = window._lastProceduralCam;
+                            if (last) {
+                                const dx = cam.position.x - last.x;
+                                const dy = cam.position.y - last.y;
+                                const dz = cam.position.z - last.z;
+                                const movedDist = Math.sqrt(dx*dx + dy*dy + dz*dz);
+                                let dotGaze = 1.0;
+                                if (typeof THREE !== 'undefined' && THREE.Vector3) {
+                                    const dir = new THREE.Vector3();
+                                    cam.getWorldDirection(dir);
+                                    dotGaze = dir.x * last.gx + dir.y * last.gy + dir.z * last.gz;
+                                }
+                                if (movedDist < 80.0 && dotGaze > 0.94) return;
+                            }
+                            if (window._procStreamTimer) clearTimeout(window._procStreamTimer);
+                            window._procStreamTimer = setTimeout(() => {
+                                if (graphProceduralLoad) {
+                                    if (window._isFetchingGraph) {
+                                        window._pendingProceduralStream = true;
+                                    } else {
+                                        refreshGraph(false, true);
+                                    }
+                                }
+                            }, 500);
+                        };
+                    }
+
+                    // WASD + Q/E (Space/C) + Shift Fly-Camera Controls for 3D Manifold Navigation
+                    if (!window._graphWasdBound) {
+                        window._graphWasdBound = true;
+                        window._graphKeysDown = new Set();
+                        const _isTypingTarget = (el) => {
+                            const tag = (el && el.tagName) ? el.tagName.toLowerCase() : '';
+                            return tag === 'input' || tag === 'textarea' || tag === 'select' || (el && el.isContentEditable);
+                        };
+                        window.addEventListener('keydown', (e) => {
+                            if (_isTypingTarget(e.target)) return;
+                            const code = e.code || e.key;
+                            if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyC','Space','ShiftLeft','ShiftRight','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(code)) {
+                                const pane = document.getElementById('pane-graph') || document.getElementById('graph-container');
+                                if (pane && pane.offsetParent !== null) {
+                                    window._graphKeysDown.add(code);
+                                    if (code === 'Space') e.preventDefault();
+                                }
+                            }
+                        });
+                        window.addEventListener('keyup', (e) => {
+                            window._graphKeysDown.delete(e.code || e.key);
+                        });
+                        window.addEventListener('blur', () => {
+                            window._graphKeysDown.clear();
+                        });
+                        let _lastFlyTime = performance.now();
+                        const _flyLoop = (now) => {
+                            requestAnimationFrame(_flyLoop);
+                            const dt = Math.min(0.05, Math.max(0.001, (now - _lastFlyTime) / 1000.0));
+                            _lastFlyTime = now;
+                            if (!window._graphKeysDown || window._graphKeysDown.size === 0) return;
+                            const pane = document.getElementById('pane-graph') || document.getElementById('graph-container');
+                            if (!pane || pane.offsetParent === null) return;
+                            if (!window.Graph || !window.Graph.camera || typeof THREE === 'undefined') return;
+                            const cam = window.Graph.camera();
+                            const ctrl = window.Graph.controls ? window.Graph.controls() : null;
+                            if (!cam || !cam.position) return;
+
+                            const k = window._graphKeysDown;
+                            let fwd = 0, right = 0, up = 0;
+                            if (k.has('KeyW') || k.has('ArrowUp')) fwd += 1;
+                            if (k.has('KeyS') || k.has('ArrowDown')) fwd -= 1;
+                            if (k.has('KeyD') || k.has('ArrowRight')) right += 1;
+                            if (k.has('KeyA') || k.has('ArrowLeft')) right -= 1;
+                            if (k.has('KeyE') || k.has('Space')) up += 1;
+                            if (k.has('KeyQ') || k.has('KeyC')) up -= 1;
+                            if (fwd === 0 && right === 0 && up === 0) return;
+
+                            const boost = (k.has('ShiftLeft') || k.has('ShiftRight')) ? 3.0 : 1.0;
+                            const speed = 260.0 * boost * dt;
+                            const dir = new THREE.Vector3();
+                            cam.getWorldDirection(dir).normalize();
+                            const upVec = (cam.up ? cam.up.clone() : new THREE.Vector3(0, 1, 0)).normalize();
+                            const rightVec = new THREE.Vector3().crossVectors(dir, upVec).normalize();
+
+                            const delta = new THREE.Vector3();
+                            delta.addScaledVector(dir, fwd * speed);
+                            delta.addScaledVector(rightVec, right * speed);
+                            delta.addScaledVector(upVec, up * speed);
+
+                            cam.position.add(delta);
+                            if (ctrl && ctrl.target) {
+                                ctrl.target.add(delta);
+                                if (typeof ctrl.update === 'function') ctrl.update();
+                            }
+                            updateProceduralHudTelemetry();
+                            if (typeof scheduleProceduralStream === 'function') scheduleProceduralStream();
+                        };
+                        requestAnimationFrame(_flyLoop);
                     }
 
                     // Dynamically map Left Click to Pan when holding Shift or right click (pointerdown + mousedown)
@@ -4025,10 +4140,22 @@
                         window._graphLoadTicker = null;
                     }
                     if (loadingOverlay) loadingOverlay.style.display = 'none';
+                    if (window._pendingProceduralStream && graphProceduralLoad) {
+                        window._pendingProceduralStream = false;
+                        setTimeout(() => {
+                            if (graphProceduralLoad && !window._isFetchingGraph) {
+                                refreshGraph(false, true);
+                            }
+                        }, 150);
+                    }
                 }
 
                 if (e === 'SUPERSEDED' || (e && e.name === 'AbortError' && myController.signal.reason !== 'TIMEOUT')) {
                     // Intentionally aborted due to a newer refreshGraph call
+                    return;
+                }
+                if (isCameraStream) {
+                    console.warn('[GRAPH STREAM] Procedural camera tick skipped:', (e && e.message) ? e.message : String(e));
                     return;
                 }
                 console.error(e);
@@ -4037,9 +4164,9 @@
                     : ((e && e.message) ? e.message : String(e));
                 showProceduralFallbackError(errLabel);
             } finally {
+                clearTimeout(myTimeout);
                 if (procPromptTimer) clearTimeout(procPromptTimer);
-                if (window._graphFetchTimeout) {
-                    clearTimeout(window._graphFetchTimeout);
+                if (window._graphFetchTimeout === myTimeout) {
                     window._graphFetchTimeout = null;
                 }
                 if (window._graphAbortController === myController) {
@@ -4047,6 +4174,15 @@
                     if (window._graphLoadTicker) {
                         clearInterval(window._graphLoadTicker);
                         window._graphLoadTicker = null;
+                    }
+                    if (loadingOverlay) loadingOverlay.style.display = 'none';
+                    if (window._pendingProceduralStream && graphProceduralLoad) {
+                        window._pendingProceduralStream = false;
+                        setTimeout(() => {
+                            if (graphProceduralLoad && !window._isFetchingGraph) {
+                                refreshGraph(false, true);
+                            }
+                        }, 150);
                     }
                 }
             }
@@ -4165,13 +4301,13 @@
                     color: color,
                 });
             });
-            gData.links.slice(0, 15000).forEach((l) => {
+            gData.links.slice(0, 2000).forEach((l) => {
                 const s = String(typeof l.source === 'object' ? l.source.id : l.source);
                 const t = String(typeof l.target === 'object' ? l.target.id : l.target);
                 if (graph.hasNode(s) && graph.hasNode(t)) {
                     graph.addEdge(s, t, {
-                        color: l.type === 'tag-link' ? 'rgba(0,255,65,0.22)' : 'rgba(0,242,255,0.25)',
-                        size: l.type === 'tag-link' ? 0.6 : 1.1,
+                        color: l.type === 'tag-link' ? 'rgba(0,255,65,0.04)' : 'rgba(0,242,255,0.04)',
+                        size: 0.4,
                     });
                 }
             });
