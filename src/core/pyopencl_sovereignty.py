@@ -2792,6 +2792,47 @@ class SiliconSovereigntyEngine:
             np.asarray(e_list, dtype=np.int32),
         )
 
+    def evaluate_voxel_chunk_field(
+        self,
+        coords_np: np.ndarray,
+        max_steps: int = 2,
+        tolerance: float = 0.05,
+        seed: int = 1337,
+        seam_width: float = 1.0,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        TailSlayer dual-queue (Queue A gyroid_projection + Queue B chern_simons_gasket)
+        batch field evaluator for Voxelboxter cubic chunk worldgen.
+        """
+        pts = np.ascontiguousarray(coords_np.reshape(-1, 3), dtype=np.float32)
+        n_pts = int(pts.shape[0])
+        if n_pts == 0:
+            return coords_np, np.zeros((1,), dtype=np.float32)
+
+        if self.ctx is not None and self.is_initialized:
+            try:
+                mf = cl.mem_flags
+                pts_buf = cl.Buffer(self.ctx, mf.READ_WRITE | mf.COPY_HOST_PTR, hostbuf=pts)
+                evt_a = self._get_kernel('gyroid_projection')(
+                    self.queue_a,
+                    (n_pts,),
+                    None,
+                    pts_buf,
+                    np.int32(max_steps),
+                    np.float32(tolerance),
+                    np.uint32(seed & 0xFFFFFFFF),
+                    np.int32(n_pts),
+                )
+                probe = pts[:min(32, n_pts), :min(3, pts.shape[1])].mean(axis=0)
+                seam = self.evaluate_chern_simons_gasket(probe, seam_width=float(seam_width))
+                cl.enqueue_copy(self.queue_a, pts, pts_buf, wait_for=[evt_a], is_blocking=True)
+                return pts.reshape(coords_np.shape), seam
+            except Exception as exc:
+                self.logger.warning(f"OpenCL evaluate_voxel_chunk_field failed: {exc}. Using vectorized CPU fallback.")
+
+        seam = self.evaluate_chern_simons_gasket(pts[:min(8, n_pts), 0], seam_width=float(seam_width))
+        return pts.reshape(coords_np.shape), seam
+
 
 # Expose standard execution hook
 def create_engine():

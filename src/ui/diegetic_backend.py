@@ -4839,6 +4839,20 @@ class DiegeticPhysicsEngine(nn.Module):
                     self._zeitgeist_state,
                     boundary=_last_boundary,
                 )
+                # Gap 3: Cosmological-Polytope facet check + CRT_switch integration
+                try:
+                    admr = getattr(getattr(self, 'orchestrator', None), 'admr_solver', None)
+                    if admr is not None and hasattr(admr, 'evaluate_cosmological_polytope_facet_form'):
+                        s_vec = seed_state.detach().mean(dim=0) if seed_state.dim() > 1 else seed_state.detach()
+                        cosmo_diag = admr.evaluate_cosmological_polytope_facet_form(s_vec)
+                        _zg_diag['cosmological_polytope'] = cosmo_diag
+                        if cosmo_diag.get('on_facet', False) and hasattr(self.zeitgeist_router, 'crt_switch'):
+                            self._zeitgeist_state.alpha = self.zeitgeist_router.crt_switch(
+                                self._zeitgeist_state.alpha, s_vec
+                            )
+                            _zg_diag['crt_switched_on_facet'] = True
+                except Exception:
+                    pass
                 print(f" Zeitgeist mode: {_zg_mode} | alpha: {self._zeitgeist_state.alpha} "
                       f"| crt_idx: {self._zeitgeist_state.crt_index} "
                       f"| step: {self._zeitgeist_state.step}")

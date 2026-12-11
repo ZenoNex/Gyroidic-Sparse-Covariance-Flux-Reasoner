@@ -360,15 +360,15 @@ class PatchStateResource(_PyBevyResourceBase):
             summary = self.engine.generate_world(cfg)
             self.graph = self.engine.constructs["world_terrain"]
             self.terrain_octree = self.engine.terrain_octree
-            # Preload core 2x2x2 + road-horizon chunks (12 cubic chunks, ~50k fine voxels @ 0.5m)
-            # before handing controls to the player; background streamer fills outer 4x2x4 ring.
+            # Pregenerate full 5x3x5 horizon (75 cubic chunks, 80m x 48m x 80m around spawn)
+            # using PyOpenCL/vectorized generation before handing controls to the player.
             self.graph.blocks.clear()
             preloaded_chunks = set()
             init_coords = [
                 (cx_i, cy_i, cz_i)
-                for cx_i in (-1, 0, 1)
+                for cx_i in (-2, -1, 0, 1, 2)
                 for cy_i in (-1, 0, 1)
-                for cz_i in (-1, 0, 1)
+                for cz_i in (-2, -1, 0, 1, 2)
             ]
             for (cx_i, cy_i, cz_i) in init_coords:
                 t_wg = time.perf_counter()
@@ -1229,17 +1229,30 @@ def _build_bspline_ribbon_mesh(pts: list, half_width: float = 1.15, thickness: f
     n_pts = len(pts)
     cum_len = 0.0
     rings = []
+    prev_rx, prev_rz = 1.0, 0.0
     for i in range(n_pts):
         px, py, pz = pts[i]
-        p_prev = pts[max(0, i - 1)]
-        p_next = pts[min(n_pts - 1, i + 1)]
+        p_prev = pts[max(0, i - 2)]
+        p_next = pts[min(n_pts - 1, i + 2)]
         tx, ty, tz = p_next[0] - p_prev[0], p_next[1] - p_prev[1], p_next[2] - p_prev[2]
         t_len = max(1e-6, (tx * tx + ty * ty + tz * tz) ** 0.5)
         tx, ty, tz = tx / t_len, ty / t_len, tz / t_len
-        # Lateral right vector R = normalize(T x Y)
+        # Lateral right vector R = normalize(T x Y) with Bishop sign continuity
         rx, ry, rz = -tz, 0.0, tx
-        r_len = max(1e-6, (rx * rx + rz * rz) ** 0.5)
-        rx, rz = rx / r_len, rz / r_len
+        r_len = (rx * rx + rz * rz) ** 0.5
+        if r_len < 1e-4:
+            rx, rz = prev_rx, prev_rz
+        else:
+            rx, rz = rx / r_len, rz / r_len
+            if i > 0 and (rx * prev_rx + rz * prev_rz) < 0.0:
+                rx, rz = -rx, -rz
+        if i > 0:
+            # Smooth lateral vector to eliminate sharp turn spikes/bowties
+            rx = 0.65 * prev_rx + 0.35 * rx
+            rz = 0.65 * prev_rz + 0.35 * rz
+            s_len = max(1e-6, (rx * rx + rz * rz) ** 0.5)
+            rx, rz = rx / s_len, rz / s_len
+        prev_rx, prev_rz = rx, rz
         # Surface normal U = R x T
         ux = ry * tz - rz * ty
         uy = rz * tx - rx * tz
@@ -1413,8 +1426,8 @@ def sync_pybevy_voxel_meshes(
                     dirty_chunks,
                     key=lambda ck: abs(ck[0] - b_pcx) + abs(ck[1] - b_pcy) + abs(ck[2] - b_pcz),
                 )
-                batch_dirty = set(all_dirty[:2])
-                remaining_dirty = set(all_dirty[2:])
+                batch_dirty = set(all_dirty[:4])
+                remaining_dirty = set(all_dirty[4:])
                 dirty_chunks = batch_dirty
                 state._dirty_cubic_chunks = remaining_dirty
         chunk_ents_map = getattr(state, "_chunk_entities_by_key", {})
@@ -1500,12 +1513,12 @@ def sync_pybevy_voxel_meshes(
         cur_pcy = int(_math.floor(fpos_cur[1] / 16.0))
         cur_pcz = int(_math.floor(fpos_cur[2] / 16.0))
 
-        # AI-assisted garbage cleanup: DrGRPO group-relative advantage over distant chunks (> 2 away)
-        if dirty_chunks is not None and len(chunk_ents_map) > 45:
+        # AI-assisted garbage cleanup: DrGRPO group-relative advantage over distant chunks (> 3 away)
+        if dirty_chunks is not None and len(chunk_ents_map) > 240:
             gen_set = getattr(state, "_generated_cubic_chunks", set())
             cand_keys = [
                 ek for ek in list(chunk_ents_map.keys())
-                if max(abs(ek[0] - cur_pcx), abs(ek[1] - cur_pcy), abs(ek[2] - cur_pcz)) > 2
+                if max(abs(ek[0] - cur_pcx), abs(ek[1] - cur_pcy), abs(ek[2] - cur_pcz)) > 3
             ]
             evict_keys = []
             if cand_keys:
@@ -1521,7 +1534,7 @@ def sync_pybevy_voxel_meshes(
                 for idx_e, ek in enumerate(cand_keys):
                     dist_ek = max(abs(ek[0] - cur_pcx), abs(ek[1] - cur_pcy), abs(ek[2] - cur_pcz))
                     adv_val = advs[idx_e] if idx_e < len(advs) else 0.0
-                    if dist_ek > 4 or adv_val < 0.0:
+                    if dist_ek > 4 or (dist_ek > 3 and adv_val < -0.5):
                         evict_keys.append(ek)
             if evict_keys:
                 for ek in evict_keys:
@@ -1751,10 +1764,11 @@ def animate_pybevy_world_system(
         state._fps_on_ground = True
         state._cursor_locked = False
         state._selected_hotbar_slot = int(getattr(state, "_selected_hotbar_slot", 2))
-        state._generated_cubic_chunks = {
-            (int(math.floor(bx / 32.0)), int(math.floor(by / 32.0)), int(math.floor(bz / 32.0)))
-            for (bx, by, bz) in state.graph.blocks.keys()
-        }
+        if not getattr(state, "_generated_cubic_chunks", None):
+            state._generated_cubic_chunks = {
+                (int(math.floor(bx / 32.0)), int(math.floor(by / 32.0)), int(math.floor(bz / 32.0)))
+                for (bx, by, bz) in state.graph.blocks.keys()
+            }
 
     # Inventory hotbar selection via mouse scroll wheel & keys 1-5 (zero texture assets)
     slot_changed = False
@@ -1781,16 +1795,15 @@ def animate_pybevy_world_system(
                 if eb in hb_bits:
                     b_col.set_all(sel_col if hb_bits[eb] == cur_slot else idle_col)
 
-    # Cursor lock / hide on first Left-click; subsequent Left-clicks mine/destroy; Escape unlocks
+    # Cursor lock / hide on Left-click; Left-click mines/destroys; Escape unlocks
     left_click_mine = False
     if mouse_btns.just_pressed(MouseButton.Left()):
+        left_click_mine = True
         if not getattr(state, "_cursor_locked", False):
             state._cursor_locked = True
             for cur in q_cursor:
                 cur.grab_mode = CursorGrabMode.Locked
                 cur.visible = False
-        else:
-            left_click_mine = True
     if keys.just_pressed(KeyCode.Escape):
         state._cursor_locked = False
         for cur in q_cursor:
@@ -1975,7 +1988,7 @@ def animate_pybevy_world_system(
         frontier_scale = 1.0
         if gen_loaded and v_len > 1e-5:
             ux, uz = vx / v_len, vz / v_len
-            for probe_d, p_scale in ((8.0, 0.55), (4.0, 0.25)):
+            for probe_d, p_scale in ((8.0, 0.75), (4.0, 0.55)):
                 if not _chunk_ready(px + ux * probe_d, py, pz + uz * probe_d):
                     frontier_scale = min(frontier_scale, p_scale)
 
@@ -2034,47 +2047,77 @@ def animate_pybevy_world_system(
         eff_vx = svx * frontier_scale
         eff_vz = svz * frontier_scale
 
-        nx = px + eff_vx * dt
-        if _chunk_ready(nx, py, pz):
+        def _try_horizontal_step(cand_x: float, cand_z: float, axis_vel: float, is_x: bool):
+            nonlocal px, py, pz, wall_contact, wall_nx, wall_nz
             cur_feet = py - 0.78
-            s_step_x = _spline_footprint_height_at(nx, pz, ref_feet_y=cur_feet)
-            if s_step_x is not None and cur_feet < s_step_x <= cur_feet + 0.85 and not _body_collides(nx, s_step_x + 0.78, pz):
-                # Smoothly ride up steep spline road slopes without jumping
-                px = nx
-                py = s_step_x + 0.78
-                state._fps_on_ground = True
-                if float(state._fps_vel_y) < 0.0:
-                    state._fps_vel_y = 0.0
-            elif not _body_collides(nx, py, pz):
-                if not sneaking or not state._fps_on_ground or _has_ground_support(nx, py, pz):
-                    px = nx
-            elif not sneaking and state._fps_on_ground and not _body_collides(nx, py + 0.52, pz):
-                px = nx
+            ds = abs(cand_x - px) if is_x else abs(cand_z - pz)
+            s_next = _spline_footprint_height_at(cand_x, cand_z, ref_feet_y=cur_feet)
+            s_wall = _spline_road_height_at(cand_x, cand_z, ref_feet_y=cur_feet + 0.45)
+
+            if s_next is not None and s_next > cur_feet:
+                dy = s_next - cur_feet
+                slope_angle = math.atan2(dy, max(1e-4, ds))
+                # Trigonometric incline projection: climb walkable slopes smoothly via cos(theta)
+                if slope_angle <= math.radians(68.0) and dy <= 0.85 and not _body_collides(cand_x, s_next + 0.78, cand_z):
+                    cos_t = max(0.35, math.cos(slope_angle))
+                    step_x = px + (cand_x - px) * cos_t
+                    step_z = pz + (cand_z - pz) * cos_t
+                    s_proj = _spline_footprint_height_at(step_x, step_z, ref_feet_y=cur_feet)
+                    if s_proj is None:
+                        s_proj = s_next
+                    if not _body_collides(step_x, s_proj + 0.78, step_z):
+                        if is_x:
+                            px = step_x
+                        else:
+                            pz = step_z
+                        py = max(py, s_proj + 0.78)
+                        state._fps_on_ground = True
+                        if float(state._fps_vel_y) < 0.0:
+                            state._fps_vel_y = 0.0
+                        return
+                elif s_next <= cur_feet + 1.65:
+                    # Steep road slope wall intersecting player body: block penetration instead of walking through
+                    wall_contact = True
+                    if is_x:
+                        wall_nx = -1.0 if axis_vel > 0.0 else 1.0
+                    else:
+                        wall_nz = -1.0 if axis_vel > 0.0 else 1.0
+                    return
+
+            if s_wall is not None and (cur_feet + 0.25) < s_wall <= (cur_feet + 1.25) and (s_wall - cur_feet) > 0.85:
+                wall_contact = True
+                if is_x:
+                    wall_nx = -1.0 if axis_vel > 0.0 else 1.0
+                else:
+                    wall_nz = -1.0 if axis_vel > 0.0 else 1.0
+                return
+
+            if not _body_collides(cand_x, py, cand_z):
+                if not sneaking or not state._fps_on_ground or _has_ground_support(cand_x, py, cand_z):
+                    if is_x:
+                        px = cand_x
+                    else:
+                        pz = cand_z
+            elif not sneaking and state._fps_on_ground and not _body_collides(cand_x, py + 0.52, cand_z):
+                if is_x:
+                    px = cand_x
+                else:
+                    pz = cand_z
                 py += 0.52
             else:
                 wall_contact = True
-                wall_nx = -1.0 if eff_vx > 0.0 else 1.0
+                if is_x:
+                    wall_nx = -1.0 if axis_vel > 0.0 else 1.0
+                else:
+                    wall_nz = -1.0 if axis_vel > 0.0 else 1.0
+
+        nx = px + eff_vx * dt
+        if _chunk_ready(nx, py, pz):
+            _try_horizontal_step(nx, pz, eff_vx, True)
 
         nz = pz + eff_vz * dt
         if _chunk_ready(px, py, nz):
-            cur_feet = py - 0.78
-            s_step_z = _spline_footprint_height_at(px, nz, ref_feet_y=cur_feet)
-            if s_step_z is not None and cur_feet < s_step_z <= cur_feet + 0.85 and not _body_collides(px, s_step_z + 0.78, nz):
-                # Smoothly ride up steep spline road slopes without jumping
-                pz = nz
-                py = s_step_z + 0.78
-                state._fps_on_ground = True
-                if float(state._fps_vel_y) < 0.0:
-                    state._fps_vel_y = 0.0
-            elif not _body_collides(px, py, nz):
-                if not sneaking or not state._fps_on_ground or _has_ground_support(px, py, nz):
-                    pz = nz
-            elif not sneaking and state._fps_on_ground and not _body_collides(px, py + 0.52, nz):
-                pz = nz
-                py += 0.52
-            else:
-                wall_contact = True
-                wall_nz = -1.0 if eff_vz > 0.0 else 1.0
+            _try_horizontal_step(px, nz, eff_vz, False)
 
         # Source PM_ClipVelocity + Half-Life wallstrafing tangent re-try + TopologicalGyrocompass
         wall_riding = False
@@ -2252,8 +2295,8 @@ def animate_pybevy_world_system(
                 or "bspline_road" in hit_tags
             )
             if not is_unbreakable_road:
-                # CREATION: instant destruction (1.0); PLAY: progressive MultiMineMemory (0.35/hit)
-                dmg = 1.0 if state.mode == EngineMode.CREATION else 0.35
+                # CREATION: instant destruction (1.0); PLAY: progressive MultiMineMemory (0.55/hit -> 2 hits)
+                dmg = 1.0 if state.mode == EngineMode.CREATION else 0.55
                 mined = False
                 if state.engine is not None and hasattr(state.engine, "multi_mine"):
                     try:
@@ -2268,7 +2311,7 @@ def animate_pybevy_world_system(
                         )
                     except Exception:
                         mined = False
-                elif state.mode == EngineMode.CREATION:
+                if not mined and state.mode == EngineMode.CREATION:
                     state.graph.blocks.pop(hit_cell, None)
                     mined = True
                 if mined:
@@ -2460,13 +2503,14 @@ def monitor_chat_system(state: 'ResMut[PatchStateResource]'):
                         parts = cmd.split()
                         if len(parts) >= 2 and parts[1] == "node":
                             if PhysicalNodeEditor:
-                                if state.node_editor is None or not state.node_editor.running:
+                                if state.node_editor is None:
                                     state.node_editor = PhysicalNodeEditor(patch_state=state)
+                                if not state.node_editor.running:
                                     state.node_editor.start()
                                 else:
                                     logging.info("[Unified Terminal] Node Editor is already running.")
                             else:
-                                logging.warning("[Unified Terminal] Node Editor not available. Install dearpygui.")
+                                logging.warning("[Unified Terminal] Node Editor not available.")
                         elif len(parts) >= 2 and parts[1] == "bspline":
                             try:
                                 # /addon bspline [latent_dim]
@@ -2649,10 +2693,13 @@ def run_client(
             has_compute_affordance,
             enforce_500ms_restless_thermal_guard,
         )
-        while not st.stop_event.wait(0.18):
+        stream_wait = 0.02
+        while not st.stop_event.wait(stream_wait):
             if not getattr(st, "_pybevy_meshes_spawned", False):
+                stream_wait = 0.12
                 continue
             if st.engine is None or not hasattr(st.engine, "world_generator"):
+                stream_wait = 0.12
                 continue
             hm = HardwareMonitor.get_instance()
             if hm.thermal_runaway or not has_compute_affordance():
@@ -2662,10 +2709,12 @@ def run_client(
             pcx = int(math.floor(pos[0] / 16.0))
             pcy = int(math.floor(pos[1] / 16.0))
             pcz = int(math.floor(pos[2] / 16.0))
+            yaw_cur = float(getattr(st, "_fps_yaw", 0.0))
+            pitch_cur = float(getattr(st, "_fps_pitch", 0.0))
             targets = []
             with st.lock:
                 gen_chunks = getattr(st, "_generated_cubic_chunks", set())
-                if len(gen_chunks) > 140:
+                if len(gen_chunks) > 220:
                     gen_chunks = {
                         ck_g for ck_g in gen_chunks
                         if max(abs(ck_g[0] - pcx), abs(ck_g[1] - pcy), abs(ck_g[2] - pcz)) <= 4
@@ -2678,24 +2727,67 @@ def run_client(
                     my_d = min(my_d, -0.75)
                 elif vel_y_cur > 1.0:
                     my_d = max(my_d, 0.75)
+
+                # Atmosphere/Air Tracer Raycast Fan (TracerOxygenAtmosphereEngine pattern):
+                # Cast rays from eye through open air to find unloaded chunks directly in line of sight
+                ray_pertinent: Dict[Tuple[int, int, int], float] = {}
+                occ_snap = st.graph.blocks
+                for d_yaw in (-0.55, -0.28, 0.0, 0.28, 0.55):
+                    for d_pitch in (-0.28, 0.0, 0.28):
+                        ry_a = yaw_cur + d_yaw
+                        rp_a = max(-1.35, min(1.35, pitch_cur + d_pitch))
+                        dx_r = -math.sin(ry_a) * math.cos(rp_a)
+                        dy_r = math.sin(rp_a)
+                        dz_r = -math.cos(ry_a) * math.cos(rp_a)
+                        for step_m in range(4, 64, 4):
+                            rx_w = pos[0] + dx_r * step_m
+                            ry_w = pos[1] + dy_r * step_m
+                            rz_w = pos[2] + dz_r * step_m
+                            rck = (
+                                int(math.floor(rx_w / 16.0)),
+                                int(math.floor(ry_w / 16.0)),
+                                int(math.floor(rz_w / 16.0)),
+                            )
+                            if rck not in gen_chunks:
+                                # Prioritize visible unloaded chunks along open-air sightlines
+                                score = -120.0 + float(step_m) + 18.0 * (abs(d_yaw) + abs(d_pitch))
+                                prev_sc = ray_pertinent.get(rck)
+                                if prev_sc is None or score < prev_sc:
+                                    ray_pertinent[rck] = score
+                                break
+                            # Stop ray if it hits solid geometry in an already-loaded chunk
+                            vx_i = int(round(rx_w * 2.0))
+                            vy_i = int(round(ry_w * 2.0))
+                            vz_i = int(round(rz_w * 2.0))
+                            if (vx_i, vy_i, vz_i) in occ_snap:
+                                break
+
                 cand_offsets = []
-                for dcy in (0, -1, 1):
-                    for dcx in (0, -1, 1, -2, 2):
-                        for dcz in (0, -1, 1, -2, 2):
-                            if max(abs(dcx), abs(dcz)) > 2:
+                seen_ck = set()
+                for rck, rscore in ray_pertinent.items():
+                    if max(abs(rck[0] - pcx), abs(rck[1] - pcy), abs(rck[2] - pcz)) <= 4:
+                        cand_offsets.append((rscore, rck))
+                        seen_ck.add(rck)
+                for dcy in (0, -1, 1, -2, 2):
+                    for dcx in (0, -1, 1, -2, 2, -3, 3):
+                        for dcz in (0, -1, 1, -2, 2, -3, 3):
+                            if max(abs(dcx), abs(dcz)) > 3:
                                 continue
                             ck = (pcx + dcx, pcy + dcy, pcz + dcz)
-                            if ck not in gen_chunks:
-                                dist2 = dcx * dcx + dcy * dcy + dcz * dcz
+                            if ck not in gen_chunks and ck not in seen_ck:
+                                dist2 = dcx * dcx + (dcy * dcy * 1.4) + dcz * dcz
                                 fwd_dot = dcx * mx_d + dcy * my_d + dcz * mz_d
-                                # Prioritize chunks directly ahead in the recent movement shell
-                                cand_offsets.append((dist2 - 2.2 * fwd_dot, ck))
+                                if max(abs(dcx), abs(dcy), abs(dcz)) <= 1:
+                                    # Immediate 1-chunk shell always has top priority so walking never stalls
+                                    cand_offsets.append((-500.0 + dist2 - 2.2 * fwd_dot, ck))
+                                else:
+                                    cand_offsets.append((dist2 - 2.2 * fwd_dot, ck))
                 cand_offsets.sort(key=lambda item: item[0])
-                if cand_offsets:
-                    ck = cand_offsets[0][1]
+                for _, ck in cand_offsets[:2]:
                     gen_chunks.add(ck)
                     st._generated_cubic_chunks = gen_chunks
                     targets.append(ck)
+                stream_wait = 0.02 if len(cand_offsets) > 2 else 0.15
                 wg = st.engine.world_generator
                 cfg_snap = st.worldgen_config
             if targets:

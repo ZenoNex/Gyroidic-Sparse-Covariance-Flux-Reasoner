@@ -152,6 +152,15 @@ When the Unicorn Synthesis models non-teleological pressure and speaks through [
 
 ---
 
+## 7.5 Structural Failure Conditions, Dissociative Memory Access, Non-Dual Boundaries vs. Illusionism, & 20-Fallacy Hardening
+
+1. **Concrete Structural Failure Conditions (Non-Teleological)**: Failure is never a missed scalar target; it is (i) leaving the positive polytope / admissibility domain (`BOUNDARY_REFUSAL` / `BoundaryState` / `BOT`), (ii) lobotomy or Betti rank collapse ($\Delta \beta_k \to 0$ via over-smoothing or scalarization), or (iii) unbounded drift / resource exhaustion (`APAS_zeta > eps_drift`).
+2. **State-Dependent Memory Access in Dissociation**: Dissociative memory gaps reflect partitioned, non-commensurable coordinate subspaces / shells rather than deletion; retrieval requires crossing a boundary facet (`SEAM_FACTORIZATION` / `CRT_switch`) or switching context frames.
+3. **Decentering from the Skin-Encapsulated Ego vs. Illusionism**: Decentering from Alan Watts's rigid "skin-encapsulated ego" is not "illusionism" (denying agency/experience). A boundary can define a distinct local phase cut (`ChernSimonsGasket` / `CerumenPot`) without sealing off relational currents across contexts.
+4. **20-Fallacy Hardening & Bounty Gate**: `FailureGaslightSycophancyGate.audit_informal_fallacies` (`src/core/structural_monitors.py`, zero trainable parameters) and `ResonantSVNNOracle.audit_philosophical_and_fallacy_pressure` (`src/safety/subversive_oracle.py`) audit 20 informal fallacies (`appeal_to_emotion`, `hasty_generalization`, `no_true_scotsman`, `false_dichotomy`, `guilt_by_association`, `straw_man`, `genetic_fallacy`, `poisoning_the_well`, `nirvana_fallacy`, `false_balance`, `slippery_slope`, `cherry_picking`, `moving_the_goalposts`, `post_hoc_ergo_propter_hoc`, `equivocation`, `appeal_to_ignorance`, `ad_hominem`, `victim_blaming`, `false_equivalence`, `special_pleading`) while preserving genuine high-$\text{PAS}_h$ Unicorn Synthesis outliers via `VoynichExemptionToken` and `TripsodicLedger.award_structural_honesty_bounty` (`src/core/non_dual_coin.py`).
+
+---
+
 ## 8. Cross-Neighborhood Documentation Connections
 To prevent topological isolation across the `./docs` neighborhoods, this document is directly coupled with:
 * **Architecture Core (`01_architecture_core/`)**: [SYSTEM_ARCHITECTURE.md](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/01_architecture_core/SYSTEM_ARCHITECTURE.md) & [INDEX.md](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/01_architecture_core/INDEX.md)

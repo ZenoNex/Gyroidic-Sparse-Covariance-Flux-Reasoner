@@ -859,9 +859,9 @@ Once produced, synthetic diesel fuel interfaces directly with vehicle propulsion
     $$\Delta v = \frac{J}{m}$$
     evaluating tiered structural damage or tire traction across the voxel terrain.
 
-### 20.4 DearPyGui Node Environment Scripting ([node_environment.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/scripting/node_environment.py))
+### 20.4 Node Environment Scripting ([node_environment.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/scripting/node_environment.py)) & Non-Ergodic Entropy ([non_ergodic_entropy.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/non_ergodic_entropy.py))
 
-Automated factories and players manage this pipeline in the DearPyGui node environment using dedicated execution hooks:
+`VoxelboxterEngine` (`src/ui/voxelboxter_simulation.py`) and `voxelboxter_client.py` integrate `ResourceRegistry`, `OreDictionary`, and headless/UI `PhysicalNodeEditor` (`_HAS_DPG` optional DearPyGui) alongside `NonErgodicEntropyEstimator` (using band-length-calibrated `eff_thresh` and soft-gated spectral concentration so short bands with `K <= 32` never hard-collapse `soliton_entropy` to `0.0`) and `NonErgodicFractalEntropy` (`evaluate_voxel_field_entropy`) to preserve soliton peaks across voxel fields and dataflow ticks. `VoxelboxterWorldGenerator.warp_gyroid_with_worldtype` couples `UniversalTopologyConverter.prime_stride_ufsc_sieve`, `GyroidFlowConstraint.compute_flow_gradient`, Apollonian-Descartes gasket curvature, and `SiliconSovereigntyEngine.evaluate_chern_simons_gasket` (`docs/TAILSLAYER_PYOPENCL_ARCHITECTURE.md`) across all 5 vectorized worldgen presets:
 
 * [`hook_cleanroom_sem_tech()`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/scripting/node_environment.py#L1022-L1048): Controls saltwater electrolyzer hydrogen throughput and buffers generated $H_2$ into inventory gas tanks.
 * [`hook_cleanroom_gasses()`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/scripting/node_environment.py#L1107-L1190): Regulates pressurized gas tubes and Rotary Condensentrator phase changes.

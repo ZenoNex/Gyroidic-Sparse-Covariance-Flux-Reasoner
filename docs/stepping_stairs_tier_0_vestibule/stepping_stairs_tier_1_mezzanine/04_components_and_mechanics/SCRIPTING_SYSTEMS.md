@@ -48,7 +48,7 @@ Voxelboxter enforces **Patch Sovereignty**, meaning that if you have `ADMIN` or 
 
 ## Tier 3: Physical Scripting (Node Environment)
 
-The most direct, hardware-adjacent scripting layer is the **Physical Node Editor** ([`PhysicalNodeEditor`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/scripting/node_environment.py#L409)), built using `dearpygui`.
+The most direct, hardware-adjacent scripting layer is the **Physical Node Editor** ([`PhysicalNodeEditor`](file:///D:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/scripting/node_environment.py#L477), aliased as `NodeEnvironment`), with optional `dearpygui` UI rendering (`_HAS_DPG`) and full headless dataflow evaluation (`evaluate_tick()`) shared with `VoxelboxterEngine` (`src/ui/voxelboxter_simulation.py`) and `voxelboxter_client.py`.
 
 When you run `/addon node` in Voxelboxter, the DearPyGui node editor opens. It implements a Blender-style "Plug & Play" dataflow graph architecture that directly binds to the core mathematical and physical engines without redundant wrapper abstractions.
 

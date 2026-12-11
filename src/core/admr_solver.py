@@ -1182,6 +1182,142 @@ class PolynomialADMRSolver(nn.Module):
             "dead_logic_detected": bool(not tutte_satisfied),
         }
 
+    def evaluate_cosmological_polytope_facet_form(
+        self,
+        adjacency: torch.Tensor,
+        state: Optional[torch.Tensor] = None,
+        eps: float = 1e-4,
+    ) -> Dict[str, Any]:
+        """
+        Replaces heuristic/penalty scoring on sub-graph couplings with a
+        Cosmological-Polytope Facet Form P_G in positive geometry.
+
+        - Active interaction edges y_e and node potentials x_v map into P_G.
+        - Boundary facets correspond to sub-cluster factorizations S subset V
+          (turning decomposition order into a polytope triangulation choice).
+        - Sharpens Refusal vs. Seam:
+            * |min_slack| <= eps -> SEAM_FACTORIZATION (on_facet=True, lawful scar transition)
+            * min_slack < -eps   -> BOUNDARY_REFUSAL (outside positive domain -> BoundaryState/BOT)
+            * min_slack > eps    -> INTERIOR_POSITIVE
+        """
+        adj_2d = adjacency.detach().float()
+        if adj_2d.dim() == 1:
+            n = min(adj_2d.numel(), 24)
+            v = adj_2d[:n]
+            adj_2d = torch.outer(v, v)
+        elif adj_2d.dim() > 2:
+            adj_2d = adj_2d.reshape(-1, adj_2d.shape[-1])
+            n = min(adj_2d.shape[0], adj_2d.shape[1], 24)
+            adj_2d = adj_2d[:n, :n]
+        else:
+            n = min(adj_2d.shape[0], adj_2d.shape[1], 24)
+            adj_2d = adj_2d[:n, :n]
+
+        sym = 0.5 * (adj_2d + adj_2d.T)
+        if state is not None:
+            s_flat = state.detach().float().flatten()
+            if s_flat.numel() >= n:
+                node_weights = s_flat[:n]
+            else:
+                node_weights = torch.nn.functional.pad(s_flat, (0, n - s_flat.numel()))
+        else:
+            node_weights = torch.diag(sym)
+
+        # Evaluate sub-cluster facet slacks: sum_{v in S} x_v + sum_{e in dS} y_e
+        # across singletons and contiguous sub-clusters (triangulation ordering)
+        facets: List[Tuple[float, Tuple[int, ...]]] = []
+        for i in range(n):
+            cut_e = float((sym[i].sum() - sym[i, i]).item())
+            slack_i = float(node_weights[i].item()) + cut_e
+            facets.append((slack_i, (i,)))
+        for start in range(n):
+            for end in range(start + 2, min(n + 1, start + 5)):
+                sub_mask = torch.zeros(n, dtype=torch.bool, device=sym.device)
+                sub_mask[start:end] = True
+                cut_e = float(sym[sub_mask][:, ~sub_mask].sum().item())
+                slack_sub = float(node_weights[sub_mask].sum().item()) + cut_e
+                facets.append((slack_sub, tuple(range(start, end))))
+
+        if not facets:
+            return {
+                "boundary_regime": "INTERIOR_POSITIVE",
+                "on_facet": False,
+                "outside_positive_domain": False,
+                "min_facet_slack": 1.0,
+                "triangulation_order": [],
+                "canonical_form_density": 1.0,
+            }
+
+        facets.sort(key=lambda item: item[0])
+        min_slack = float(facets[0][0])
+        on_facet = abs(min_slack) <= float(eps)
+        outside_positive = min_slack < -float(eps)
+        if outside_positive:
+            regime = "BOUNDARY_REFUSAL"
+        elif on_facet:
+            regime = "SEAM_FACTORIZATION"
+        else:
+            regime = "INTERIOR_POSITIVE"
+
+        # Canonical rational form Omega(P_G) ~ sum 1 / prod(slacks) over triangulation
+        safe_slacks = [max(float(eps), abs(f[0])) for f in facets[:min(6, len(facets))]]
+        canon_density = sum(1.0 / s for s in safe_slacks) / float(len(safe_slacks))
+        return {
+            "boundary_regime": regime,
+            "on_facet": bool(on_facet),
+            "outside_positive_domain": bool(outside_positive),
+            "min_facet_slack": min_slack,
+            "triangulation_order": [list(f[1]) for f in facets[:6]],
+            "canonical_form_density": float(canon_density),
+        }
+
+    def evaluate_graph_associahedron_sociahedron(
+        self,
+        adjacency: torch.Tensor,
+        threshold: float = 0.05,
+    ) -> Dict[str, Any]:
+        """
+        Formalizes 'Sociahedron' as the Graph-Associahedron / Nested-Set Polytope A(G)
+        over multi-agent/archetype coupling graphs G = (V, E):
+          - Facets correspond to non-trivial connected tubes T subsetneq V.
+          - Vertices correspond to maximal compatible nested sets (tubings).
+          - Generalizes Stasheff Associahedron K_{n+1} (path), Cyclohedron (cycle),
+            and Permutohedron (complete graph).
+        """
+        adj_2d = adjacency.detach().float()
+        if adj_2d.dim() == 1:
+            n = min(adj_2d.numel(), 16)
+            v = adj_2d[:n]
+            adj_2d = torch.outer(v, v).abs()
+        elif adj_2d.dim() > 2:
+            adj_2d = adj_2d.reshape(-1, adj_2d.shape[-1])
+            n = min(adj_2d.shape[0], adj_2d.shape[1], 16)
+            adj_2d = adj_2d[:n, :n].abs()
+        else:
+            n = min(adj_2d.shape[0], adj_2d.shape[1], 16)
+            adj_2d = adj_2d[:n, :n].abs()
+
+        sym = 0.5 * (adj_2d + adj_2d.T)
+        sym.fill_diagonal_(0.0)
+        adj_bool = sym > threshold
+
+        # Enumerate connected tubes (singleton + adjacent pairs + 3-cliques/paths)
+        tubes: List[Tuple[int, ...]] = [(i,) for i in range(n)]
+        for i in range(n):
+            for j in range(i + 1, n):
+                if bool(adj_bool[i, j].item()):
+                    tubes.append((i, j))
+                    for k in range(j + 1, n):
+                        if bool(adj_bool[i, k].item()) or bool(adj_bool[j, k].item()):
+                            tubes.append((i, j, k))
+
+        return {
+            "polytope_definition": "Graph-Associahedron / Nested-Set Polytope A(G)",
+            "num_vertices_V": n,
+            "num_active_tubes": len(tubes),
+            "sample_facet_tubes": [list(t) for t in tubes[:12]],
+        }
+
     def lubricate_padic_formal_log(self, z_scalar: float, order: int = 5) -> float:
         """Applies p-adic formal-group elliptic logarithm chart near singular ruptures."""
         from src.safety.esoteric_elliptic_crypto import PAdicFormalGroupLog

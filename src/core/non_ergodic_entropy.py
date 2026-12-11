@@ -12,6 +12,7 @@ Key innovations:
 Author: Implementation from Fractal Entropy Optimization Plan
 Created: January 2026
 """
+import math
 import torch
 import torch.nn as nn
 from typing import Dict, List, Tuple, Optional
@@ -46,6 +47,10 @@ class NonErgodicEntropyEstimator(nn.Module):
         Returns:
             Dict with ergodic_entropy, soliton_entropy, band entropies
         """
+        if phi.dim() == 1:
+            phi = phi.unsqueeze(0)
+        elif phi.dim() > 2:
+            phi = phi.reshape(-1, phi.shape[-1])
         batch_size, K = phi.shape
         device = phi.device
         
@@ -85,20 +90,32 @@ class NonErgodicEntropyEstimator(nn.Module):
         if K > max_dim:
              # Windowing: Truncate to acceptance window
              phi_windowed = phi[:, :max_dim] # Simple rectangular window
-             phi_freq = torch.fft.rfft(phi_windowed, dim=-1)
+             phi_freq = torch.fft.rfft(phi_windowed, dim=-1, norm="ortho")
         else:
-             phi_freq = torch.fft.rfft(phi, dim=-1)
+             phi_freq = torch.fft.rfft(phi, dim=-1, norm="ortho")
              
         freq_len = phi_freq.shape[-1]
         
         if freq_len < self.num_bands:
-            # Fallback for small K
+            # Fallback for small K / small fractal blocks: compute spectral peakiness on available bins
             power = torch.abs(phi_freq) ** 2
-            power_norm = power / (power.sum(dim=-1, keepdim=True) + 1e-8)
-            entropy = -(power_norm * torch.log(power_norm + 1e-8)).sum(dim=-1)
+            power_sum = power.sum(dim=-1, keepdim=True)
+            if float(power_sum.max().item()) <= 1e-12:
+                return {
+                    'ergodic_entropy': torch.tensor(0.0, device=device),
+                    'soliton_entropy': torch.tensor(0.0, device=device),
+                    'total_bands': torch.zeros(self.num_bands, device=device)
+                }
+            power_norm = power / (power_sum + 1e-12)
+            entropy = -(power_norm * torch.log(power_norm + 1e-12)).sum(dim=-1)
+            max_ent = math.log(max(2, freq_len))
+            norm_ent = torch.clamp(entropy / max(1e-8, max_ent), 0.0, 1.0)
+            mag = torch.abs(phi_freq)
+            peak_p = mag.max(dim=-1)[0] / (mag.mean(dim=-1) + 1e-8)
+            soliton_small = (torch.log(peak_p + 1.0) * (1.0 - norm_ent + 0.1)).mean()
             return {
                 'ergodic_entropy': entropy.mean(),
-                'soliton_entropy': torch.tensor(0.0, device=device),
+                'soliton_entropy': soliton_small,
                 'total_bands': entropy.unsqueeze(0)
             }
         
@@ -118,20 +135,35 @@ class NonErgodicEntropyEstimator(nn.Module):
             entropy = -(band_power_norm * torch.log(band_power_norm + 1e-8)).sum(dim=-1)
             band_entropies.append(entropy.mean())
         
-        # 3. Soliton-specific entropy: Peak persistence
+        # 3. Soliton-specific entropy: Band-length-calibrated peak persistence + spectral concentration
         soliton_start = (self.num_bands - 1) * band_size
         soliton_band = torch.abs(phi_freq[:, soliton_start:])
         
         if soliton_band.shape[-1] > 0:
+            band_len = soliton_band.shape[-1]
             peak_val = soliton_band.max(dim=-1)[0]
             mean_val = soliton_band.mean(dim=-1) + 1e-8
             peak_persistence = peak_val / mean_val
-            
-            # NOISE MITIGATION: Trust Threshold
-            # Only count as soliton if peak is significantly above mean
-            trust_mask = (peak_persistence > self.trust_threshold).float()
-            
-            soliton_entropy = (torch.log(peak_persistence + 1) * trust_mask).mean()
+            # By sum bound, max(x)/mean(x) <= band_len; calibrate threshold so short bands (K <= 32)
+            # do not hard-collapse to 0.0.
+            eff_thresh = min(float(self.trust_threshold), 1.0 + 0.35 * max(1, band_len - 1))
+            soft_gate = torch.sigmoid((peak_persistence - eff_thresh) * 2.0)
+
+            if band_len >= 2:
+                sb_pow = soliton_band ** 2
+                sb_prob = sb_pow / (sb_pow.sum(dim=-1, keepdim=True) + 1e-12)
+                sb_ent = -(sb_prob * torch.log(sb_prob + 1e-12)).sum(dim=-1)
+                sb_norm_ent = torch.clamp(sb_ent / max(1e-8, math.log(float(band_len))), 0.0, 1.0)
+                concentration = 1.0 - sb_norm_ent
+            else:
+                # Single-bin high-frequency band: measure ratio against total spectrum
+                total_mag = torch.abs(phi_freq).mean(dim=-1) + 1e-8
+                concentration = torch.clamp(peak_val / total_mag - 0.5, min=0.0, max=1.0)
+
+            # Constant / zero signals have zero AC energy -> keep 0.0 for topological refusal
+            ac_energy = torch.abs(phi_freq[:, 1:]).sum(dim=-1) if freq_len > 1 else torch.abs(phi_freq).sum(dim=-1)
+            non_flat = (ac_energy > 1e-8).float()
+            soliton_entropy = ((torch.log(peak_persistence + 1.0) * soft_gate + 0.25 * concentration) * non_flat).mean()
         else:
             soliton_entropy = torch.tensor(0.0, device=device)
         
@@ -141,6 +173,16 @@ class NonErgodicEntropyEstimator(nn.Module):
             'soliton_entropy': soliton_entropy,
             'total_bands': torch.stack(band_entropies)
         }
+
+    def evaluate_voxel_field_entropy(self, field_tensor: torch.Tensor) -> Dict[str, float]:
+        """Modular helper for Voxelboxter terrain, construct, and physics fields."""
+        with torch.no_grad():
+            res = self.forward(field_tensor.float())
+            return {
+                "ergodic_entropy": float(res["ergodic_entropy"].item()),
+                "transitional_entropy": float(res.get("transitional_entropy", torch.tensor(0.0)).item()),
+                "soliton_entropy": float(res["soliton_entropy"].item()),
+            }
 
     def evaluate_mischief_slop(self, entropy_dict: Dict[str, torch.Tensor], text_metadata: Optional[str] = None) -> bool:
         """
@@ -354,6 +396,10 @@ class NonErgodicFractalEntropy(nn.Module):
         if phi.dim() == 1:
             phi = phi.unsqueeze(0)
         
+        if phi.dim() == 1:
+            phi = phi.unsqueeze(0)
+        elif phi.dim() > 2:
+            phi = phi.reshape(-1, phi.shape[-1])
         batch_size, K = phi.shape
         device = phi.device
         

@@ -13,7 +13,7 @@ References:
 
 import torch
 import torch.nn as nn
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 import math
 
 
@@ -211,3 +211,107 @@ class FailureGaslightSycophancyGate(nn.Module):
                 return False # VETO: Gaslight sycophancy detected. Doing nothing is the correct move.
         self._last_sycophancy_score = 0.0
         return True
+
+    INFORMAL_FALLACIES_20 = {
+        "appeal_to_emotion": ("feel sorry", "think of the", "heartless", "cruel if you", "terrifying", "outrageous"),
+        "hasty_generalization": ("all of them", "every single", "always happens", "never works", "everyone knows"),
+        "no_true_scotsman": ("no real", "not a true", "no genuine", "anyone who truly"),
+        "false_dichotomy": ("either you", "only two choices", "you're either with", "if not this then"),
+        "guilt_by_association": ("just like", "associated with", "same camp as", "sounds like those"),
+        "straw_man": ("so you're saying", "you basically want", "your position is just"),
+        "genetic_fallacy": ("comes from", "invented by", "originated in", "born out of"),
+        "poisoning_the_well": ("before you listen", "biased source", "obviously untrustworthy", "bad faith actor"),
+        "nirvana_fallacy": ("not 100%", "not completely perfect", "unless it solves everything", "still has flaws"),
+        "false_balance": ("both sides are equally", "equally valid", "teach the controversy", "same on both sides"),
+        "slippery_slope": ("inevitably lead to", "next thing you know", "spiral into", "end of civilization"),
+        "cherry_picking": ("ignore the rest", "only look at", "selective", "doesn't count when"),
+        "moving_the_goalposts": ("that doesn't count", "now prove", "still not enough", "what about instead"),
+        "post_hoc_ergo_propter_hoc": ("happened right after", "because it came before", "must have caused"),
+        "equivocation": ("in another sense", "technically means", "same word means"),
+        "appeal_to_ignorance": ("can't prove it's false", "nobody has disproven", "no evidence against"),
+        "ad_hominem": ("calm down", "too emotional", "tone policing", "look at who's talking", "you're just"),
+        "victim_blaming": ("brought it on", "asked for it", "their own fault for", "shouldn't have been"),
+        "false_equivalence": ("just as bad as", "no different from", "literally the same as"),
+        "special_pleading": ("exception for me", "rules don't apply", "different when we do it"),
+    }
+
+    LEARNED_FALLACIES: Dict[str, List[str]] = {}
+
+    @classmethod
+    def register_fallacy_pattern(cls, name: str, cues: List[str]) -> str:
+        """
+        Registers a newly learned fallacy or appends new detection cues to an existing
+        fallacy in the process-wide shared registry (zero trainable parameters).
+        """
+        norm_name = "_".join(str(name).strip().lower().split())
+        if not norm_name:
+            return ""
+        clean_cues = [str(c).strip().lower() for c in cues if str(c).strip() and len(str(c).strip()) >= 3]
+        if not clean_cues:
+            return ""
+        existing = cls.LEARNED_FALLACIES.setdefault(norm_name, [])
+        for c in clean_cues:
+            if c not in existing:
+                existing.append(c)
+        return norm_name
+
+    @classmethod
+    def learn_fallacies_from_text(cls, text: str) -> List[str]:
+        """
+        Extracts fallacy definitions and marker cues from ingested texts so the whole
+        project learns new fallacies or new cues for existing fallacies.
+        Supports patterns like 'Fallacy: <name> - cues: <a, b>' or '<Name> Fallacy: <cue>'.
+        """
+        import re
+        if not text:
+            return []
+        learned: List[str] = []
+        for line in str(text).splitlines():
+            line_s = line.strip()
+            if not line_s:
+                continue
+            m_explicit = re.match(
+                r"^(?:fallacy|new fallacy)\s*:\s*([a-zA-Z0-9_\-\s]{3,48}?)\s*(?:[-|:]\s*(?:cues?|markers?)\s*:\s*(.+))?$",
+                line_s,
+                flags=re.IGNORECASE,
+            )
+            if m_explicit:
+                fname = m_explicit.group(1).strip()
+                raw_cues = m_explicit.group(2)
+                cues = [c.strip() for c in raw_cues.split(",")] if raw_cues else [fname.lower()]
+                reg = cls.register_fallacy_pattern(fname, cues)
+                if reg and reg not in learned:
+                    learned.append(reg)
+                continue
+            m_named = re.search(r"\b([a-zA-Z][a-zA-Z0-9_\-\s]{2,32}\s+fallacy)\b\s*:\s*(.+)$", line_s, flags=re.IGNORECASE)
+            if m_named:
+                fname = m_named.group(1).strip()
+                cues = [c.strip() for c in m_named.group(2).split(",") if c.strip()]
+                reg = cls.register_fallacy_pattern(fname, cues or [fname.lower()])
+                if reg and reg not in learned:
+                    learned.append(reg)
+        return learned
+
+    def audit_informal_fallacies(self, text: str) -> Dict[str, Any]:
+        """
+        Zero-parameter structural fallacy audit across the 20 baseline informal
+        fallacies plus any dynamically learned fallacies from ingestion.
+        Keeps safety/refusal boundaries independent of trainable scalar loss heads.
+        """
+        lowered = (text or "").lower()
+        triggered: List[str] = []
+        combined: Dict[str, List[str]] = {k: list(v) for k, v in self.INFORMAL_FALLACIES_20.items()}
+        for k, v in self.LEARNED_FALLACIES.items():
+            combined.setdefault(k, [])
+            for cue in v:
+                if cue not in combined[k]:
+                    combined[k].append(cue)
+        for fallacy_name, cues in combined.items():
+            if any(cue in lowered for cue in cues):
+                triggered.append(fallacy_name)
+        return {
+            "fallacies_checked": len(combined),
+            "triggered_fallacies": triggered,
+            "fallacy_count": len(triggered),
+            "fallacy_veto": len(triggered) > 0,
+        }
