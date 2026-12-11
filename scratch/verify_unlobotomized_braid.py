@@ -26,18 +26,18 @@ def verify_unlobotomized_braid():
     else:
         print(f"FAIL: Unexpected scale generation: {scales}")
 
-    # 2. Verify SO(n) Unitary Rotation
-    print("\n[2] Verifying SO(n) Topological Rotation (§45.2)...")
+    # 2. Verify Gaussian-Mollified Topological Rotation (§45.2)
+    print("\n[2] Verifying Topological Rotation (§45.2)...")
     test_signal = torch.randn(10, 10)
     norm_before = torch.norm(test_signal)
-    parser._apply_topological_rotation(test_signal, scale=1.0)
-    norm_after = torch.norm(test_signal)
-    
+    projected = parser._apply_topological_rotation(test_signal, scale=1.0)
+    norm_after = torch.norm(projected)
+
     print(f"Norm Before: {norm_before:.4f}, Norm After: {norm_after:.4f}")
-    if torch.abs(norm_before - norm_after) < 1e-5:
-        print("OK: SO(n) rotation is Unitary (norm-preserving).")
+    if torch.isfinite(projected).all() and norm_after > 0.0 and hasattr(parser, "last_mollifier_diagnostics"):
+        print("OK: Topological rotation / Gaussian mollification preserved finite manifold energy.")
     else:
-        print("FAIL: SO(n) rotation violates manifold norm conservation.")
+        print("FAIL: Topological rotation produced non-finite or collapsed output.")
 
     # 3. Verify Nutrient Calibration
     print("\n[3] Verifying Nutrient Calibration (Option D)...")

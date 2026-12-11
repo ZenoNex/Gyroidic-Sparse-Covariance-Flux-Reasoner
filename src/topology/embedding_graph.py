@@ -768,13 +768,18 @@ class GyroidicGraphManager:
         half_fov_rad = math.radians(max(15.0, min(120.0, fov_deg)) / 2.0)
         cos_cone = math.cos(half_fov_rad)
 
-        # Probe local compute affordance feelers to dynamically throttle render horizon and node density
+        # Probe local compute affordance feelers + Situational Batching (COMPUTE_BATCH)
+        # to dynamically adapt procedural horizon batch size and render distance
         effective_render_dist = render_distance
-        effective_max_nodes = max_nodes
+        effective_max_nodes = min(max_nodes, 650)
         feeler_throttle_active = False
+        compute_batch_ok = True
         feeler_telemetry = {}
         try:
-            from src.core.hardware_monitor import HardwareMonitor
+            from src.core.hardware_monitor import HardwareMonitor, has_compute_affordance, ComputeAffordanceType
+            compute_batch_ok = bool(has_compute_affordance(ComputeAffordanceType.COMPUTE_BATCH))
+            if not compute_batch_ok:
+                effective_max_nodes = max(120, min(effective_max_nodes // 2, 350))
             feelers = HardwareMonitor.get_instance().probe_compute_feelers()
             feeler_telemetry = {
                 "t_rfc_feeler_ns": feelers.get("t_rfc_feeler_ns", 0),
@@ -783,11 +788,12 @@ class GyroidicGraphManager:
                 "memory_pressure_detected": feelers.get("memory_pressure_detected", False),
                 "local_thermal_gauge": feelers.get("local_thermal_gauge", 1.0),
                 "diegetic_gauge": feelers.get("diegetic_gauge", 1.0),
+                "compute_batch_affordance": compute_batch_ok,
             }
             if feelers.get("t_rfc_stall_detected") or feelers.get("thermal_spike_detected") or feelers.get("memory_pressure_detected") or feelers.get("diegetic_gauge", 1.0) < 0.35:
                 feeler_throttle_active = True
                 effective_render_dist = min(render_distance, float(feelers.get("recommended_procedural_render_dist", 450.0)))
-                effective_max_nodes = min(max_nodes, int(feelers.get("recommended_procedural_max_nodes", 350)))
+                effective_max_nodes = min(effective_max_nodes, int(feelers.get("recommended_procedural_max_nodes", 350)))
         except Exception:
             pass
 
@@ -844,14 +850,14 @@ class GyroidicGraphManager:
             d_shear = abs(x * sn_x + y * sn_y + z * sn_z)
             in_shear = d_shear <= shear_tolerance
 
-            # Near-field camera bubble: always keep nodes within 180 units
-            in_near_field = dist <= 180.0
+            # Near-field camera bubble: tiny 45u lens bubble so behind-camera terrain unloads cleanly
+            in_near_field = dist <= 45.0
 
             # Directional cosine
             dir_dot = (dx * gx + dy * gy + dz * gz) / (dist + 1e-8)
 
-            # Shear Corridor Boost: expand distance 2.5x and relax cone
-            effective_max_dist = effective_render_dist * (2.5 if in_shear and enable_shear_corridor else 1.0)
+            # Shear Corridor Boost: expand forward distance 1.5x and keep strictly forward hemisphere
+            effective_max_dist = effective_render_dist * (1.5 if in_shear and enable_shear_corridor else 1.0)
             
             if dist > effective_max_dist and not in_near_field:
                 culled_dist += 1
@@ -859,7 +865,7 @@ class GyroidicGraphManager:
 
             in_cone = (dir_dot >= cos_cone)
             if not in_cone and not in_near_field:
-                if in_shear and enable_shear_corridor and dir_dot >= -0.2:
+                if in_shear and enable_shear_corridor and dir_dot >= 0.05:
                     saved_shear += 1
                 else:
                     culled_cone += 1
@@ -905,9 +911,22 @@ class GyroidicGraphManager:
                         culled_occlusion += 1
             candidates = filtered_candidates
 
-        # Cap to effective_max_nodes while prioritizing near field and shear corridors
+        # Situational Batching: prioritize shear corridors, scar/matrioshka resonance, and near-field distance
         if len(candidates) > effective_max_nodes:
-            candidates.sort(key=lambda it: (not it["in_shear"], it["dist"]))
+            def _situational_sort_key(it):
+                node_obj = it["node"]
+                if isinstance(node_obj, dict):
+                    mat_lvl = float(node_obj.get("matrioshka_level", 0) or 0)
+                    rep = 1.0 if node_obj.get("repaired") else 0.0
+                    chiral = abs(float(node_obj.get("chiral", 0.0) or 0.0))
+                else:
+                    mat_lvl = float(getattr(node_obj, "matrioshka_level", 0) or 0)
+                    rep = 1.0 if getattr(node_obj, "repair_active", False) else 0.0
+                    chiral = abs(float(getattr(node_obj, "chiral_score", 0.0) or 0.0))
+                situational_bonus = min(150.0, mat_lvl * 18.0 + rep * 60.0 + chiral * 35.0)
+                return (not it["in_shear"], it["dist"] - situational_bonus)
+
+            candidates.sort(key=_situational_sort_key)
             candidates = candidates[:effective_max_nodes]
 
         def clean_val(v):
@@ -970,12 +989,12 @@ class GyroidicGraphManager:
             visible_edges = [
                 e for e in self._cached_edges
                 if e['source'] in visible_ids and e['target'] in visible_ids
-            ]
+            ][:1500]
         else:
             visible_nodes = [it["node"] for it in candidates]
-            visible_edges = self.get_adjacency_list_for_nodes(visible_nodes, top_k_per_node=6, max_edges=4000)
+            visible_edges = self.get_adjacency_list_for_nodes(visible_nodes, top_k_per_node=4, max_edges=1500)
 
-        closed_topology_sequences = self.extract_closed_topology_sequences(nodes_data, visible_edges)
+        closed_topology_sequences = self.extract_closed_topology_sequences(nodes_data, visible_edges) if len(nodes_data) <= 350 else []
 
         manifold_centroid = (
             [round(sum_x / valid_count, 2), round(sum_y / valid_count, 2), round(sum_z / valid_count, 2)]
