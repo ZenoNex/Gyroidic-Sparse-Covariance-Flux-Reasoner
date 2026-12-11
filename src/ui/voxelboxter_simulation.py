@@ -2712,8 +2712,80 @@ class VoxelboxterWorldGenerator:
     """
     Deterministic topological world generator supporting selectable mathematical
     life and minimal-surface presets. Populates a StructuralGraph and PointerlessOctree
-    with reproducible seeded geometry and 80/20 fossilized bone/flesh stratification.
+    with reproducible seeded geometry, UniversalTopologyConverter + GyroidFlowConstraint
+    + Apollonian/Chern-Simons Gasket worldtype warping, and TailSlayer PyOpenCL/NumPy
+    vectorized chunk evaluation.
     """
+
+    def warp_gyroid_with_worldtype(
+        self,
+        gx_a,
+        gy_a,
+        gz_a,
+        preset: str,
+        cfg: WorldGenConfig,
+        phase: Tuple[float, float, float],
+    ):
+        """
+        Warps gyroidic_minimal_surface coordinates with secondary worldtypes via:
+        1. UniversalTopologyConverter prime-stride UFSC sieve harmonic coupling,
+        2. GyroidFlowConstraint perpendicular Hamiltonian tangent flow (v = J grad G),
+        3. Apollonian-Descartes gasket curvature + ChernSimonsGasket seam modulation.
+        """
+        import numpy as np
+        px, py, pz = phase
+        f = float(cfg.frequency)
+        # Cache prime-stride + GyroidFlowConstraint + Apollonian gasket scalar factors per (seed, preset, freq)
+        cache_key = (int(cfg.seed), str(preset), round(f, 5))
+        warp_cache = getattr(self, "_warp_param_cache", None)
+        if warp_cache is None:
+            warp_cache = {}
+            self._warp_param_cache = warp_cache
+        cached = warp_cache.get(cache_key)
+        if cached is not None:
+            warp_gain, flow_scale, gasket_mod = cached
+        else:
+            try:
+                if not hasattr(self, "_topo_converter"):
+                    from src.data.universal_topology_converter import UniversalTopologyConverter
+                    self._topo_converter = UniversalTopologyConverter(target_dim=64, num_moduli=5)
+                seed_hist = torch.tensor(
+                    [((cfg.seed >> (i * 4)) & 0xF) + 1.0 for i in range(16)], dtype=torch.float32
+                )
+                ufsc = self._topo_converter.prime_stride_ufsc_sieve(seed_hist)
+                warp_gain = float(min(0.45, max(0.05, abs(float(ufsc.get("max_coherence", 0.15))) * 0.35)))
+            except Exception:
+                warp_gain = 0.12
+
+            try:
+                if not hasattr(self, "_gyroid_flow"):
+                    from src.topology.gyroid_differentiation import GyroidFlowConstraint
+                    self._gyroid_flow = GyroidFlowConstraint()
+                sample_pts = torch.tensor(
+                    [[float(px), float(py), float(pz)], [float(px + 1.0), float(py - 0.5), float(pz + 0.5)]],
+                    dtype=torch.float32,
+                )
+                flow_vec = self._gyroid_flow.compute_flow_gradient(sample_pts, sample_pts)
+                flow_scale = float(torch.clamp(torch.norm(flow_vec), 0.1, 1.5).item())
+            except Exception:
+                flow_scale = 0.5
+
+            # 3. Apollonian-Descartes gasket curvature k4 = k1 + k2 + k3 + 2*sqrt(k1*k2 + k2*k3 + k3*k1)
+            k1, k2, k3 = 1.0, 1.0 + 0.2 * abs(math.sin(px)), 1.0 + 0.2 * abs(math.cos(py))
+            k4 = k1 + k2 + k3 + 2.0 * math.sqrt(k1 * k2 + k2 * k3 + k3 * k1)
+            gasket_mod = 1.0 + 0.08 * math.tanh(k4 * 0.1) * warp_gain
+            warp_cache[cache_key] = (warp_gain, flow_scale, gasket_mod)
+
+        # Vectorized Hamiltonian gyroid tangent warp (visible macro-scale torsion)
+        sx, sy, sz = gx_a * f + px, gy_a * f + py, gz_a * f + pz
+        dg_dx = np.cos(sx) * np.cos(sy) - np.sin(sz) * np.sin(sx)
+        dg_dy = -np.sin(sx) * np.sin(sy) + np.cos(sy) * np.cos(sz)
+        dg_dz = -np.sin(sy) * np.sin(sz) + np.cos(sz) * np.cos(sx)
+        w = 2.6 * warp_gain * flow_scale * gasket_mod
+        wx_a = gx_a + w * (dg_dy - dg_dz)
+        wy_a = gy_a + w * (dg_dz - dg_dx)
+        wz_a = gz_a + w * (dg_dx - dg_dy)
+        return wx_a, wy_a, wz_a, gasket_mod
 
     def _evaluate_field(self, preset: str, x: int, y: int, z: int, cfg: WorldGenConfig, phase: Tuple[float, float, float]) -> Tuple[bool, int, List[str]]:
         px, py, pz = phase
@@ -2951,12 +3023,12 @@ class VoxelboxterWorldGenerator:
             bone_ratio=cfg.bone_ratio,
         )
 
-        # Generation-head culling: coarse 4x4x4 probe (step=8) to skip empty outer sky/abyss chunks
-        if not on_road_chunk and abs(cy_chunk) >= 2:
+        # Generation-head culling: finer 8x8x8 probe (step=4) only for far outer sky/abyss chunks
+        if not on_road_chunk and abs(cy_chunk) >= 3:
             any_coarse_hit = False
-            for cx_s in range(0, chunk_size, 8):
-                for cy_s in range(0, chunk_size, 8):
-                    for cz_s in range(0, chunk_size, 8):
+            for cx_s in range(0, chunk_size, 4):
+                for cy_s in range(0, chunk_size, 4):
+                    for cz_s in range(0, chunk_size, 4):
                         hit, _, _ = self._evaluate_field(chunk_preset, x0 + cx_s, y0 + cy_s, z0 + cz_s, fine_cfg, rng_phase)
                         if hit:
                             any_coarse_hit = True
@@ -2974,6 +3046,7 @@ class VoxelboxterWorldGenerator:
             "mangosteen_fl0w_life",
             "dmet_qsci_rbm_lattice",
             "conformal_escher_logpolar",
+            "limit_world_coxeter_fractal",
         ):
             import numpy as np
             px, py, pz = rng_phase
@@ -2982,9 +3055,33 @@ class VoxelboxterWorldGenerator:
             gx_a = (np.arange(cs := chunk_size, dtype=np.float32) + float(x0))[:, None, None]
             gy_a = (np.arange(cs, dtype=np.float32) + float(y0))[None, :, None]
             gz_a = (np.arange(cs, dtype=np.float32) + float(z0))[None, None, :]
-            sx_a = gx_a * f + px
-            sy_a = gy_a * f + py
-            sz_a = gz_a * f + pz
+
+            # Warp coordinates through UniversalTopologyConverter + GyroidFlowConstraint + Gasket
+            wx_a, wy_a, wz_a, gasket_mod = self.warp_gyroid_with_worldtype(
+                gx_a, gy_a, gz_a, chunk_preset, fine_cfg, rng_phase
+            )
+            sx_a = wx_a * f + px
+            sy_a = wy_a * f + py
+            sz_a = wz_a * f + pz
+
+            # Optional TailSlayer PyOpenCL GPU acceleration when SiliconSovereigntyEngine is active
+            try:
+                from src.core.pyopencl_sovereignty import SiliconSovereigntyEngine
+                if SiliconSovereigntyEngine._shared_ctx is not None:
+                    sse = SiliconSovereigntyEngine()
+                    if sse.is_initialized and hasattr(sse, "evaluate_voxel_chunk_field"):
+                        coords_stack = np.stack(
+                            [np.broadcast_to(sx_a, (cs, cs, cs)), np.broadcast_to(sy_a, (cs, cs, cs)), np.broadcast_to(sz_a, (cs, cs, cs))],
+                            axis=-1,
+                        )
+                        warped_gpu, _ = sse.evaluate_voxel_chunk_field(
+                            coords_stack, max_steps=1, tolerance=0.05, seed=cfg.seed, seam_width=gasket_mod
+                        )
+                        sx_a = 0.85 * sx_a + 0.15 * warped_gpu[..., 0]
+                        sy_a = 0.85 * sy_a + 0.15 * warped_gpu[..., 1]
+                        sz_a = 0.85 * sz_a + 0.15 * warped_gpu[..., 2]
+            except Exception:
+                pass
 
             if chunk_preset == "gyroidic_minimal_surface":
                 g_base = np.sin(sx_a) * np.cos(sy_a) + np.sin(sy_a) * np.cos(sz_a) + np.sin(sz_a) * np.cos(sx_a)
@@ -2992,19 +3089,33 @@ class VoxelboxterWorldGenerator:
                 chaos_oct2 = 0.14 * np.sin(sx_a * 4.31 - sz_a * 3.77 + px) * np.cos(sy_a * 3.91 + pz)
                 r_norm = np.sqrt(gx_a * gx_a + gy_a * gy_a + gz_a * gz_a) / max(1.0, float(fine_cfg.world_radius))
                 tripsody_mod = 1.0 + 0.30 * np.cos(math.pi * r_norm * 1.5)
-                g_val = g_base + chaos_oct1 + chaos_oct2
-                eff_thresh = fine_cfg.density_threshold * amp * tripsody_mod
+
+                # Spatial worldtype warping: smoothly morph gyroid into Escher log-polar, Mangosteen aril, & DMET lattice
+                domain_wave = np.sin(gx_a * 0.045 + px) * np.cos(gz_a * 0.045 + pz) + 0.4 * np.sin(gy_a * 0.05 + py)
+                w_escher = np.clip((domain_wave - 0.15) * 1.1, 0.0, 0.65)
+                w_mango = np.clip((-domain_wave - 0.15) * 1.1, 0.0, 0.65)
+
+                r_xz_w = np.sqrt(wx_a * wx_a + wz_a * wz_a) + 0.5
+                log_r_w = np.log(r_xz_w)
+                theta_w = np.arctan2(wz_a, wx_a)
+                escher_field = np.sin(log_r_w * (3.2 * f * amp) + 3.0 * theta_w + px) + 0.4 * np.cos(wy_a * f * 1.4 + py)
+                lobe_w = np.cos(6.0 * theta_w + px) * 0.5 + 0.5
+                mango_field = np.sin(np.sqrt(wx_a * wx_a + wy_a * wy_a + wz_a * wz_a) * f * 1.2 + py) - (lobe_w - 0.5)
+
+                g_val = (1.0 - w_escher - w_mango) * (g_base + chaos_oct1 + chaos_oct2) + w_escher * escher_field + w_mango * mango_field
+                eff_thresh = fine_cfg.density_threshold * amp * tripsody_mod * gasket_mod
                 solid_mask = np.abs(g_val) <= eff_thresh
-                mat_arr = np.where(np.abs(g_val) < (eff_thresh * 0.4), 1, 2)
-                cell_tags = ["gyroid", "minimal_surface", "chaotic_fractal"]
+                mat_base = np.where(np.abs(g_val) < (eff_thresh * 0.4), 1, 2)
+                mat_arr = np.where(w_escher > 0.30, np.where(escher_field >= 0.0, 9, 10), np.where(w_mango > 0.30, np.where(mango_field > 0.0, 5, 3), mat_base))
+                cell_tags = ["gyroid", "minimal_surface", "warped_polytope"]
             elif chunk_preset == "mangosteen_fl0w_life":
-                r_a = np.sqrt(gx_a * gx_a + gy_a * gy_a + gz_a * gz_a) + 1e-6
-                theta_a = np.arctan2(gz_a, gx_a)
+                r_a = np.sqrt(wx_a * wx_a + wy_a * wy_a + wz_a * wz_a) + 1e-6
+                theta_a = np.arctan2(wz_a, wx_a)
                 lobe_a = np.cos(6.0 * theta_a + px) * 0.5 + 0.5
-                fl0w_a = np.sin(r_a * f * 1.4 + py) * np.cos(gy_a * f + pz)
+                fl0w_a = np.sin(r_a * f * 1.4 + py) * np.cos(wy_a * f + pz)
                 shell_a = np.abs((r_a / max(1.0, float(fine_cfg.world_radius))) - (0.45 + 0.35 * lobe_a))
                 solid_mask = (shell_a < fine_cfg.density_threshold * 0.55) | (
-                    (fl0w_a > (1.0 - fine_cfg.life_activity * 0.65)) & (np.abs(gy_a) <= max(2, fine_cfg.world_radius // 3))
+                    (fl0w_a > (1.0 - fine_cfg.life_activity * 0.65)) & (np.abs(wy_a) <= max(2, fine_cfg.world_radius // 3))
                 )
                 mat_arr = np.where(fl0w_a > 0.3, 5, 3)
                 cell_tags = ["mangosteen", "fl0w_life", "botanical"]
@@ -3018,15 +3129,48 @@ class VoxelboxterWorldGenerator:
                 solid_mask = on_frame | (rbm_e > (1.0 - fine_cfg.density_threshold * 1.4 * amp))
                 mat_arr = np.where(on_frame, 7, 8)
                 cell_tags = ["dmet", "qsci", "rbm_lattice"]
-            else:
-                r_xz = np.sqrt(gx_a * gx_a + gz_a * gz_a) + 0.5
+            elif chunk_preset == "conformal_escher_logpolar":
+                r_xz = np.sqrt(wx_a * wx_a + wz_a * wz_a) + 0.5
                 log_r = np.log(r_xz)
-                theta_a = np.arctan2(gz_a, gx_a)
+                theta_a = np.arctan2(wz_a, wx_a)
                 spiral_a = np.sin(log_r * (3.5 * f * amp) + 3.0 * theta_a + px)
-                terrace_a = np.cos(gy_a * f * 1.6 + log_r * 1.2 + py)
+                terrace_a = np.cos(wy_a * f * 1.6 + log_r * 1.2 + py)
                 solid_mask = np.abs(spiral_a + 0.5 * terrace_a) <= (fine_cfg.density_threshold * 1.35)
                 mat_arr = np.where(spiral_a >= 0.0, 9, 10)
                 cell_tags = ["conformal", "escher", "log_polar"]
+            else:
+                # Vectorized Hyperbolic Coxeter {3,3,7} reflection + sphere inversion
+                cx_s, cy_s, cz_s = (wx_a * f + px * 0.1), (wy_a * f + py * 0.1), (wz_a * f + pz * 0.1)
+                cp = math.cos(math.pi / 3.0)
+                sp = math.sin(math.pi / 3.0)
+                R = 1.0 / math.cos(math.pi / 7.0)
+                k_c = R * cp / sp
+                r2_inv = R * R
+                refl = np.zeros((cs, cs, cs), dtype=np.int32)
+                for _ in range(8):
+                    m_x = cx_s < 0.0
+                    cx_s = np.where(m_x, -cx_s, cx_s)
+                    refl += m_x.astype(np.int32)
+                    dot_b = -cp * cx_s + sp * cy_s
+                    m_b = dot_b < 0.0
+                    cx_s = np.where(m_b, cx_s - 2.0 * dot_b * (-cp), cx_s)
+                    cy_s = np.where(m_b, cy_s - 2.0 * dot_b * sp, cy_s)
+                    refl += m_b.astype(np.int32)
+                    m_z = cz_s < 0.0
+                    cz_s = np.where(m_z, -cz_s, cz_s)
+                    refl += m_z.astype(np.int32)
+                    qy = cy_s - k_c
+                    d2 = cx_s * cx_s + qy * qy + cz_s * cz_s + 1e-6
+                    m_s = r2_inv > d2
+                    fac = np.where(m_s, r2_inv / d2, 1.0)
+                    cx_s = np.where(m_s, cx_s * fac, cx_s)
+                    cy_s = np.where(m_s, qy * fac + k_c, cy_s)
+                    cz_s = np.where(m_s, cz_s * fac, cz_s)
+                    refl += m_s.astype(np.int32)
+                dist_shell = np.abs(np.sqrt(cx_s * cx_s + cy_s * cy_s + cz_s * cz_s) - 1.0 * amp)
+                solid_mask = (dist_shell <= (fine_cfg.density_threshold * 1.45)) | ((refl >= 6) & (dist_shell <= fine_cfg.density_threshold * 2.2))
+                mat_arr = np.where((refl % 2) == 0, 11, 12)
+                cell_tags = ["coxeter", "limit_world", "fractal_isolation"]
 
             nz_x, nz_y, nz_z = np.nonzero(solid_mask)
             parent_str = f"chunk_{cx_chunk}_{cy_chunk}_{cz_chunk}_{chunk_preset}"
@@ -3059,7 +3203,7 @@ class VoxelboxterWorldGenerator:
             # Keep continuous B-spline P2P N/S/E/W transit roads paved & cleared across all streamed chunks
         if on_road_chunk:
             added += self._apply_bspline_corridor_to_chunk(
-                cx_chunk, cy_chunk, cz_chunk, graph, octree=octree, chunk_size=chunk_size, seed=cfg.seed, min_clearance=5
+                cx_chunk, cy_chunk, cz_chunk, graph, octree=octree, chunk_size=chunk_size, seed=cfg.seed, min_clearance=8
             )
         return added
 
@@ -3183,7 +3327,7 @@ class VoxelboxterWorldGenerator:
                 for dx in (-3, -2, -1, 0, 1, 2, 3):
                     for dz in (-3, -2, -1, 0, 1, 2, 3):
                         r_sq = dx * dx + dz * dz
-                        if r_sq > 9:
+                        if r_sq > 12:
                             continue
                         gx, gz = vx + dx, vz + dz
                         if not (x0 <= gx < x1 and z0 <= gz < z1):
@@ -3265,6 +3409,18 @@ def evaluate_bspline_corridor_points(
             else:
                 ny, nlat = _gyroid_void_nudge(tw, elev_raw, lat_raw)
                 pts.append((tw, elev_raw + ny * 0.35, lat_raw + nlat * 0.35))
+        # Smooth interior points to eliminate gyroid-nudge kinks/ribbon spikes
+        if len(pts) >= 3:
+            smoothed = [pts[0]]
+            for idx_p in range(1, len(pts) - 1):
+                p0, p1, p2 = pts[idx_p - 1], pts[idx_p], pts[idx_p + 1]
+                smoothed.append((
+                    0.25 * p0[0] + 0.5 * p1[0] + 0.25 * p2[0],
+                    0.25 * p0[1] + 0.5 * p1[1] + 0.25 * p2[1],
+                    0.25 * p0[2] + 0.5 * p1[2] + 0.25 * p2[2],
+                ))
+            smoothed.append(pts[-1])
+            return smoothed
         return pts
 
     ew_pts = _eval_branch(seed, 48.0, base_y=0.35, lat_amp=3.6, elev_amp=2.6, swap_xz=False, lat_bias=0.0)
@@ -3475,6 +3631,31 @@ class VoxelboxterEngine:
         # The Efficiency Singularity (Non-Scalar Reward & Admissibility)
         self.admissibility_gate = VoxelboxterAdmissibilityGate(epsilon=0.08)
         self.spectral_speculation = SpectralSpeculationEngine(epsilon=0.15)
+
+        # Modular Non-Ergodic Entropy & Scripting Node Environment bridges
+        from src.core.non_ergodic_entropy import NonErgodicEntropyEstimator, NonErgodicFractalEntropy
+        self.non_ergodic_entropy = NonErgodicEntropyEstimator(num_bands=3, trust_threshold=1.5)
+        self.fractal_entropy = NonErgodicFractalEntropy(k_order=3, num_bands=3)
+        try:
+            from src.scripting.node_environment import ResourceRegistry, OreDictionary, PhysicalNodeEditor
+            self.resource_registry = ResourceRegistry()
+            self.ore_dictionary = OreDictionary()
+            self._node_editor_cls = PhysicalNodeEditor
+        except Exception:
+            self.resource_registry = None
+            self.ore_dictionary = None
+            self._node_editor_cls = None
+        self.node_editor = None
+
+    def get_or_create_node_editor(self, patch_state: Optional[Any] = None):
+        """Lazily instantiates headless or UI PhysicalNodeEditor sharing engine state."""
+        if self.node_editor is None and self._node_editor_cls is not None:
+            self.node_editor = self._node_editor_cls(patch_state=patch_state)
+        return self.node_editor
+
+    def evaluate_construct_soliton_entropy(self, field_tensor: torch.Tensor) -> Dict[str, float]:
+        """Evaluates non-ergodic soliton vs. ergodic entropy on a voxel/physics field."""
+        return self.non_ergodic_entropy.evaluate_voxel_field_entropy(field_tensor)
 
         # Modular Weapon Bayesian Network & D-Wave Annealing Arbitration
         from src.environment.cleanroom_mechanics import (

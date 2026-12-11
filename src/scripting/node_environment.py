@@ -21,7 +21,12 @@ import math
 from typing import Dict, Any, Callable, List, Tuple, Optional, Set, Union
 from enum import Enum, auto
 from dataclasses import dataclass, field
-import dearpygui.dearpygui as dpg
+try:
+    import dearpygui.dearpygui as dpg
+    _HAS_DPG = True
+except ImportError:
+    dpg = None
+    _HAS_DPG = False
 
 import torch
 import numpy as np
@@ -524,9 +529,13 @@ class PhysicalNodeEditor:
         self.saturation = 20.0
         self.metabolic_burn_rate = 1.0
         
-        # Economy & Governance Ledgers
-        self.carnot_ledger = CarnotMobiusLedger(xi_shear=0.1, p_cool_max=1000.0, p_nuclear=2000.0)
-        self.leontief_governor = LeontiefGovernor(state_dim=2)
+        # Economy & Governance Ledgers (share with patch_state when present)
+        self.carnot_ledger = getattr(patch_state, "carnot_ledger", None) or CarnotMobiusLedger(xi_shear=0.1, p_cool_max=1000.0, p_nuclear=2000.0)
+        self.leontief_governor = getattr(patch_state, "leontief_governor", None) or LeontiefGovernor(state_dim=2)
+        if getattr(patch_state, "local_inventory", None) is not None:
+            self.inventory = patch_state.local_inventory
+        if getattr(patch_state, "permissions", None) is not None:
+            self.permissions = patch_state.permissions
         self.admin_margin = 0.15
         self.wallet_balance = 100.0
         self.transaction_history: List[float] = []
@@ -2851,11 +2860,14 @@ class PhysicalNodeEditor:
     def start(self):
         if not self.running:
             self.running = True
-            self.thread = threading.Thread(target=self._run_dpg, daemon=True)
-            self.thread.start()
+            if _HAS_DPG and dpg is not None:
+                self.thread = threading.Thread(target=self._run_dpg, daemon=True)
+                self.thread.start()
+                logger.info("[Physical Scripting] DearPyGui window and Evaluation Pool activated.")
+            else:
+                logger.info("[Physical Scripting] Running PhysicalNodeEditor in headless dataflow mode (dearpygui not installed).")
             self.eval_thread = threading.Thread(target=self._evaluation_worker, daemon=True)
             self.eval_thread.start()
-            logger.info("[Physical Scripting] DearPyGui window and D-Wave Evaluation Pool activated.")
 
     def stop(self):
         self.running = False

@@ -113,6 +113,40 @@ class DAQUFOperator(nn.Module):
         Q_f, Delta_q = self.quantize_fossils()
         return Delta_q, Q_f
 
+    def register_fossil(
+        self,
+        state: torch.Tensor,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Registers a failed-closure or sterile-recovery state as a quantized
+        unknowledge fossil in self.fossils without crashing downstream callers
+        (admr_solver.py, conversational_api_ingestor.py, chatgpt_friction_harvester.py).
+        """
+        with torch.no_grad():
+            vec = state.detach().float().flatten()
+            if vec.numel() == 0:
+                return {"registered": False, "reason": "empty_state"}
+            target_dim = self.fossils.shape[1]
+            if vec.numel() >= target_dim:
+                v_fit = vec[:target_dim]
+            else:
+                v_fit = torch.nn.functional.pad(vec, (0, target_dim - vec.numel()))
+            v_fit = v_fit.to(self.fossils.device)
+            slot = int(self.tau.item()) % self.num_fossils
+            self.fossils[slot].copy_(v_fit)
+            self.tau += 1.0
+            if not hasattr(self, "fossil_metadata"):
+                self.fossil_metadata = {}
+            self.fossil_metadata[slot] = dict(metadata or {})
+            Q_f, Delta_q = self.quantize_fossils()
+            return {
+                "registered": True,
+                "slot": slot,
+                "residual_norm": float(torch.norm(Delta_q[slot]).item()),
+                "metadata": self.fossil_metadata[slot],
+            }
+
     def get_diegetic_amortization(self) -> torch.Tensor:
         """C_tilde = C_tau / dim(N_tau)"""
         denom = self.num_fossils * (self.tau + 1e-8)

@@ -77,7 +77,7 @@ The Pascal architecture's warp width requires specific data alignment for maximu
 
 ## 3. Stochastic Rounding & The Wasserstein Collapse
 
-Tripwire 8 (INVARIANT_OPTIMIZATION) mandates that deterministic rounding is forbidden. This is explicitly applied during the **Wasserstein Collapse** inside the Voxelboxter Engine (`voxelboxter_simulation.py`), where the high-resolution polynomial geometry (Fractal Meta Functional) is cast down to a 4-bit lattice.
+Tripwire 8 (INVARIANT_OPTIMIZATION) mandates that deterministic rounding is forbidden. This is explicitly applied during the **Wasserstein Collapse** inside the Voxelboxter Engine (`voxelboxter_simulation.py`), where `VoxelboxterWorldGenerator.generate_cubic_chunk` and `warp_gyroid_with_worldtype` pair vectorized 3D chunk evaluation with `SiliconSovereigntyEngine.evaluate_chern_simons_gasket` and `gyroid_projection` across all 5 presets (`gyroidic_minimal_surface`, `mangosteen_fl0w_life`, `dmet_qsci_rbm_lattice`, `conformal_escher_logpolar`, `limit_world_coxeter_fractal`).
 
 ### 3.1 Kernel Implementation (Earth Mover's Distance)
 ```c

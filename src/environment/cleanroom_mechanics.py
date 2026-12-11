@@ -663,7 +663,7 @@ class MultiMineMemory:
                 prev = octree.morton_grid.pop(code, None)
                 if prev is not None:
                     material_harvested = prev
-            elif graph is not None and coord in graph.blocks:
+            if graph is not None and coord in graph.blocks:
                 detached = graph.remove_block(coord)
                 if detached is not None:
                     material_harvested = detached.material_id

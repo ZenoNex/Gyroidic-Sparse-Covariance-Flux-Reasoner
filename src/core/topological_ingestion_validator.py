@@ -57,8 +57,8 @@ class _PersistentEntropyEstimator:
         if centered.abs().max() < 1e-8:
             return {"soliton_entropy": 0.0, "ergodic_entropy": 1.0, "is_slop": True, "threshold": 1e-6}
 
-        # Spectral peakiness via FFT
-        spec = torch.fft.rfft(centered).abs() ** 2
+        # Spectral peakiness via Parseval-unitary FFT
+        spec = torch.fft.rfft(centered, norm="ortho").abs() ** 2
         total = spec.sum()
         if total < 1e-8:
             return {"soliton_entropy": 0.0, "ergodic_entropy": 1.0, "is_slop": True, "threshold": 1e-6}

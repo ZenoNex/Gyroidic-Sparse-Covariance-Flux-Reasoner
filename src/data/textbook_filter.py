@@ -94,9 +94,18 @@ class TextbookFilter:
         return False
 
     def assess(self, text: str, source: str = None) -> QualityReport:
-        """Single-text assessment. Interface unchanged."""
+        """Single-text assessment, propagating newly ingested fallacy patterns project-wide."""
         result = self.validator.validate_text(text)
         is_wall = self.is_restriction_or_bot_wall(text)
+
+        try:
+            from src.core.structural_monitors import FailureGaslightSycophancyGate
+            learned_fallacies = FailureGaslightSycophancyGate.learn_fallacies_from_text(text)
+            fallacy_audit = FailureGaslightSycophancyGate().audit_informal_fallacies(text)
+            result["learned_fallacies_added"] = learned_fallacies
+            result["fallacy_audit"] = fallacy_audit
+        except Exception:
+            pass
 
         # Map topological invariants to the 5 documented dimensions, respecting configurable thresholds
         dimension_gates = {

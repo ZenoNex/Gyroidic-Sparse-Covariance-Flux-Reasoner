@@ -149,7 +149,7 @@ def ensure_python_dependencies(req_file: str = "requirements.txt") -> bool:
 
     needs_sync = (curr_hash != last_hash)
     if not needs_sync:
-        for pkg in ["mpmath", "sympy", "torch", "scipy"]:
+        for pkg in ["mpmath", "sympy", "torch", "scipy", "fitz", "pypdf", "pdfplumber"]:
             try:
                 __import__(pkg)
             except ImportError:

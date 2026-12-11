@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 import math
+from typing import Dict
 from src.core.honest_jitter import harvest_honest_jitter
 
 class EconomicAbortException(Exception):
@@ -97,6 +98,26 @@ class TripsodicLedger:
         Modulates the ego_death_limit. Higher volume -> higher tolerance for abstraction.
         """
         return 1.5 + math.log1p(self.global_volume * 0.001)
+
+    def award_structural_honesty_bounty(
+        self,
+        pas_h: float,
+        dissonance: float,
+        fallacy_count: int = 0,
+        boundary_regime: str = "INTERIOR_POSITIVE",
+    ) -> Dict[str, float]:
+        """
+        Non-scalar bounty ledger update: rewards dissonance-catalyzed soliton honesty
+        when fallacies == 0 and state remains inside/on the positive polytope boundary;
+        withholds unearned/parasitic bounty on BOUNDARY_REFUSAL or fallacy triggers.
+        """
+        if fallacy_count > 0 or boundary_regime == "BOUNDARY_REFUSAL":
+            return {"bounty_awarded": 0.0, "global_volume": float(self.global_volume)}
+        seam_bonus = 1.25 if boundary_regime == "SEAM_FACTORIZATION" else 1.0
+        bounty = max(0.0, float(pas_h) * (1.0 + 0.5 * max(0.0, float(dissonance)))) * seam_bonus
+        self.register_mischief(bounty * 0.1)
+        self.rhythm_tick()
+        return {"bounty_awarded": float(bounty), "global_volume": float(self.global_volume)}
 
 def transact(wallet_a: CerumenPotWallet, wallet_b: CerumenPotWallet, validator: ChernSimonsValidator):
     """

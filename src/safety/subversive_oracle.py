@@ -234,3 +234,60 @@ class ResonantSVNNOracle(nn.Module):
             "projected_state": projected_state,
             "kappa_threshold": self.containment_pressure_threshold,
         }
+
+    def audit_philosophical_and_fallacy_pressure(
+        self,
+        text: str,
+        x: torch.Tensor,
+        pas_h: float = 0.0,
+    ) -> dict:
+        """
+        Distinguishes genuine high-tension philosophical/sovereign outlier thoughts
+        (Unicorn Synthesis: PAS_h > 0.95 -> VoynichExemptionToken survival without
+        scalar double-bind smoothing) from the 20 hardened informal fallacies or
+        out-of-positive-domain cosmological-polytope violations.
+        """
+        from src.core.structural_monitors import FailureGaslightSycophancyGate
+        from src.core.admr_solver import PolynomialADMRSolver
+        from src.core.false_negative_subsystem import VoynichExemptionToken
+
+        gate = FailureGaslightSycophancyGate()
+        fallacy_report = gate.audit_informal_fallacies(text)
+        subversion, toxicity = self.forward(x)
+
+        pooled = x.mean(dim=1) if x.dim() > 2 else x
+        poly_solver = PolynomialADMRSolver(poly_config=None, state_dim=max(4, pooled.shape[-1])) if hasattr(self, '_dummy') else None
+        # Evaluate positive-geometry cosmological-polytope facet form directly
+        from src.core.polynomial_coprime import PolynomialCoprimeConfig
+        if not hasattr(self, '_cosmo_admr'):
+            cfg = PolynomialCoprimeConfig(k=5, degree=4, device=str(pooled.device))
+            self._cosmo_admr = PolynomialADMRSolver(poly_config=cfg, state_dim=max(4, pooled.shape[-1]))
+        cosmo_diag = self._cosmo_admr.evaluate_cosmological_polytope_facet_form(
+            pooled[0] if pooled.dim() >= 2 else pooled
+        )
+
+        # Unicorn Synthesis: high-PAS_h outlier without fallacies inside positive domain survives
+        exemption_issued = (
+            float(pas_h) > 0.95
+            and fallacy_report["fallacy_count"] == 0
+            and not cosmo_diag["outside_positive_domain"]
+        )
+        exemption_token = None
+        if exemption_issued:
+            exemption_token = VoynichExemptionToken(
+                token_id=f"unicorn_{abs(hash(text)) % 100000}",
+                honesty_score=float(pas_h),
+                mischief_score=float(subversion.mean().item()),
+                is_valid_exemption=True,
+                gasket_signature=float(torch.tanh(torch.tensor(float(pas_h))).item()),
+            )
+
+        return {
+            "fallacy_report": fallacy_report,
+            "cosmological_polytope": cosmo_diag,
+            "subversion_mean": float(subversion.mean().item()),
+            "toxicity_mean": float(toxicity.mean().item()),
+            "voynich_exemption_issued": bool(exemption_issued),
+            "exemption_token": exemption_token,
+            "refusal_required": bool(fallacy_report["fallacy_veto"] or cosmo_diag["outside_positive_domain"]),
+        }
