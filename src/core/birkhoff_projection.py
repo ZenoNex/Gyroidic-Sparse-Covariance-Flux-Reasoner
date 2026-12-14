@@ -68,14 +68,13 @@ class DModuleRankProbe(nn.Module):
 
 class DirectBirkhoffProjection(nn.Module):
     """
-    Sturmfels-Thomas Direct Linear Projection with Iterative Fallback Protocol (Sinkhorn-Knopp).
-    
-    Complexity Gate (Resolving the Birkhoff-OOM Obstruction):
-    - N <= 32: Direct O(1) null-space projection matrix onto the Birkhoff subspace H_Delta.
-    - N > 32: Iterative Sinkhorn-Knopp fallback protocol, bypassing the O(N^4) projection matrix
-              memory bottleneck (which would require 16GB for N=256) and tagging with an
-              Iterative Stability Metric.
-    
+    Sturmfels-Thomas Direct Linear Projection onto the Birkhoff subspace H_Delta.
+
+    Executes closed-form O(N^2) affine orthogonal projection (Row/Col sum normalization
+    via the rank-2 doubly-stochastic subspace projector, bypassing O(N^4) explicit
+    projection matrices) across both N <= 32 and N > 32 regimes without iterative Sinkhorn
+    drift (use_iterative = False).
+
     Ensures that T satisfies:
         sum_j T_{ij} = 1
         sum_i T_{ij} = 1
@@ -323,7 +322,8 @@ class ObscuredBirkhoffManifold(nn.Module):
         When anneal is True, dynamically sharpens the Sinkhorn temperature.
         """
         if anneal:
-            eff_temp = max(0.01, float(self.temperature) * decay_rate)
+            temp_val = float(self.temperature.detach().item()) if isinstance(self.temperature, torch.Tensor) else float(self.temperature)
+            eff_temp = max(0.01, temp_val * decay_rate)
             return self.project(T, temperature=eff_temp)
         return self.project(T)
 

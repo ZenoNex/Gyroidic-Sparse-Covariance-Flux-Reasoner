@@ -26,12 +26,10 @@ import sys
 import os
 import argparse
 import json
-import requests
 import zipfile
 import tarfile
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional, Any, Union
-import torch
 import subprocess
 import time
 from urllib.parse import urlparse
@@ -49,8 +47,11 @@ examples_dir = os.path.join(current_dir, 'examples')
 if examples_dir not in sys.path:
     sys.path.insert(0, examples_dir)
 
-# Import our systems
-from dataset_ingestion_system import DatasetIngestionSystem, DatasetConfig, TrainingConfig
+# Lazy import helper: defer heavy torch/OpenCL/ingestor imports until command execution
+# so `--help` and `list-datasets` respond instantaneously.
+def _load_ingestion_types():
+    from dataset_ingestion_system import DatasetIngestionSystem, DatasetConfig, TrainingConfig
+    return DatasetIngestionSystem, DatasetConfig, TrainingConfig
 
 class DatasetCommandInterface:
     """
@@ -62,28 +63,48 @@ class DatasetCommandInterface:
     - Storage-optimized workflows for 100GB constraint
     - Anti-lobotomy compliant training
     """
-    
-    def __init__(self):
-        self.system = DatasetIngestionSystem()
+    _custom_presets: Dict[str, Dict[str, str]] = {}
+    _custom_source_handlers: Dict[str, Any] = {}
+
+    @classmethod
+    def register_dataset_preset(cls, name: str, source: str, path: str, dtype: str = 'text') -> None:
+        """Register a custom dataset preset dynamically for quick-start and full-pipeline."""
+        cls._custom_presets[name] = {'source': source, 'path': path, 'type': dtype}
+
+    @classmethod
+    def register_source_handler(cls, source_type: str, builder_fn: Any) -> None:
+        """Register a custom source config builder for full-pipeline."""
+        cls._custom_source_handlers[source_type] = builder_fn
+
+    def __init__(self, system: Optional[Any] = None):
+        self._system = system
         self.popular_datasets = {
-            # Text datasets
-            'imdb': {'source': 'huggingface', 'path': 'imdb', 'type': 'text'},
-            'squad': {'source': 'huggingface', 'path': 'squad', 'type': 'text'},
-            'wikitext': {'source': 'huggingface', 'path': 'wikitext-2-raw-v1', 'type': 'text'},
-            'openwebtext': {'source': 'huggingface', 'path': 'openwebtext', 'type': 'text'},
+            # Text datasets (canonical namespace/name HuggingFace Hub IDs)
+            'imdb': {'source': 'huggingface', 'path': 'stanfordnlp/imdb', 'type': 'text'},
+            'squad': {'source': 'huggingface', 'path': 'rajpurkar/squad', 'type': 'text'},
+            'wikitext': {'source': 'huggingface', 'path': 'Salesforce/wikitext:wikitext-2-raw-v1', 'type': 'text'},
+            'openwebtext': {'source': 'huggingface', 'path': 'Skylion007/openwebtext', 'type': 'text'},
             
             # Code datasets
             'codeparrot': {'source': 'huggingface', 'path': 'codeparrot/codeparrot-clean', 'type': 'text'},
-            'github_code': {'source': 'huggingface', 'path': 'github-code', 'type': 'text'},
+            'github_code': {'source': 'huggingface', 'path': 'codeparrot/github-code', 'type': 'text'},
             
             # Scientific datasets
-            'arxiv': {'source': 'huggingface', 'path': 'arxiv_dataset', 'type': 'text'},
-            'pubmed': {'source': 'huggingface', 'path': 'pubmed_qa', 'type': 'text'},
+            'arxiv': {'source': 'huggingface', 'path': 'ccdv/arxiv-summarization', 'type': 'text'},
+            'pubmed': {'source': 'huggingface', 'path': 'qiaojin/PubMedQA:pqa_labeled', 'type': 'text'},
             
             # Multimodal datasets
-            'coco': {'source': 'huggingface', 'path': 'coco', 'type': 'multimodal'},
-            'flickr30k': {'source': 'huggingface', 'path': 'flickr30k', 'type': 'multimodal'},
+            'coco': {'source': 'huggingface', 'path': 'detection-datasets/coco', 'type': 'multimodal'},
+            'flickr30k': {'source': 'huggingface', 'path': 'nlphuji/flickr30k', 'type': 'multimodal'},
         }
+        self.popular_datasets.update(self._custom_presets)
+
+    @property
+    def system(self):
+        if self._system is None:
+            DatasetIngestionSystem, _, _ = _load_ingestion_types()
+            self._system = DatasetIngestionSystem()
+        return self._system
         
         self.wikipedia_topics = {
             'physics': ['Quantum_mechanics', 'General_relativity', 'Thermodynamics', 'Statistical_mechanics', 'Particle_physics'],
@@ -103,6 +124,7 @@ class DatasetCommandInterface:
             print(f"Available datasets: {list(self.popular_datasets.keys())}")
             return False
         
+        _, DatasetConfig, TrainingConfig = _load_ingestion_types()
         dataset_info = self.popular_datasets[args.dataset]
         
         # Create dataset config
@@ -157,6 +179,7 @@ class DatasetCommandInterface:
         print(f"[DOCS] Adding Wikipedia Knowledge")
         print("=" * 40)
         
+        _, DatasetConfig, TrainingConfig = _load_ingestion_types()
         # Parse topics
         if args.topics in self.wikipedia_topics:
             # Use predefined topic collection
@@ -223,6 +246,7 @@ class DatasetCommandInterface:
         print(f" Training on Local Files")
         print("=" * 40)
         
+        _, DatasetConfig, TrainingConfig = _load_ingestion_types()
         local_path = Path(args.path)
         if not local_path.exists():
             print(f"[ERR] Path not found: {local_path}")
@@ -280,6 +304,7 @@ class DatasetCommandInterface:
         print(f" Full Gyroidic Pipeline")
         print("=" * 50)
 
+        _, DatasetConfig, TrainingConfig = _load_ingestion_types()
         # Validate argument combinations up front
         path_val = getattr(args, 'path', None)
         dataset_val = getattr(args, 'dataset', None)
@@ -291,6 +316,7 @@ class DatasetCommandInterface:
             return False
 
         # Determine dataset source
+        _, DatasetConfig, TrainingConfig = _load_ingestion_types()
         if args.source == 'huggingface' and args.dataset in self.popular_datasets:
             dataset_info = self.popular_datasets[args.dataset]
             config = DatasetConfig(
@@ -360,6 +386,8 @@ class DatasetCommandInterface:
                 temporal_associations=True,
                 manifold_aware=args.manifold_aware
             )
+        elif args.source in self._custom_source_handlers:
+            config = self._custom_source_handlers[args.source](args, DatasetConfig)
         else:
             print(f"[ERR] Invalid source/dataset combination")
             return False
@@ -455,24 +483,25 @@ class DatasetCommandInterface:
             print(f"   Data directory: {total_size / 1024 / 1024:.1f} MB")
             print(f"   Available: ~{100 * 1024 - total_size / 1024 / 1024:.1f} MB (assuming 100GB limit)")
         
-        # Check for existing datasets
-        if hasattr(self.system, 'datasets') and self.system.datasets:
-            print(f"\n[DOCS] Loaded Datasets:")
-            for name, dataset in self.system.datasets.items():
-                print(f"   {name}: {len(dataset)} samples")
+        if self._system is not None:
+            if hasattr(self._system, 'datasets') and self._system.datasets:
+                print(f"\n[DOCS] Loaded Datasets:")
+                for name, dataset in self._system.datasets.items():
+                    print(f"   {name}: {len(dataset) if hasattr(dataset, '__len__') else 'configured'}")
+            else:
+                print(f"\n[DOCS] No datasets loaded")
+            if hasattr(self._system, 'models') and self._system.models:
+                print(f"\n[BRAIN] Available Models:")
+                for name, model in self._system.models.items():
+                    param_count = sum(p.numel() for p in model.parameters())
+                    print(f"   {name}: {param_count:,} parameters")
+            else:
+                print(f"\n[BRAIN] No models created")
         else:
-            print(f"\n[DOCS] No datasets loaded")
+            print(f"\n[DOCS] Dataset system ready (lazy-loaded on training/ingestion)")
         
-        # Check for models
-        if hasattr(self.system, 'models') and self.system.models:
-            print(f"\n[BRAIN] Available Models:")
-            for name, model in self.system.models.items():
-                param_count = sum(p.numel() for p in model.parameters())
-                print(f"   {name}: {param_count:,} parameters")
-        else:
-            print(f"\n[BRAIN] No models created")
-        
-        from src.core import DEVICE
+        from src.core.device_utils import DEVICE
+        import torch
         # System health
         print(f"\n System Health:")
         print(f"   Device: {DEVICE}")

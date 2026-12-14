@@ -45,23 +45,54 @@ class SecureTokenManager:
         self.token_file = Path.home() / '.gyroidic_hf_token'
     
     def save_token(self, token: str, remember: bool = False):
-        """Save token securely."""
+        """Save token encrypted at rest with Option-D HKDF AES-256-GCM."""
         self.token = token
         if remember:
-            # Save encrypted or ask user to save manually
             try:
-                with open(self.token_file, 'w') as f:
-                    f.write(token)
-                os.chmod(self.token_file, 0o600)  # Read-only for owner
+                import base64
+                import json
+                import secrets
+                from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+                from src.safety.hardware_fingerprint import derive_node_subkey
+                from src.safety.pqc_crypto import DOMAIN_NODE_AUTH
+
+                aead_key = derive_node_subkey(DOMAIN_NODE_AUTH, length=32)
+                nonce = secrets.token_bytes(12)
+                ct = AESGCM(aead_key).encrypt(nonce, token.encode("utf-8"), b"gyroid/hf-token/v2")
+                envelope = {
+                    "schema": "gyroid-hf-token-aes256gcm-v2",
+                    "nonce_b64": base64.b64encode(nonce).decode("ascii"),
+                    "ct_b64": base64.b64encode(ct).decode("ascii"),
+                }
+                with open(self.token_file, 'w', encoding='utf-8') as f:
+                    json.dump(envelope, f)
+                os.chmod(self.token_file, 0o600)
             except Exception as e:
-                print(f"Could not save token: {e}")
+                print(f"Could not save encrypted token: {e}")
     
     def load_token(self):
-        """Load saved token if available."""
+        """Load saved AES-256-GCM encrypted token (upgrading legacy plaintext if encountered)."""
         try:
             if self.token_file.exists():
-                with open(self.token_file, 'r') as f:
-                    self.token = f.read().strip()
+                raw = self.token_file.read_text(encoding='utf-8').strip()
+                if not raw:
+                    return None
+                if raw.startswith("{"):
+                    import base64
+                    import json
+                    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+                    from src.safety.hardware_fingerprint import derive_node_subkey
+                    from src.safety.pqc_crypto import DOMAIN_NODE_AUTH
+
+                    env = json.loads(raw)
+                    aead_key = derive_node_subkey(DOMAIN_NODE_AUTH, length=32)
+                    nonce = base64.b64decode(env["nonce_b64"].encode("ascii"))
+                    ct = base64.b64decode(env["ct_b64"].encode("ascii"))
+                    self.token = AESGCM(aead_key).decrypt(nonce, ct, b"gyroid/hf-token/v2").decode("utf-8")
+                    return self.token
+                # Migrate legacy plaintext token file immediately into AES-256-GCM envelope
+                self.token = raw
+                self.save_token(raw, remember=True)
                 return self.token
         except Exception:
             pass
@@ -693,9 +724,10 @@ Affordance Gradient Statistics:
                 import torch
                 device = DEVICE
                 
-                checkpoint = torch.load(filename, map_location=device, weights_only=False)
+                from src.safety.pqc_crypto import TopologicalAntivirusScanner
+                checkpoint = TopologicalAntivirusScanner.safe_load_file(filename, map_location=device)
                 self.model = ConversationalTemporalModel(device=device)
-                self.model.load_state_dict(checkpoint['model_state_dict'])
+                self.model.load_state_dict(checkpoint['model_state_dict'], strict=False)
                 
                 messagebox.showinfo("Success", f"Model loaded from {filename}")
             except Exception as e:

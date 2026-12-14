@@ -3566,30 +3566,9 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
         """Handle GET requests."""
         parsed_path = urlparse(self.path)
         
-        # Delegate specific paths to DiegeticRequestHandler
-        if (
-            parsed_path.path in [
-                '/health', '/api/minecraft/scan', '/conversational-gui',
-                '/wikipedia-trainer', '/api/index_size', '/api/splats/scan',
-                '/api/fs/drives', '/api/security/creator_status', '/api/security/status',
-                '/api/tags', '/api/state', '/api/madoc/info', '/benchmark_dashboard.html',
-                '/api/affordances', '/api/bulletin_board', '/api/progress',
-                '/api/hardware', '/api/gpus', '/api/scheduler', '/api/memory_systems',
-                '/api/compute/feelers', '/api/affordance/feelers',
-                '/mindmap', '/generative-mind-map', '/api/mindmap',
-                '/api/mindmap-data', '/api/mindmap-expand'
-            ]
-            or parsed_path.path.startswith('/api/freenet/')
-            or parsed_path.path.startswith('/api/bonfire/')
-            or parsed_path.path.startswith('/api/viewer/')
-            or parsed_path.path.startswith('/api/madoc/')
-            or parsed_path.path.startswith('/api/benchmark/')
-            or (
-                parsed_path.path.startswith('/api/voxelboxter/')
-                and parsed_path.path != '/api/voxelboxter/proxy_status'
-            )
-        ):
-            from src.ui.diegetic_backend import RequestHandler as DiegeticRequestHandler
+        # Delegate specific paths to DiegeticRequestHandler via its declarative contract
+        from src.ui.diegetic_backend import RequestHandler as DiegeticRequestHandler
+        if DiegeticRequestHandler.can_delegate_get(parsed_path.path):
             DiegeticRequestHandler.do_GET(self)
             return
             
@@ -3605,72 +3584,12 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
             if AI_SYSTEM and AI_SYSTEM.graph_manager:
                 try:
                     from urllib.parse import parse_qs
+                    from src.topology.embedding_graph import resolve_http_graph_request
                     query = parse_qs(parsed_path.query)
-                    try:
-                        limit = int(query.get('limit', [1500])[0])
-                    except (ValueError, TypeError, IndexError):
-                        limit = 1500
-                    force_reload = query.get('force', ['false'])[0].lower() in ('true', '1')
-                    is_procedural = query.get('procedural', ['false'])[0].lower() in ('true', '1')
-                    gm = AI_SYSTEM.graph_manager
-                    current_node_count = len(getattr(gm, 'nodes', []))
-                    last_scan_lim = int(getattr(gm, '_last_scan_limit', 0) or 0)
-                    snapshot_exhausted = bool(getattr(gm, '_snapshot_exhausted', False))
-                    load_lock = getattr(gm, '_load_lock', None)
-                    lock_busy = bool(load_lock is not None and load_lock.locked())
-                    has_sufficient = (current_node_count > 0) and (
-                        is_procedural or last_scan_lim >= limit or current_node_count >= min(limit, 1500) or snapshot_exhausted
-                    )
-                    if (force_reload or not has_sufficient) and not (lock_busy and current_node_count > 0):
-                        boot_limit = min(limit, 400) if (is_procedural and not force_reload and current_node_count == 0) else limit
-                        boot_scan = min(max(300, (boot_limit * 2) if boot_limit else 800), 800 if (is_procedural and not force_reload) else 4000)
-                        gm.load_fossils(
-                            limit=boot_limit,
-                            scan_limit=boot_scan,
-                            use_snapshot=not force_reload,
-                        )
-                        gm._snapshot_exhausted = True
-                    elif is_procedural and not force_reload and current_node_count < min(limit, 1500) and not snapshot_exhausted and not getattr(gm, '_bg_expanding', False) and not lock_busy:
-                        import threading
-                        gm._bg_expanding = True
-                        def _bg_expand_hb(target_gm=gm, target_lim=min(limit, 1500)):
-                            try:
-                                target_gm.load_fossils(limit=target_lim, scan_limit=min(target_lim * 2, 3000), use_snapshot=True)
-                                target_gm._snapshot_exhausted = True
-                            except Exception:
-                                pass
-                            finally:
-                                target_gm._bg_expanding = False
-                        threading.Thread(target=_bg_expand_hb, daemon=True).start()
-                    if is_procedural and hasattr(gm, 'query_procedural_graph'):
-                        cx = float(query.get('cam_x', [0.0])[0])
-                        cy = float(query.get('cam_y', [0.0])[0])
-                        cz = float(query.get('cam_z', [800.0])[0])
-                        gx = float(query.get('gaze_x', [0.0])[0])
-                        gy = float(query.get('gaze_y', [0.0])[0])
-                        gz = float(query.get('gaze_z', [-1.0])[0])
-                        dist = float(query.get('dist', [1200.0])[0])
-                        fov = float(query.get('fov', [90.0])[0])
-                        shear_on = query.get('shear', ['true'])[0].lower() in ('true', '1')
-                        occl_on = query.get('occlusion', ['true'])[0].lower() in ('true', '1')
-                        graph_data = gm.query_procedural_graph(
-                            camera_pos=(cx, cy, cz),
-                            gaze_dir=(gx, gy, gz),
-                            fov_deg=fov,
-                            render_distance=dist,
-                            enable_shear_corridor=shear_on,
-                            enable_occlusion_culling=occl_on,
-                            max_nodes=limit or 2500
-                        )
-                    else:
-                        graph_data = json.loads(gm.export_graph_json())
                     f_inst = getattr(AI_SYSTEM, 'fossilizer', None)
                     if f_inst is None and getattr(AI_SYSTEM, 'engine', None) is not None:
                         f_inst = getattr(AI_SYSTEM.engine, 'fossilizer', None)
-                    graph_data["total_index"] = len(getattr(f_inst, 'fossil_index', {})) if f_inst else len(getattr(gm, 'nodes', []))
-                    graph_data["storage_profile"] = gm._get_storage_profile() if hasattr(gm, '_get_storage_profile') else {}
-                    graph_data["cached"] = not force_reload
-                    graph_data["procedural_mode"] = is_procedural
+                    graph_data = resolve_http_graph_request(AI_SYSTEM.graph_manager, query, fossilizer=f_inst)
                     self._send_json(graph_data)
                 except Exception as e:
                     self._send_json({'nodes': [], 'links': [], 'error': str(e)})
@@ -3901,27 +3820,9 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
         """Handle POST requests."""
         parsed_path = urlparse(self.path)
         
-        # Delegate specific paths to DiegeticRequestHandler
-        if (
-            parsed_path.path in [
-                '/api/minecraft/ingest', '/wikipedia-extract', '/api/test_resonance_link',
-                '/api/tabby_complete', '/api/tabby_generate_training', '/api/run_sim',
-                '/api/analyze_sim', '/api/fs/drives', '/api/security/creator_login',
-                '/api/splats/ingest', '/api/convert_topology', '/api/rss/feeds', '/api/rss/ingest'
-            ]
-            or parsed_path.path.startswith('/api/fs/')
-            or parsed_path.path.startswith('/api/bonfire/')
-            or parsed_path.path.startswith('/api/freenet/')
-            or parsed_path.path.startswith('/api/viewer/')
-            or parsed_path.path.startswith('/api/madoc/')
-            or parsed_path.path.startswith('/api/benchmark/')
-            or parsed_path.path.startswith('/api/voxelboxter/')
-            or parsed_path.path.startswith('/api/crawlers/')
-            or parsed_path.path.startswith('/api/concept/')
-            or parsed_path.path.startswith('/api/curvature/')
-            or parsed_path.path.startswith('/api/trajectory/')
-        ):
-            from src.ui.diegetic_backend import RequestHandler as DiegeticRequestHandler
+        # Delegate specific paths to DiegeticRequestHandler via its declarative contract
+        from src.ui.diegetic_backend import RequestHandler as DiegeticRequestHandler
+        if DiegeticRequestHandler.can_delegate_post(parsed_path.path):
             DiegeticRequestHandler.do_POST(self)
             return
             
@@ -4074,9 +3975,6 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
                 self.wfile.write(b"Error: UI files not found.")
         except Exception as e:
             print(f"[FAIL] Error serving interface on port {port}: {e}")
-            self.send_response(500)
-            self.end_headers()
-            self.wfile.write(f"Error loading UI: {e}".encode())
             self.send_error(500, f"Error serving interface: {e}")
     
     def _get_fallback_terminal_html(self):

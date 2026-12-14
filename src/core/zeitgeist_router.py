@@ -1138,6 +1138,7 @@ class ZeitgeistRouter(nn.Module):
         d = {
             # Core state
             'mode': mode,
+            'nav_mode': {'interior': 'SLERP', 'grazing': 'SLERP', 'switching': 'LERP'}.get(mode, 'VOID'),
             'prev_alpha_diag': torch.diagonal(prev_state.alpha_tensor).long().tolist(),
             'new_alpha_diag': torch.diagonal(new_state.alpha_tensor).long().tolist(),
             'prev_crt_index': prev_state.crt_index,

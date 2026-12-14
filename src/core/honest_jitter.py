@@ -16,6 +16,7 @@ from src.core.device_utils import DEVICE
 _HONEST_JITTER_CACHE = {}
 _LAST_HARVEST_TIME = 0
 _HARVEST_COOLDOWN = 0.05 # 50ms cooldown between DRAM friction harvests
+_WEYL_HIT_STEP = 0
 
 try:
     import mpmath
@@ -113,7 +114,7 @@ def harvest_honest_jitter(shape: torch.Size, device: torch.device = None, scaled
     Returns:
         A tensor of 'Honest Jitter' grounded in physical substrate friction.
     """
-    global _LAST_HARVEST_TIME, _AGENT_SMITH_ENGINE, _DUMMY_BUFFER_A, _DUMMY_BUFFER_B
+    global _LAST_HARVEST_TIME, _AGENT_SMITH_ENGINE, _DUMMY_BUFFER_A, _DUMMY_BUFFER_B, _WEYL_HIT_STEP
     
     target_device = torch.device(device) if device is not None else DEVICE
     
@@ -121,10 +122,18 @@ def harvest_honest_jitter(shape: torch.Size, device: torch.device = None, scaled
     if _AGENT_SMITH_ENGINE is None or _AGENT_SMITH_ENGINE.target_device != target_device:
         _AGENT_SMITH_ENGINE = AgentSmithEngine(device=target_device)
     
-    # Check cache first for standard shapes if we are in a tight loop
+    # Check cache first for standard shapes if we are in a tight loop,
+    # advancing a deterministic float64 Weyl offset so tight-loop callers get distinct samples.
     now = time.time()
     if shape in _HONEST_JITTER_CACHE and (now - _LAST_HARVEST_TIME) < _HARVEST_COOLDOWN:
-        return _HONEST_JITTER_CACHE[shape].clone().to(target_device)
+        _WEYL_HIT_STEP += 1
+        base = _HONEST_JITTER_CACHE[shape].clone().to(target_device)
+        phase = ((_WEYL_HIT_STEP * PHI_INV_HP) % 1.0) * 2.0
+        if scaled:
+            # base in [-0.01, 0.01] -> wrap inside [-0.01, 0.01]
+            u = ((base / 0.01) + 1.0 + phase) % 2.0 - 1.0
+            return (u * 0.01).to(base.dtype)
+        return ((base + 1.0 + phase) % 2.0 - 1.0).to(base.dtype)
     
     # --- PHYSICAL HARVESTING ---
     if (now - _LAST_HARVEST_TIME) >= _HARVEST_COOLDOWN:

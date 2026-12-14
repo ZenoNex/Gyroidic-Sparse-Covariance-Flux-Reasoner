@@ -235,11 +235,11 @@ This continuous density equation of state is strictly decoupled from the discret
 
 Direct linear projection onto the Birkhoff polytope requires an $O(N^4)$ projection matrix $\mathbf{P} \in \mathbb{R}^{N^2 \times N^2}$. For manifold dimensions $N > 32$, this results in exponential memory demand (e.g., 16GB for $N=256$), causing systemic OOM failures on standard CPU allocators.
 
-### 2. Iterative Fallback Protocol (Sinkhorn-Knopp)
+### 2. Closed-Form Affine Projection & Iterative Sinkhorn-Knopp
 
-To maintain structural integrity at high dimensions without computational collapse, the reasoner implements a **Complexity Gate**:
-- **$N \le 32$**: Direct $O(1)$ Sturmfels-Thomas projection for maximum theoretical precision.
-- **$N > 32$**: Iterative Sinkhorn-Knopp fallback. While slower per iteration, it bypasses the $O(N^4)$ memory bottleneck, preserving the doubly-stochastic invariant within a fixed memory envelope.
+To maintain structural integrity at high dimensions without $O(N^4)$ memory collapse, the reasoner implements:
+- **Closed-Form $O(N^2)$ Affine Projection (`DirectBirkhoffProjection`)**: Projects directly onto the doubly-stochastic affine subspace without constructing the $N^2 \times N^2$ matrix (`use_iterative = False`).
+- **Iterative Sinkhorn-Knopp (`ObscuredBirkhoffManifold` / `sinkhorn_knopp`)**: Iterative log-space normalization used when non-negativity + temperature sharpening are required.
 
 ### 3. Stability-Aware Fossilization
 
@@ -437,7 +437,7 @@ running for tens of millions of steps before halting. Standard deep learning arc
 - **Type-Level Anti-Scalarization:** [`StructuralPressure`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/pressure_typing.py#L14) raises a `ValueError` or `TypeError` if cross-domain pressures are directly summed or compared, enforcing non-teleological domain isolation at the language type level.
 
 ### 5. Reconciled Code & Documentation Disconnects
-- **Chebyshev Basis Consolidation:** Hand-rolled loops across ingestion modules delegate to the canonical [`PolynomialBasis`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/polynomial_scaffold.py) while preserving Meliponini cerumen pot boundary isolation.
+- **Chebyshev Basis Consolidation:** Hand-rolled loops across ingestion modules delegate to the canonical [`PolynomialBasis`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/polynomial_coprime.py) while preserving Meliponini cerumen pot boundary isolation.
 - **Phase-Modulated Autoregression:** Next-character teacher forcing in [`DiegeticPhysicsEngine`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/diegetic_backend.py#L1351) is modulated by the Phase Alignment Score:
   $$\lambda_{\text{forcing}} = 0.1 \cdot \max(0.0, 1.0 - \text{PAS}_{\text{step}})$$
   Dropping to zero when topological phase alignment converges ($\text{PAS}_h \to 1.0$).

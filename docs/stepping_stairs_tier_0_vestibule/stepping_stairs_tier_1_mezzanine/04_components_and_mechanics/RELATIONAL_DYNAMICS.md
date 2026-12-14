@@ -6,9 +6,9 @@
 
 ## 1. SituationalBatchSampler
 
-**Source**: [`src/core/situational_batching.py`](../../../../src/core/situational_batching.py) (154 lines)
+**Source**: [`src/core/situational_batching.py`](../../../../src/core/situational_batching.py) (222 lines)
 
-Replaces i.i.d. sampling with **relational entanglement-based** batching. Indices are grouped by their historical interaction "scars."
+Replaces i.i.d. sampling with **relational entanglement-based** batching gated by `ComputeAffordanceType.COMPUTE_BATCH`, `harvest_honest_jitter`, `CerumenPotIsolation`, and Martinova bounded correlation (`[-0.7, 0.7]`). Indices are grouped by their historical interaction "scars."
 
 ### Matrices
 
@@ -76,4 +76,4 @@ $$V(x_i) = \sum_j \alpha \cdot R_{ij} \cdot \|\Phi_j - \Phi_i\|^2 + \beta \cdot 
 - **Hybrid Backend -> Diegetic Engine (`hybrid_backend.py`, `src/ui/diegetic_backend.py`)**: `HybridAI` derives real outer-product hidden-state adjacency and pull-force defects (no identity/zero mocks) and mirrors `self.ley_line_tracker.V` into `DiegeticPhysicsEngine.ley_line_tracker`.
 - **Mimicry & Local Parameter Neighborhoods**: `_train_mimicry`, `_train_mimicry_step`, `KAGHBlock.adapt_online`, and `CALM.adapt` query `LeyLineTracker.compute_local_neighborhood_signal` alongside `ModularVirtualizationLayer.repunit_crt_sparse_probe` (RNS modular arithmetic VM parity) so local parameter updates remain phase-locked to global resonance streamlines.
 
-**Connection**: Ley lines are the discrete approximation of the continuous streamline formalism from [MATHEMATICAL_DETAILS.md §27](../../02_math_physics_topology/MATHEMATICAL_DETAILS.md).
+**Connection**: Ley lines are the discrete approximation of the continuous streamline formalism from [MATHEMATICAL_DETAILS.md §35.4](../../02_math_physics_topology/MATHEMATICAL_DETAILS.md).

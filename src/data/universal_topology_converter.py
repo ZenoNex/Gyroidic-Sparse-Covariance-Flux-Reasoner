@@ -32,6 +32,15 @@ class UniversalTopologyConverter:
     while avoiding copyright infringement via non-obstructive embeddings.
     """
 
+    _EXTENSION_HANDLERS: Dict[str, Any] = {}
+
+    @classmethod
+    def register_extension_handler(cls, extensions: List[str], handler_fn: Any) -> None:
+        """Register a custom artifact handler fn(converter, filepath, ext, die_metadata) for file extensions."""
+        for ext in extensions:
+            norm = ext.lower() if ext.startswith('.') else f".{ext.lower()}"
+            cls._EXTENSION_HANDLERS[norm] = handler_fn
+
     def __init__(self, target_dim: int = 768, num_moduli: int = 5):
         self.target_dim = target_dim
         self.num_moduli = num_moduli
@@ -78,6 +87,15 @@ class UniversalTopologyConverter:
                     "public_domain_tags": [],
                 }
         
+        # Custom registered extension handlers take priority before built-in media/byte fallbacks
+        if ext in self._EXTENSION_HANDLERS:
+            custom_res = self._EXTENSION_HANDLERS[ext](self, filepath, ext, die_metadata)
+            if isinstance(custom_res, dict):
+                if silicon_die_compliance is not None and "silicon_die_compliance" not in custom_res:
+                    custom_res["silicon_die_compliance"] = silicon_die_compliance
+                    custom_res["public_domain_tags"] = silicon_die_compliance.get("public_domain_tags", [])
+                return custom_res
+
         # Media Delegation (VideoDyadParser for video bitstreams + IVSTEncoder)
         if ext in ['.mp4', '.mkv', '.avi']:
             try:
@@ -376,9 +394,10 @@ class UniversalTopologyConverter:
             curr += rev
             digit_stream.extend([int(c) for c in str(curr)])
             
+        dynamic_primes = [int(p.item()) for p in get_prime_ladder(6)]
         sieve_res = self.prime_stride_ufsc_sieve(
             torch.tensor(digit_stream, dtype=torch.float32),
-            candidate_primes=[17, 31, 61, 89, 127, 197]
+            candidate_primes=dynamic_primes
         )
         return {
             "seed": seed,

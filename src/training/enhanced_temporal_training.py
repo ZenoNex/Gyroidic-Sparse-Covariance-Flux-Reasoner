@@ -469,12 +469,25 @@ class NonLobotomyTemporalTrainer:
     
     def _update_trust_evolutionary(self, association_accuracy: float, coherence: float):
         performance = 0.7 * association_accuracy + 0.3 * coherence
-        if performance > self.survivorship_threshold:
-            trust_delta = self.evolution_rate * (performance - self.survivorship_threshold)
-            self.model.trust_scalars += trust_delta
+        base_delta = self.evolution_rate * (performance - self.survivorship_threshold)
+        # Differentiate trust updates per functional using each functional's local pressure stability
+        # so trust_scalars can specialize rather than decaying uniformly.
+        k_count = self.model.trust_scalars.numel()
+        per_k_weights = torch.ones(k_count, device=self.model.trust_scalars.device, dtype=self.model.trust_scalars.dtype)
+        pressures = getattr(self.model, "_pressure_history", {})
+        for k in range(k_count):
+            hist = pressures.get(k, [])
+            if hist:
+                recent_p = float(hist[-1])
+                # Lower local pressure (higher stability) amplifies positive survivorship / cushions decay
+                stability = 1.0 / (1.0 + max(0.0, recent_p))
+                per_k_weights[k] = 0.75 + 0.5 * stability
+        if base_delta >= 0.0:
+            self.model.trust_scalars += base_delta * per_k_weights
         else:
-            trust_delta = self.evolution_rate * (performance - self.survivorship_threshold)
-            self.model.trust_scalars += trust_delta
+            # Higher-stability functionals decay slower than volatile ones
+            inv_weights = 2.0 - per_k_weights
+            self.model.trust_scalars += base_delta * inv_weights
         self.model.trust_scalars.clamp_(0.0, 1.0)
     
     def train_epoch(self, num_batches: int = 30) -> Dict[str, float]:

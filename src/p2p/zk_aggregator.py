@@ -62,19 +62,33 @@ class ZKAggregator:
         }
 
     def verify_proof(self, invariant_name: str, proof_data: dict) -> bool:
-        """Verify a STARK-SHA3-256-COMMIT proof bundle cleanly."""
+        """Verify a STARK-SHA3-256-COMMIT proof bundle cleanly (rejects non-STARK / Shor-broken protocols)."""
+        if not isinstance(proof_data, dict):
+            return False
         public_signals = proof_data.get("publicSignals", [])
         proof = proof_data.get("proof", {})
-        if not public_signals or public_signals[0] != "1":
+        if not isinstance(proof, dict) or not public_signals or public_signals[0] != "1":
             logger.warning(f"[ZKAggregator] Proof verification failed for {invariant_name}")
             return False
-        if proof.get("protocol") == "STARK-SHA3-256-COMMIT":
-            commit = str(proof.get("witness_commitment", ""))
-            nonce = str(proof.get("blinding_nonce", ""))
-            if len(commit) != 64 or len(nonce) < 64:
-                return False
-            if len(public_signals) > 1 and public_signals[1] != commit:
-                return False
+        if proof.get("protocol") != "STARK-SHA3-256-COMMIT":
+            logger.warning(
+                f"[ZKAggregator] Rejected non-PQ or deprecated proof protocol '{proof.get('protocol')}' for {invariant_name}"
+            )
+            try:
+                from src.safety.pqc_crypto import CryptographicCircuitBreaker
+                CryptographicCircuitBreaker.get_instance().record_anomaly(
+                    "zk_deprecated_or_forged_protocol",
+                    detail=f"{invariant_name}:{proof.get('protocol')}",
+                )
+            except Exception:
+                pass
+            return False
+        commit = str(proof.get("witness_commitment", ""))
+        nonce = str(proof.get("blinding_nonce", ""))
+        if len(commit) != 64 or len(nonce) < 64:
+            return False
+        if len(public_signals) < 2 or public_signals[1] != commit:
+            return False
 
         logger.debug(f"[ZKAggregator] Proof verified successfully for {invariant_name}")
         return True

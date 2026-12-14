@@ -258,14 +258,42 @@ class FreenetClient:
         self.thread = None
         self.client_id = f"client_{uuid.uuid4().hex[:12]}"
         self.defense = RoguePredictorDefense()
+        self.require_pqc_signatures: bool = True
         self._last_log_time = 0.0
         try:
-            from src.safety.pqc_crypto import HybridPQCKEM, PQCSignatureIdentity
+            from src.safety.pqc_crypto import (
+                CryptographicCircuitBreaker,
+                HybridPQCKEM,
+                PeerPQCRegistry,
+                PQCSignatureIdentity,
+            )
             self.pqc_kem = HybridPQCKEM()
             self.pqc_signer = PQCSignatureIdentity()
+            self.peer_registry = PeerPQCRegistry()
+            self.circuit_breaker = CryptographicCircuitBreaker.get_instance()
+            self.circuit_breaker.register_shutdown_hook(self.stop)
         except Exception:
             self.pqc_kem = None
             self.pqc_signer = None
+            self.peer_registry = None
+            self.circuit_breaker = None
+
+    def build_pqc_handshake_packet(self) -> Dict[str, Any]:
+        """Constructs an ML-DSA-65 signed hybrid X25519+ML-KEM-768 peer identity announcement."""
+        body = {
+            "type": "pqc_handshake",
+            "client_id": self.client_id,
+            "kem_bundle": self.pqc_kem.export_public_bundle() if self.pqc_kem is not None else {},
+            "mldsa65_pub_b64": self.pqc_signer.export_public_key_b64() if self.pqc_signer is not None else "",
+        }
+        if self.pqc_signer is not None:
+            body["pqc_signature"] = self.pqc_signer.sign_json({
+                "type": "pqc_handshake",
+                "client_id": body["client_id"],
+                "kem_bundle": body["kem_bundle"],
+                "mldsa65_pub_b64": body["mldsa65_pub_b64"],
+            })
+        return body
 
     async def _connect_and_listen(self):
         is_loopback = any(h in self.uri for h in ("127.0.0.1", "localhost", "::1"))
@@ -275,8 +303,12 @@ class FreenetClient:
         while self.running:
             try:
                 async with websockets.connect(self.uri, **connect_kwargs) as ws:
+                    if self.circuit_breaker is not None and self.circuit_breaker.is_airgapped:
+                        break
                     self.ws = ws
                     logger.debug(f"[FREENET] Connected to local daemon at {self.uri}")
+                    if self.pqc_signer is not None and self.pqc_kem is not None:
+                        await ws.send(json.dumps(self.build_pqc_handshake_packet(), sort_keys=True, separators=(',', ':')))
                     while self.running:
                         try:
                             message = await asyncio.wait_for(ws.recv(), timeout=1.0)
@@ -300,18 +332,96 @@ class FreenetClient:
 
     def _handle_message(self, message: str):
         try:
+            if self.circuit_breaker is not None and self.circuit_breaker.is_airgapped:
+                return
             data = json.loads(message)
+            if not isinstance(data, dict):
+                return
+
+            # 0. Reject NIST P-256 / classical downgrade cipher suites
+            from src.safety.pqc_crypto import ClassicalCryptoDeprecationGuard, PQCSignatureIdentity
+            suite_audit = ClassicalCryptoDeprecationGuard.audit_payload(data)
+            if not suite_audit["admissible"]:
+                logger.warning(f"[FREENET] Blocked deprecated classical/P-256 frame: {suite_audit['violations']}")
+                if self.circuit_breaker is not None:
+                    self.circuit_breaker.record_anomaly("p256_or_classical_downgrade", detail=str(suite_audit["violations"]))
+                return
+
+            state_obj = data.get("state")
+            peer_id = str(
+                data.get("client_id")
+                or (state_obj.get("peer_id") if isinstance(state_obj, dict) else "")
+                or "local_daemon"
+            )
+            contract_id = data.get("contract_id") or data.get("key") or "open_request"
+            is_rogue, rogue_reason = self.defense.record_and_audit_peer(peer_id, str(contract_id), 0.0)
+            if is_rogue:
+                if self.circuit_breaker is not None:
+                    self.circuit_breaker.record_anomaly("rogue_predictor_probe", detail=f"{peer_id}:{rogue_reason}")
+                return
+
+            # 0b. Mutual PQC Handshake pinning (X25519+ML-KEM-768 + ML-DSA-65)
+            if data.get("type") == "pqc_handshake":
+                sig = data.get("pqc_signature")
+                signed_hs = {
+                    "type": "pqc_handshake",
+                    "client_id": data.get("client_id"),
+                    "kem_bundle": data.get("kem_bundle"),
+                    "mldsa65_pub_b64": data.get("mldsa65_pub_b64"),
+                }
+                if not isinstance(sig, dict) or not PQCSignatureIdentity.verify_json(signed_hs, sig):
+                    if self.circuit_breaker is not None:
+                        self.circuit_breaker.record_anomaly("invalid_pqc_handshake", detail=peer_id)
+                    return
+                if self.peer_registry is not None:
+                    ok_pin, pin_reason = self.peer_registry.register_or_verify_peer(
+                        peer_id,
+                        str(data.get("mldsa65_pub_b64", "")),
+                        kem_bundle=data.get("kem_bundle") if isinstance(data.get("kem_bundle"), dict) else None,
+                    )
+                    if not ok_pin and self.circuit_breaker is not None:
+                        self.circuit_breaker.record_anomaly("peer_key_pin_mismatch", detail=f"{peer_id}:{pin_reason}")
+                return
+
+            # 0c. Verify ML-DSA-65 frame signature & TOFU key pin on contract updates
+            if data.get("type") == "update":
+                sig = data.get("pqc_signature")
+                if sig is not None:
+                    expected_obj = {"contract_id": contract_id, "payload_id": data.get("payload_id")}
+                    if not isinstance(sig, dict) or not PQCSignatureIdentity.verify_json(expected_obj, sig):
+                        logger.warning(f"[FREENET] Dropped frame with invalid ML-DSA-65 signature from {peer_id}")
+                        if self.circuit_breaker is not None:
+                            self.circuit_breaker.record_anomaly("invalid_mldsa65_frame_sig", detail=peer_id)
+                        return
+                    if self.peer_registry is not None and peer_id != "local_daemon":
+                        ok_pin, pin_reason = self.peer_registry.register_or_verify_peer(
+                            peer_id, str(sig.get("public_key_b64", ""))
+                        )
+                        if not ok_pin:
+                            logger.warning(f"[FREENET] Dropped frame with spoofed peer_id {peer_id}: {pin_reason}")
+                            if self.circuit_breaker is not None:
+                                self.circuit_breaker.record_anomaly("peer_key_pin_mismatch", detail=f"{peer_id}:{pin_reason}")
+                            return
+                elif self.require_pqc_signatures and self.pqc_signer is not None:
+                    logger.warning(f"[FREENET] Dropped unsigned contract update on {contract_id} from {peer_id}")
+                    if self.circuit_breaker is not None:
+                        self.circuit_breaker.record_anomaly("unsigned_p2p_update", detail=f"{contract_id}:{peer_id}")
+                    return
+
+            # Unseal hybrid X25519+ML-KEM-768 encrypted state if sealed
+            if isinstance(state_obj, dict) and "pqc_envelope" in state_obj and "pqc_signature" in state_obj:
+                state_obj = self.open_pqc_envelope(state_obj)
+
             # 1. Resolve OpenRequest callback if request_id matches
             req_id = data.get("request_id")
             if req_id and req_id in self.pending_open_requests:
                 cb = self.pending_open_requests.pop(req_id)
-                res = data.get("result") or data.get("state") or data
+                res = data.get("result") or state_obj or data
                 cb(res)
 
             # 2. Resolve contract_id / contract key subscriptions
-            contract_id = data.get("contract_id") or data.get("key")
             if contract_id and contract_id in self.subscriptions:
-                self.subscriptions[contract_id](data.get("state"))
+                self.subscriptions[contract_id](state_obj)
         except Exception as e:
             logger.error(f"[FREENET] Error parsing message: {e}")
 
@@ -397,11 +507,14 @@ class FreenetClient:
 
     def publish(self, contract_id: str, state: Dict[str, Any]):
         """Publish a PQC-authenticated state update to the network."""
+        if self.circuit_breaker is not None and self.circuit_breaker.is_airgapped:
+            return
         if self.ws and self.loop:
             serialized_state = json.dumps(state, sort_keys=True, separators=(',', ':'))
             deterministic_id = hashlib.sha3_256(serialized_state.encode('utf-8')).hexdigest()
             payload = {
                 "type": "update",
+                "client_id": self.client_id,
                 "contract_id": contract_id,
                 "state": state,
                 "payload_id": deterministic_id,
@@ -484,9 +597,11 @@ class FreenetClient:
         return self.defense.record_and_audit_peer(peer_id, contract_key, latency_ms)
 
     def get_security_telemetry(self) -> Dict[str, Any]:
-        """Returns Rogue Predictor defense and OpenRequest metrics."""
+        """Returns Rogue Predictor defense, PQC peer pinning, and circuit-breaker metrics."""
         telem = self.defense.get_telemetry()
         telem["active_open_requests"] = len(self.pending_open_requests)
         telem["cached_open_requests"] = len(self.cached_open_requests)
         telem["ws_connected"] = bool(self.ws is not None)
+        telem["pinned_pqc_peers"] = self.peer_registry.pinned_count() if self.peer_registry is not None else 0
+        telem["circuit_breaker"] = self.circuit_breaker.get_status() if self.circuit_breaker is not None else {}
         return telem

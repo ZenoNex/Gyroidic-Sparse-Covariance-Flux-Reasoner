@@ -2879,6 +2879,24 @@ Anchored to Jesper Carlstrom (*Wheels -- On Division by Zero*, 2004; [`docs/How 
    $$V_G(z) = -\delta_{\text{floor}} z - \frac{\kappa_{\text{roll}}}{3}(z - c_*)^3, \qquad \frac{dV_G}{dz} = -\delta_{\text{floor}} - \kappa_{\text{roll}}(z - c_*)^2 \le -\delta_{\text{floor}} < 0$$
    guarantees $S=1, U=1$ downhill rolling with controlled slow-roll dwell at $z \approx c_*$ and zero spurious local traps (`compute_noperthedron_tunnel_certificate`, `compute_rupert_passage_matrix`, `evaluate_gomboc_monostatic_potential` in `src/core/invariants.py`).
 
+### 67.15 Post-Quantum Cryptographic Perimeter, NIST P-256 Deprecation Tripwire, Topological Antivirus Opcode Firewall, & Air-Gap Chebyshev Circuit-Breaker
+Anchored to [`src/safety/pqc_crypto.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/safety/pqc_crypto.py), [`src/safety/esoteric_elliptic_crypto.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/safety/esoteric_elliptic_crypto.py), [`src/p2p/freenet_ws_client.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/p2p/freenet_ws_client.py), [`src/p2p/bonfire_consensus.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/p2p/bonfire_consensus.py), and [`src/p2p/zk_aggregator.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/p2p/zk_aggregator.py):
+
+1. **Hybrid Module-Lattice KEM & Signatures with Explicit NIST P-256 Rejection**:
+   - All P2P and Shamir $\mathbb{F}_{M_{521}}$ envelopes derive authenticated AEAD session keys from the hybrid concatenation of ephemeral `X25519` ECDH and FIPS 203 `ML-KEM-768` shared secrets:
+     $$K_{\text{AEAD}} = \operatorname{HKDF-SHA3-512}\!\left(\text{IKM} = \text{ss}_{\text{X25519}} \,\|\, \text{ss}_{\text{ML-KEM-768}},\; \text{salt} = \operatorname{SHA3-256}(\text{AAD})\right)$$
+     paired with FIPS 204 `ML-DSA-65` canonical JSON signatures over `SHA3-512` digests and TOFU peer public-key pinning (`PeerPQCRegistry`).
+   - `ClassicalCryptoDeprecationGuard` enforces a hard algebraic tripwire rejecting classical NIST P-256 (`secp256r1` / `prime256v1` / `ES256`), classical `ECDSA`/`RSA`, Shor-vulnerable `bn128` Groth16 pairings, and standalone non-hybrid `X25519`/`Ed25519`, while `SEAModuliGuard` rejects supersingular ($t \equiv 0 \pmod p$) and Smart-anomalous ($t = 1$) Frobenius traces on internal algebraic curves.
+2. **Pre-Deserialization Topological Antivirus Firewall & Zero-Lobotomy Quarantine**:
+   - Before any `.pt` ZIP archive, `.pkl` stream, `.npy`/`.npz` payload, or Bonfire `Agent Smith` packet reaches an unpickler, `TopologicalAntivirusScanner` executes static `pickletools.genops` opcode inspection, rejecting arbitrary `GLOBAL`/`STACK_GLOBAL`/`EXT*` gadgets outside whitelisted tensor/manifold constructors.
+   - Malicious artifacts are isolated into detached Meliponini CerumenPot CRT signatures:
+     $$\mathbf{r}_{\text{quarantine}} = \left(H_{\text{SHA3-256}}(B) \bmod 61,\; H_{\text{SHA3-256}}(B) \bmod 67,\; H_{\text{SHA3-256}}(B) \bmod 71\right)$$
+     without incrementing persistent scalar defensive veto decay $\rho_{\text{def}}$, preserving heritable trust $T_{t+1} = T_t(1 - \rho_{\text{def}})$ against the Trust Inheritance Collapse ($\lim_{t\to\infty} T_t = 0$ for constant $\rho_{\text{def}} > 0$).
+3. **Cryptographic Circuit-Breaker & Endogenous Chebyshev Air-Gap Continuity**:
+   - When rolling cryptographic or malware anomalies exceed `trip_threshold` (or upon operator `/airgap` command), `CryptographicCircuitBreaker` severs external WebSocket (`FreenetClient`) and UDP (`OptionD_Colonizer`) sockets, suppresses outbound IP echo requests, rotates ephemeral session identifiers, and switches `BonfireNomadicRing` directly to its hardware-sovereign Chebyshev prime-ladder recurrence:
+     $$x_{t+1} = 0.9\, x_t + 0.1\, T_{p_0}(\tanh(x_t)), \qquad T_{p_0}(u) = \cos(p_0 \arccos(u))$$
+     ensuring uninterrupted offline manifold stability during external cryptographic infrastructure ruptures.
+
 
 ---
 

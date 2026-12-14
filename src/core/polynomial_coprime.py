@@ -19,7 +19,7 @@ Created: January 2026
 import math
 import torch
 import torch.nn as nn
-from typing import List, Tuple, Optional, Dict
+from typing import List, Tuple, Optional, Dict, Any
 import numpy as np
 from src.core.honest_jitter import harvest_honest_jitter
 
@@ -37,6 +37,13 @@ class PolynomialBasis:
     """
     Orthogonal polynomial basis functions (Chebyshev, Legendre, etc.).
     """
+
+    _CUSTOM_BASIS_REGISTRY: Dict[str, Any] = {}
+
+    @classmethod
+    def register_basis(cls, name: str, eval_fn: Any) -> None:
+        """Register a custom orthogonal/palindromic basis evaluator fn(basis_obj, x_flat) -> [N, dim]."""
+        cls._CUSTOM_BASIS_REGISTRY[str(name)] = eval_fn
     
     def __init__(
         self,
@@ -106,6 +113,8 @@ class PolynomialBasis:
             basis_vals = self._bspline(x_flat)
         elif self.basis_type == 'laguerre':
             basis_vals = self._laguerre(x_flat)
+        elif self.basis_type in self._CUSTOM_BASIS_REGISTRY:
+            basis_vals = self._CUSTOM_BASIS_REGISTRY[self.basis_type](self, x_flat)
         else:
             raise ValueError(f"Unknown basis type: {self.basis_type}")
 

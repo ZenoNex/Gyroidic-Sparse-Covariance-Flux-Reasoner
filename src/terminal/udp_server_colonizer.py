@@ -7,8 +7,9 @@ import struct
 logger = logging.getLogger("UDPServerColonizer")
 
 class OptionD_Colonizer:
-    def __init__(self, port=27015, app_id=320, enable_master_broadcast=False): # 320 is HL2: Deathmatch
+    def __init__(self, port=27015, app_id=320, enable_master_broadcast=False, bind_host="127.0.0.1"): # 320 is HL2: Deathmatch
         self.port = port
+        self.bind_host = bind_host
         self.app_id = app_id
         self.enable_master_broadcast = enable_master_broadcast
         self.tunnel_url = "Waiting for Tunnel..."
@@ -16,6 +17,11 @@ class OptionD_Colonizer:
         self.sock = None
         self._sock_lock = threading.Lock()
         self.server_name = "GYROIDIC_FLUX_ANOMALY"
+        try:
+            from src.safety.pqc_crypto import CryptographicCircuitBreaker
+            CryptographicCircuitBreaker.get_instance().register_shutdown_hook(self.stop)
+        except Exception:
+            pass
 
     def set_tunnel_url(self, url):
         self.tunnel_url = url
@@ -62,6 +68,12 @@ class OptionD_Colonizer:
                 if not self.sock:
                     break
                 data, addr = self.sock.recvfrom(1024)
+                try:
+                    from src.safety.pqc_crypto import CryptographicCircuitBreaker
+                    if CryptographicCircuitBreaker.get_instance().is_airgapped:
+                        continue
+                except Exception:
+                    pass
                 if data.startswith(b'\xff\xff\xff\xffTSource Engine Query'):
                     # Respond with A2S_INFO
                     resp = self._build_a2s_info_response()
@@ -117,7 +129,7 @@ class OptionD_Colonizer:
         
         try:
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            self.sock.bind(('0.0.0.0', self.port))
+            self.sock.bind((self.bind_host, self.port))
             self.sock.settimeout(1.0)
             
             self.listener_thread = threading.Thread(target=self._listen_loop, daemon=True)

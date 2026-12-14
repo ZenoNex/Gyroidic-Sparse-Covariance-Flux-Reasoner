@@ -90,6 +90,47 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Gyroidic-CSRF-Token')
         http.server.SimpleHTTPRequestHandler.end_headers(self)
 
+    _DELEGATED_GET_EXACT = frozenset({
+        '/health', '/api/minecraft/scan', '/conversational-gui',
+        '/wikipedia-trainer', '/api/index_size', '/api/splats/scan',
+        '/api/fs/drives', '/api/security/status',
+        '/api/tags', '/api/state', '/api/madoc/info', '/benchmark_dashboard.html',
+        '/api/affordances', '/api/bulletin_board', '/api/progress',
+        '/api/hardware', '/api/gpus', '/api/scheduler', '/api/memory_systems',
+        '/api/compute/feelers', '/api/affordance/feelers',
+        '/mindmap', '/generative-mind-map', '/api/mindmap',
+        '/api/mindmap-data', '/api/mindmap-expand',
+    })
+    _DELEGATED_GET_PREFIXES = (
+        '/ts/', '/api/freenet/', '/api/bonfire/', '/api/viewer/',
+        '/api/madoc/', '/api/benchmark/', '/api/voxelboxter/',
+    )
+    _DELEGATED_POST_EXACT = frozenset({
+        '/api/minecraft/ingest', '/wikipedia-extract', '/api/test_resonance_link',
+        '/api/tabby_complete', '/api/tabby_generate_training', '/api/run_sim',
+        '/api/analyze_sim', '/api/fs/drives', '/api/security/creator_login',
+        '/api/splats/ingest', '/api/convert_topology', '/api/rss/feeds', '/api/rss/ingest',
+    })
+    _DELEGATED_POST_PREFIXES = (
+        '/api/fs/', '/api/bonfire/', '/api/freenet/', '/api/viewer/',
+        '/api/madoc/', '/api/benchmark/', '/api/voxelboxter/',
+        '/api/crawlers/', '/api/concept/', '/api/curvature/', '/api/trajectory/',
+    )
+
+    @classmethod
+    def can_delegate_get(cls, path: str) -> bool:
+        """Declarative GET route delegation contract for hybrid_backend.py."""
+        if path in cls._DELEGATED_GET_EXACT:
+            return True
+        if path.startswith('/api/voxelboxter/') and path == '/api/voxelboxter/proxy_status':
+            return False
+        return path.startswith(cls._DELEGATED_GET_PREFIXES)
+
+    @classmethod
+    def can_delegate_post(cls, path: str) -> bool:
+        """Declarative POST route delegation contract for hybrid_backend.py."""
+        return path in cls._DELEGATED_POST_EXACT or path.startswith(cls._DELEGATED_POST_PREFIXES)
+
     def do_OPTIONS(self):
         self.send_response(200, "ok")
         self.end_headers()
@@ -159,13 +200,6 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     return
             elif base_path.startswith('/graph'):
                 try:
-                    limit = int(query.get('limit', [1500])[0])
-                except (ValueError, TypeError, IndexError):
-                    limit = 1500
-
-                force_reload = query.get('force', ['false'])[0].lower() in ('true', '1')
-
-                try:
                     eng = _resolve_live_engine(_backend_attr("ENGINE"))
                     graph_mgr = getattr(eng, 'graph_manager', None) if eng is not None else None
                     if not graph_mgr:
@@ -183,78 +217,12 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                         if eng is not None:
                             eng.graph_manager = graph_mgr
 
+                    from src.topology.embedding_graph import resolve_http_graph_request
                     t_graph_start = time.time()
-                    # Serve cached graph structure if sufficient nodes exist for requested limit, unless forced
-                    current_node_count = len(getattr(graph_mgr, 'nodes', []))
-                    last_scan_lim = int(getattr(graph_mgr, '_last_scan_limit', 0) or 0)
-                    snapshot_exhausted = bool(getattr(graph_mgr, '_snapshot_exhausted', False))
-                    is_procedural = query.get('procedural', ['false'])[0].lower() in ('true', '1')
-                    has_sufficient_nodes = (current_node_count > 0) and (
-                        is_procedural or last_scan_lim >= limit or current_node_count >= min(limit, 1500) or snapshot_exhausted
-                    )
-                    load_lock = getattr(graph_mgr, '_load_lock', None)
-                    lock_busy = bool(load_lock is not None and load_lock.locked())
-                    if (force_reload or not has_sufficient_nodes) and not (lock_busy and current_node_count > 0):
-                        # Procedural bootstrap: cap initial synchronous scan so first horizon render never stalls
-                        boot_limit = min(limit, 400) if (is_procedural and not force_reload and current_node_count == 0) else limit
-                        boot_scan = min(max(300, (boot_limit * 2) if boot_limit else 800), 800 if (is_procedural and not force_reload) else 4000)
-                        graph_mgr.load_fossils(
-                            limit=boot_limit,
-                            scan_limit=boot_scan,
-                            use_snapshot=not force_reload
-                        )
-                        graph_mgr._snapshot_exhausted = True
-                    elif is_procedural and not force_reload and current_node_count < min(limit, 1500) and not snapshot_exhausted and not getattr(graph_mgr, '_bg_expanding', False) and not lock_busy:
-                        # Non-blocking background expansion so procedural requests return immediately
-                        import threading
-                        graph_mgr._bg_expanding = True
-                        def _bg_expand(gm=graph_mgr, target_lim=min(limit, 1500)):
-                            try:
-                                gm.load_fossils(limit=target_lim, scan_limit=min(target_lim * 2, 3000), use_snapshot=True)
-                                gm._snapshot_exhausted = True
-                            except Exception:
-                                pass
-                            finally:
-                                gm._bg_expanding = False
-                        threading.Thread(target=_bg_expand, daemon=True).start()
-
-                    # Check for Procedural Load Mode (Geometry Cones, Render Distance, Shear Planes, Occlusion)
-                    if is_procedural and hasattr(graph_mgr, 'query_procedural_graph'):
-                        try:
-                            cx = float(query.get('cam_x', [0.0])[0])
-                            cy = float(query.get('cam_y', [0.0])[0])
-                            cz = float(query.get('cam_z', [800.0])[0])
-                            gx = float(query.get('gaze_x', [0.0])[0])
-                            gy = float(query.get('gaze_y', [0.0])[0])
-                            gz = float(query.get('gaze_z', [-1.0])[0])
-                            dist = float(query.get('dist', [1200.0])[0])
-                            fov = float(query.get('fov', [90.0])[0])
-                            shear_on = query.get('shear', ['true'])[0].lower() in ('true', '1')
-                            occl_on = query.get('occlusion', ['true'])[0].lower() in ('true', '1')
-
-                            graph_data = graph_mgr.query_procedural_graph(
-                                camera_pos=(cx, cy, cz),
-                                gaze_dir=(gx, gy, gz),
-                                fov_deg=fov,
-                                render_distance=dist,
-                                enable_shear_corridor=shear_on,
-                                enable_occlusion_culling=occl_on,
-                                max_nodes=limit or 2500
-                            )
-                        except Exception as proc_err:
-                            print(f"[PROCEDURAL GRAPH] Fallback to standard export: {proc_err}")
-                            graph_data = json.loads(graph_mgr.export_graph_json())
-                    else:
-                        graph_data = json.loads(graph_mgr.export_graph_json())
-
-                    elapsed_ms = (time.time() - t_graph_start) * 1000.0
-                    print(f"[GRAPH] Served {len(graph_data.get('nodes', []))} nodes, {len(graph_data.get('links', []))} links in {elapsed_ms:.2f}ms (procedural={is_procedural}, cached={has_sufficient_nodes})")
-
                     f_inst = getattr(eng, 'fossilizer', None) if eng is not None else None
-                    total_idx = len(getattr(f_inst, 'fossil_index', {}) or {}) if f_inst is not None else len(getattr(graph_mgr, 'nodes', []))
-                    graph_data["total_index"] = total_idx
-                    graph_data["cached"] = not force_reload and has_sufficient_nodes
-                    graph_data["procedural_mode"] = is_procedural
+                    graph_data = resolve_http_graph_request(graph_mgr, query, fossilizer=f_inst)
+                    elapsed_ms = (time.time() - t_graph_start) * 1000.0
+                    print(f"[GRAPH] Served {len(graph_data.get('nodes', []))} nodes, {len(graph_data.get('links', []))} links in {elapsed_ms:.2f}ms (procedural={graph_data.get('procedural_mode')}, cached={graph_data.get('cached')})")
                     self._send_json(graph_data)
                 except Exception as e:
                     eng = _resolve_live_engine(_backend_attr("ENGINE"))
@@ -939,7 +907,13 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
         try:
             # --- SECURITY ENFORCEMENT ---
             _origin = self.headers.get('Origin', '')
-            if self.path.startswith('/api/fs/') or self.path.startswith('/api/security/') or _origin:
+            if (
+                self.path.startswith('/api/fs/')
+                or self.path.startswith('/api/security/')
+                or self.path.startswith('/api/viewer/')
+                or self.path.startswith('/api/fossils/')
+                or _origin
+            ):
                 token = self.headers.get('X-Gyroidic-CSRF-Token')
                 if not token or not hmac.compare_digest(token, _backend_attr("CSRF_TOKEN")):
                     self._send_error_json("Invalid or missing CSRF token. Request rejected.", 403)
@@ -2949,26 +2923,25 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                     metadata = {}
                     
                     if target_path and os.path.exists(target_path):
+                        repo_root = os.path.abspath(os.getcwd())
+                        abs_target = os.path.abspath(target_path)
+                        if not abs_target.startswith(repo_root):
+                            self._send_error_json("Target path outside workspace sovereignty perimeter.", 403)
+                            return
                         from pickleguiencodeviwer import _detect_schema
-                        ext = os.path.splitext(target_path)[1].lower()
-                        if ext == '.pt':
-                            data_obj = torch.load(target_path, map_location='cpu', weights_only=False)
-                        elif ext == '.pkl':
-                            import pickle
-                            with open(target_path, 'rb') as f:
-                                data_obj = pickle.load(f)
+                        from src.safety.pqc_crypto import TopologicalAntivirusScanner
+                        ext = os.path.splitext(abs_target)[1].lower()
+                        if ext in ('.pt', '.pkl', '.npy', '.npz'):
+                            data_obj = TopologicalAntivirusScanner.safe_load_file(abs_target, map_location='cpu')
                         elif ext in ('.arrow', '.feather'):
                             import pyarrow.feather as feather
-                            data_obj = feather.read_table(target_path)
+                            data_obj = feather.read_table(abs_target)
                         elif ext == '.json':
-                            with open(target_path, 'r', encoding='utf-8') as f:
+                            with open(abs_target, 'r', encoding='utf-8') as f:
                                 data_obj = json.load(f)
-                        elif ext in ('.npy', '.npz'):
-                            import numpy as np
-                            data_obj = np.load(target_path, allow_pickle=True)
                         schema_name = _detect_schema(data_obj)
-                        metadata["file_path"] = target_path
-                        metadata["file_size"] = os.path.getsize(target_path)
+                        metadata["file_path"] = abs_target
+                        metadata["file_size"] = os.path.getsize(abs_target)
                     else:
                         schema_name = "gyroid_state"
                         metadata["source"] = "live_engine_state"
@@ -2998,8 +2971,12 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                         if eng is not None:
                             eng.global_pas_api = pas_api
 
-                    token = pas_api.initiate_handshake(client_id=client_id, field_id=field_id)
-                    self._send_json({"status": "ok", "token": token.to_dict()})
+                    handshake_res = pas_api.initiate_handshake(client_id=client_id, field_id=field_id)
+                    self._send_json({
+                        "status": "ok",
+                        "handshake_status": handshake_res.get("status"),
+                        "token": handshake_res.get("token"),
+                    })
                 except Exception as e:
                     self._send_error_json(f"PAS handshake error: {str(e)}")
 
@@ -3015,8 +2992,8 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                         self._send_error_json("Missing 'token' dictionary in request payload", 400)
                         return
 
-                    from src.core.global_pas_api import PASLockToken, GlobalPASAPI
-                    token = PASLockToken.from_dict(token_dict)
+                    from src.core.global_pas_api import GlobalPASAPI
+                    query_text = query_payload.get("text", str(query_payload)) if isinstance(query_payload, dict) else str(query_payload)
 
                     eng = _resolve_live_engine(_backend_attr("ENGINE"))
                     pas_api = getattr(eng, 'global_pas_api', None) if eng is not None else None
@@ -3025,7 +3002,7 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                         if eng is not None:
                             eng.global_pas_api = pas_api
 
-                    resp = pas_api.query_engine_safe(token=token, query_payload=query_payload)
+                    resp = pas_api.query_engine_safe(token_data=token_dict, query_text=query_text)
                     self._send_json({"status": "ok", "response": resp})
                 except Exception as e:
                     self._send_error_json(f"PAS query error: {str(e)}")

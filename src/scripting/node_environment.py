@@ -298,7 +298,11 @@ class AIReasonerDataflowNode(DataflowNode):
         shear = float(self.inputs["in_xi_shear"].value if self.inputs["in_xi_shear"].value is not None else 0.1)
         energy = float(self.inputs["in_energy"].value if self.inputs["in_energy"].value is not None else 1.0)
         
-        state_tensor = torch.tensor([b0, b1, shear, energy, 1.0, 0.0, 0.0, 0.0], dtype=torch.float32)
+        orch_dim = int(getattr(self._orchestrator, "dim", 8) or 8)
+        base_vals = [b0, b1, shear, energy, 1.0, 0.0, 0.0, 0.0]
+        if len(base_vals) < orch_dim:
+            base_vals = base_vals + [0.0] * (orch_dim - len(base_vals))
+        state_tensor = torch.tensor(base_vals[:orch_dim], dtype=torch.float32)
         res = self._orchestrator.step(state_tensor)
         
         pas_h = float(res.get("pas_h", 1.0))
@@ -473,6 +477,26 @@ class OreDictionary:
 # 3. PHYSICAL NODE EDITOR (UNIFIED INTEGRATION HARNESS)
 # =========================================================================
 
+_SHARED_RESOURCE_REGISTRY: Optional[ResourceRegistry] = None
+_SHARED_ORE_DICTIONARY: Optional[OreDictionary] = None
+
+
+def get_shared_resource_registry() -> ResourceRegistry:
+    """Return the canonical shared ResourceRegistry singleton across scripting & HTTP endpoints."""
+    global _SHARED_RESOURCE_REGISTRY
+    if _SHARED_RESOURCE_REGISTRY is None:
+        _SHARED_RESOURCE_REGISTRY = ResourceRegistry()
+    return _SHARED_RESOURCE_REGISTRY
+
+
+def get_shared_ore_dictionary() -> OreDictionary:
+    """Return the canonical shared OreDictionary singleton across scripting & HTTP endpoints."""
+    global _SHARED_ORE_DICTIONARY
+    if _SHARED_ORE_DICTIONARY is None:
+        _SHARED_ORE_DICTIONARY = OreDictionary()
+    return _SHARED_ORE_DICTIONARY
+
+
 class PatchState:
     """Container holding the active AddonRoutine."""
     def __init__(self, routine: Optional[AddonRoutine] = None):
@@ -491,13 +515,21 @@ class PhysicalNodeEditor:
     - CarnotMobiusLedger & LeontiefGovernor for economy and admin shop clearance.
     - ValenceFunctional & EgoDeathThresholdMonitor for life and hunger.
     """
+    _CUSTOM_NODE_CLASSES: Dict[str, Any] = {}
+
+    @classmethod
+    def register_custom_node(cls, node_cls: Any, name: Optional[str] = None) -> None:
+        """Register a custom dataflow node class for PhysicalNodeEditor plugins."""
+        key = name or getattr(node_cls, "__name__", str(node_cls))
+        cls._CUSTOM_NODE_CLASSES[key] = node_cls
+
     def __init__(self, patch_state=None):
         self.running = False
         self.thread = None
         self.eval_thread = None
         
-        # Canonical engine components (no duplicate wrappers)
-        self.oredict = OreDictionary()
+        # Canonical engine components (shared registries across scripting & HTTP API)
+        self.oredict = get_shared_ore_dictionary()
         self.octree = PointerlessOctree(max_depth=8)
         self.routine = AddonRoutine()
         if patch_state is None:
@@ -508,7 +540,7 @@ class PhysicalNodeEditor:
                 self.routine = patch_state.routine
 
         self.difficulty_mode = DifficultyMode.SURVIVAL
-        self.resource_registry = ResourceRegistry()
+        self.resource_registry = get_shared_resource_registry()
         self.bit_scraps: Dict[int, int] = {}
         self.inventory = InventoryComponent()
         self.permissions = PermissionsManager()
@@ -624,7 +656,17 @@ class PhysicalNodeEditor:
 
         # Virtual Links and Sidechain parameters
         self.virtual_links: List[Tuple[str, str]] = []
+        self._link_id_map: Dict[Any, Tuple[str, str]] = {}
+        self._dpg_lock = threading.RLock()
+        self._dpg_context_ready = False
         self.last_state_tuple = None
+
+        # Canonical Dataflow Nodes (AI Reasoner, 8x8 Curvature Ledger, Crafting Arbitrator)
+        self.crafting_arbitrator_node = AutomaticCraftingArbitrationNode()
+        self.ai_reasoner_node = AIReasonerDataflowNode()
+        if patch_state is not None and getattr(patch_state, "orchestrator", None) is not None:
+            self.ai_reasoner_node._orchestrator = patch_state.orchestrator
+        self.curvature_ledger_node = CurvatureLedgerDataflowNode()
 
         # Attention & Cognitive Routing Subsystems
         from src.models.modular_attention import ModularAttention, ModularTransformerLayer
@@ -2408,29 +2450,122 @@ class PhysicalNodeEditor:
     # ---------------------------------------------------------------------
     # DearPyGui Node Setup & Evaluation Worker
     # ---------------------------------------------------------------------
+    def _dpg_get(self, tag: str, default: Any) -> Any:
+        if not (_HAS_DPG and dpg is not None and self._dpg_context_ready):
+            return default
+        with self._dpg_lock:
+            if not self._dpg_context_ready:
+                return default
+            try:
+                if dpg.does_item_exist(tag):
+                    val = dpg.get_value(tag)
+                    return default if val is None else val
+            except Exception:
+                pass
+        return default
+
+    def _dpg_set(self, tag: str, value: Any) -> None:
+        if not (_HAS_DPG and dpg is not None and self._dpg_context_ready):
+            return
+        with self._dpg_lock:
+            if not self._dpg_context_ready:
+                return
+            try:
+                if dpg.does_item_exist(tag):
+                    dpg.set_value(tag, value)
+            except Exception:
+                pass
+
+    def _resolve_attr_alias(self, item_id: Any) -> str:
+        if _HAS_DPG and dpg is not None:
+            try:
+                alias = dpg.get_item_alias(item_id)
+                if alias:
+                    return str(alias)
+            except Exception:
+                pass
+        return str(item_id)
+
     def _link_callback(self, sender, app_data):
-        dpg.add_node_link(app_data[0], app_data[1], parent=sender)
-        self.virtual_links.append((app_data[0], app_data[1]))
-        logger.info(f"[Node Editor] Virtual link established: {app_data[0]} -> {app_data[1]}")
+        src_alias = self._resolve_attr_alias(app_data[0])
+        dst_alias = self._resolve_attr_alias(app_data[1])
+        pair = (src_alias, dst_alias)
+        with self._dpg_lock:
+            link_id = dpg.add_node_link(app_data[0], app_data[1], parent=sender)
+            self._link_id_map[link_id] = pair
+            if pair not in self.virtual_links:
+                self.virtual_links.append(pair)
+        self.last_state_tuple = None
+        logger.info(f"[Node Editor] Virtual link established: {src_alias} -> {dst_alias}")
 
     def _delink_callback(self, sender, app_data):
-        dpg.delete_item(app_data)
-        self.virtual_links = [l for l in self.virtual_links if l != app_data]
+        pair = None
+        with self._dpg_lock:
+            pair = self._link_id_map.pop(app_data, None)
+            if pair is None:
+                try:
+                    cfg = dpg.get_item_configuration(app_data)
+                    a1 = self._resolve_attr_alias(cfg.get("attr_1"))
+                    a2 = self._resolve_attr_alias(cfg.get("attr_2"))
+                    pair = (a1, a2)
+                except Exception:
+                    pair = None
+            try:
+                if dpg.does_item_exist(app_data):
+                    dpg.delete_item(app_data)
+            except Exception:
+                pass
+            if pair is not None:
+                self.virtual_links = [l for l in self.virtual_links if l != pair]
+        self.last_state_tuple = None
+        logger.info(f"[Node Editor] Virtual link removed: {pair}")
+
+    def _on_dpg_hotkey_b(self, sender=None, app_data=None):
+        if not (_HAS_DPG and dpg is not None and self._dpg_context_ready):
+            return
+        try:
+            ctrl_down = False
+            shift_down = False
+            for k_name in ("mvKey_LControl", "mvKey_RControl", "mvKey_Control"):
+                k_val = getattr(dpg, k_name, None)
+                if k_val is not None and dpg.is_key_down(k_val):
+                    ctrl_down = True
+            for k_name in ("mvKey_LShift", "mvKey_RShift", "mvKey_Shift"):
+                k_val = getattr(dpg, k_name, None)
+                if k_val is not None and dpg.is_key_down(k_val):
+                    shift_down = True
+            if ctrl_down and shift_down:
+                logger.info("[Physical Scripting] Ctrl+Shift+B pressed inside DearPyGui; closing scripting console.")
+                self.running = False
+                dpg.stop_dearpygui()
+        except Exception:
+            pass
 
     def _setup_nodes(self):
-        with dpg.window(label="Gyroidic Node Scripting - Dataflow Console", width=1200, height=800):
-            with dpg.node_editor(callback=self._link_callback, delink_callback=self._delink_callback, id="node_editor"):
+        def _grid_pos(idx: int) -> Tuple[int, int]:
+            col = idx % 4
+            row = idx // 4
+            return (25 + col * 370, 35 + row * 235)
+
+        with dpg.handler_registry():
+            key_b = getattr(dpg, "mvKey_B", None)
+            if key_b is not None:
+                dpg.add_key_press_handler(key_b, callback=self._on_dpg_hotkey_b)
+
+        with dpg.window(label="Gyroidic Node Scripting - Dataflow Console", tag="dpg_scripting_main_win", width=1280, height=840):
+            dpg.add_text("[Ctrl+Shift+B] Toggle Console | Wire BSpline / Dark Matter / Chisels Out -> Voxelboxter Graph Sink to compile live into 3D world")
+            with dpg.node_editor(callback=self._link_callback, delink_callback=self._delink_callback, tag="node_editor"):
                 
                 # 1. BSpline Mod Generator
-                with dpg.node(label="BSpline Mod Generator", tag="node_bspline"):
+                with dpg.node(label="BSpline Mod Generator", tag="node_bspline", pos=_grid_pos(0)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_bspline_out"):
                         dpg.add_text("BSpline Tensor Out (Vector)")
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_slider_int(label="Latent Dim", default_value=3, min_value=1, max_value=10, tag="slider_latent_dim")
-                        dpg.add_slider_int(label="Resolution", default_value=20, min_value=5, max_value=100, tag="slider_resolution")
+                        dpg.add_slider_int(label="Resolution", default_value=12, min_value=5, max_value=24, tag="slider_resolution")
                         
                 # 2. Dark Matter Attractor
-                with dpg.node(label="Dark Matter Attractor", tag="node_dark_matter"):
+                with dpg.node(label="Dark Matter Attractor", tag="node_dark_matter", pos=_grid_pos(1)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_dark_matter_out"):
                         dpg.add_text("Dark Matter Fossil Out")
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
@@ -2438,15 +2573,22 @@ class PhysicalNodeEditor:
                         dpg.add_slider_float(label="Time Step", default_value=0.05, min_value=0.01, max_value=0.2, tag="slider_dt")
                 
                 # 3. Global Physical Properties
-                with dpg.node(label="Global Physical Properties", tag="node_physics"):
+                with dpg.node(label="Global Physical Properties", tag="node_physics", pos=_grid_pos(2)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_slider_float(label="Mass Cost Mod", default_value=1.0, min_value=0.1, max_value=5.0, tag="slider_mass_cost")
                         dpg.add_slider_float(label="Topological Persistence", default_value=0.5, min_value=0.1, max_value=1.0, tag="slider_topo_persist")
                         dpg.add_slider_float(label="Resonance Frequency (Hz)", default_value=432.0, min_value=1.0, max_value=1000.0, tag="slider_resonance")
                         dpg.add_slider_float(label="Quantum Tunnel Prob", default_value=0.05, min_value=0.0, max_value=1.0, tag="slider_quantum_tunnel")
 
+                # 8. Voxelboxter Sink Node (placed top-right for immediate wiring)
+                with dpg.node(label="Voxelboxter Graph Sink", tag="node_sink", pos=_grid_pos(3)):
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input, tag="attr_sink_in"):
+                        dpg.add_text("Compiled Mod In")
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+                        dpg.add_text("Sink Status: Ready", tag="txt_sink_status")
+
                 # 4. Master Node Group (Blender-Style Attribute Injector)
-                with dpg.node(label="Master Node Group: Attribute Injector", tag="node_master_group"):
+                with dpg.node(label="Master Node Group: Attribute Injector", tag="node_master_group", pos=_grid_pos(4)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input, tag="attr_mesh_in"):
                         dpg.add_text("Mesh Geometry In (Vector)")
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
@@ -2456,7 +2598,7 @@ class PhysicalNodeEditor:
                         dpg.add_text("Baked Attributes Out (Vector/COG)")
 
                 # 5. Vehicle Subsystems (Plasma Air Induction & Sleeve Timings)
-                with dpg.node(label="Vehicle Subsystems & Flight", tag="node_vehicle_components"):
+                with dpg.node(label="Vehicle Subsystems & Flight", tag="node_vehicle_components", pos=_grid_pos(5)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input, tag="attr_vehicle_in"):
                         dpg.add_text("Chassis Mass In (Float)")
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
@@ -2469,7 +2611,7 @@ class PhysicalNodeEditor:
                         dpg.add_text("Kinematics & Delta-v Out (Vector)", tag="txt_vehicle_status")
 
                 # 6. Character Rig & Enemy Subtype Generator
-                with dpg.node(label="Character Rig & Enemy Subtypes", tag="node_character_enemy"):
+                with dpg.node(label="Character Rig & Enemy Subtypes", tag="node_character_enemy", pos=_grid_pos(6)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input, tag="attr_character_in"):
                         dpg.add_text("Archetype Seed In")
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
@@ -2480,7 +2622,7 @@ class PhysicalNodeEditor:
                         dpg.add_text("Rigged Skeleton Out (Vector)", tag="txt_character_status")
 
                 # 7. Admin Shop & Carnot-Leontief Economy
-                with dpg.node(label="Admin Shop & Economy Sim", tag="node_economy_shop"):
+                with dpg.node(label="Admin Shop & Economy Sim", tag="node_economy_shop", pos=_grid_pos(7)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input, tag="attr_economy_in"):
                         dpg.add_text("Transaction Demand In")
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
@@ -2489,13 +2631,8 @@ class PhysicalNodeEditor:
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_economy_out"):
                         dpg.add_text("Market Clearance Out", tag="txt_economy_status")
 
-                # 8. Voxelboxter Sink Node
-                with dpg.node(label="Voxelboxter Graph Sink", tag="node_sink"):
-                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input, tag="attr_sink_in"):
-                        dpg.add_text("Compiled Mod In")
-
                 # 9. JourneyMap Topological Radar & Waypoints
-                with dpg.node(label="JourneyTopoRadar (JourneyMap)", tag="node_journeymap"):
+                with dpg.node(label="JourneyTopoRadar (JourneyMap)", tag="node_journeymap", pos=_grid_pos(8)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_slider_int(label="Radar Radius", default_value=64, min_value=16, max_value=256, tag="slider_radar_radius")
                         dpg.add_checkbox(label="Show Death Fossils", default_value=True, tag="check_radar_death")
@@ -2503,7 +2640,7 @@ class PhysicalNodeEditor:
                         dpg.add_text("Entity Radar Blips (Vector)", tag="txt_radar_status")
 
                 # 10. Just Enough Resources (JER) Inspector
-                with dpg.node(label="Resource Distribution (JER)", tag="node_jer"):
+                with dpg.node(label="Resource Distribution (JER)", tag="node_jer", pos=_grid_pos(9)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_slider_int(label="Inspect Y Height", default_value=16, min_value=-64, max_value=320, tag="slider_jer_y")
                         dpg.add_slider_int(label="Looting Level", default_value=0, min_value=0, max_value=5, tag="slider_jer_looting")
@@ -2511,7 +2648,7 @@ class PhysicalNodeEditor:
                         dpg.add_text("Ore Density & Drop Odds (Float)", tag="txt_jer_status")
 
                 # 11. Mekanism Multi-Tier Metallurgical Refinery
-                with dpg.node(label="Mekanism Ore Refinery (1x-5x)", tag="node_mekanism"):
+                with dpg.node(label="Mekanism Ore Refinery (1x-5x)", tag="node_mekanism", pos=_grid_pos(10)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_slider_int(label="Processing Tier", default_value=2, min_value=1, max_value=5, tag="slider_mek_tier")
                         dpg.add_slider_int(label="Raw Ore In", default_value=8, min_value=1, max_value=64, tag="slider_mek_ore")
@@ -2520,7 +2657,7 @@ class PhysicalNodeEditor:
                         dpg.add_text("Refined Ingots Out (Int)", tag="txt_mek_status")
 
                 # 11b. SEM TECH Saltwater Electrolyzer (Rowow Open-Source CMU)
-                with dpg.node(label="SEM Tech Electrolyzer (Saltwater + Electricity)", tag="node_sem_tech"):
+                with dpg.node(label="SEM Tech Electrolyzer (Saltwater + Electricity)", tag="node_sem_tech", pos=_grid_pos(11)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_slider_int(label="Tailings / Gangue Stockpile", default_value=128, min_value=1, max_value=2048, tag="slider_sem_tailings")
                         dpg.add_slider_float(label="Saltwater Saline (mB)", default_value=5000.0, min_value=100.0, max_value=20000.0, tag="slider_sem_saltwater")
@@ -2530,7 +2667,7 @@ class PhysicalNodeEditor:
                         dpg.add_text("Precious Metals & Critical Minerals (Powder/Foils)", tag="txt_sem_status")
 
                 # 12. Create: Aeronautics Airship Buoyancy & Flight
-                with dpg.node(label="Create: Aeronautics Contraption", tag="node_aeronautics"):
+                with dpg.node(label="Create: Aeronautics Contraption", tag="node_aeronautics", pos=_grid_pos(12)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_slider_float(label="Balloon Volume (m3)", default_value=1200.0, min_value=100.0, max_value=5000.0, tag="slider_aero_volume")
                         dpg.add_combo(label="Buoyant Gas", items=["helium", "hot_air"], default_value="helium", tag="combo_aero_gas")
@@ -2539,7 +2676,7 @@ class PhysicalNodeEditor:
                         dpg.add_text("Net Lift & Thrust (Vector)", tag="txt_aero_status")
 
                 # 13. Farmer's Delight & Spice of Life Nutrition
-                with dpg.node(label="Spice of Life & Nutrition", tag="node_nutrition"):
+                with dpg.node(label="Spice of Life & Nutrition", tag="node_nutrition", pos=_grid_pos(13)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_input_text(label="Food Item ID", default_value="hearty_stew", tag="text_food_id")
                         dpg.add_slider_float(label="Nutrition", default_value=8.0, min_value=1.0, max_value=20.0, tag="slider_food_nutr")
@@ -2548,7 +2685,7 @@ class PhysicalNodeEditor:
                         dpg.add_text("Max HP & Dynamic Buffs", tag="txt_nutrition_status")
 
                 # 14. EnderIO Conduit & 16-Color RedNet
-                with dpg.node(label="EnderIO & RedNet Bundled Cable", tag="node_conduit_rednet"):
+                with dpg.node(label="EnderIO & RedNet Bundled Cable", tag="node_conduit_rednet", pos=_grid_pos(14)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_combo(label="RedNet Subnet Color", items=["white", "red", "blue", "green", "black"], default_value="red", tag="combo_rednet_color")
                         dpg.add_slider_int(label="Channel Signal (0-255)", default_value=255, min_value=0, max_value=255, tag="slider_rednet_signal")
@@ -2558,7 +2695,7 @@ class PhysicalNodeEditor:
                         dpg.add_text("Bundled Bus Signal (Int)", tag="txt_conduit_status")
 
                 # 15. Factorio Transport Belts & Inserters
-                with dpg.node(label="Factorio Logistics Network", tag="node_factorio"):
+                with dpg.node(label="Factorio Logistics Network", tag="node_factorio", pos=_grid_pos(15)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_slider_int(label="Belt Tier", default_value=2, min_value=1, max_value=3, tag="slider_belt_tier")
                         dpg.add_slider_float(label="Inserter Swing Speed", default_value=1.5, min_value=0.5, max_value=5.0, tag="slider_inserter_speed")
@@ -2567,7 +2704,7 @@ class PhysicalNodeEditor:
                         dpg.add_text("Logistics Throughput (Items/s)", tag="txt_factorio_status")
 
                 # 16. Adversary Morphology & Affix Invariants
-                with dpg.node(label="Adversary Morphology & Affix Invariants", tag="node_infernal_mobs"):
+                with dpg.node(label="Adversary Morphology & Affix Invariants", tag="node_infernal_mobs", pos=_grid_pos(16)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_slider_float(label="Base HP", default_value=40.0, min_value=10.0, max_value=200.0, tag="slider_mob_hp")
                         dpg.add_slider_float(label="Attack Damage", default_value=6.0, min_value=1.0, max_value=30.0, tag="slider_mob_damage")
@@ -2577,21 +2714,21 @@ class PhysicalNodeEditor:
                         dpg.add_text("Evaluated Adversary Rig Out", tag="txt_mob_status")
 
                 # 17. AtomicStryker Multi-Mine Progressive Fracture
-                with dpg.node(label="Multi-Mine Progressive Fracture", tag="node_multi_mine"):
+                with dpg.node(label="Multi-Mine Progressive Fracture", tag="node_multi_mine", pos=_grid_pos(17)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_slider_float(label="Tool Mining Power", default_value=0.35, min_value=0.05, max_value=1.0, tag="slider_mm_power")
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_multi_mine_out"):
                         dpg.add_text("Fracture Damage & Yield", tag="txt_multi_mine_status")
 
                 # 18. Animal Husbandry & Mendelian Genetics
-                with dpg.node(label="Animal Husbandry & Genetics", tag="node_fauna_genetics"):
+                with dpg.node(label="Animal Husbandry & Genetics", tag="node_fauna_genetics", pos=_grid_pos(18)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_slider_float(label="Mutation Rate", default_value=0.05, min_value=0.01, max_value=0.5, tag="slider_fauna_mut_rate")
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_fauna_genetics_out"):
                         dpg.add_text("Expressed Alleles Out", tag="txt_fauna_genetics_status")
 
                 # 19. Chisels & Bits Micro-Octree Carving
-                with dpg.node(label="Chisels & Bits Micro-Octree", tag="node_chisels_octree"):
+                with dpg.node(label="Chisels & Bits Micro-Octree", tag="node_chisels_octree", pos=_grid_pos(19)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_slider_int(label="Bit X", default_value=0, min_value=0, max_value=15, tag="slider_chisel_x")
                         dpg.add_slider_int(label="Bit Y", default_value=0, min_value=0, max_value=15, tag="slider_chisel_y")
@@ -2600,12 +2737,50 @@ class PhysicalNodeEditor:
                         dpg.add_text("Morton Spatial Hash Out", tag="txt_chisels_status")
 
                 # 20. Geotechnical Dual-Yield Plasticity
-                with dpg.node(label="Geotechnical Dual-Yield (MC & DP)", tag="node_dual_yield"):
+                with dpg.node(label="Geotechnical Dual-Yield (MC & DP)", tag="node_dual_yield", pos=_grid_pos(20)):
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
                         dpg.add_slider_float(label="Hydrostatic Pressure", default_value=100.0, min_value=10.0, max_value=500.0, tag="slider_dy_pressure")
                         dpg.add_slider_float(label="Shear Stress", default_value=50.0, min_value=5.0, max_value=300.0, tag="slider_dy_shear")
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_dual_yield_out"):
                         dpg.add_text("Plastic Flow & Rupture", tag="txt_dual_yield_status")
+
+                # 21. Automatic Crafting Arbitrator & PAS_h Gate
+                with dpg.node(label="Automatic Crafting Arbitrator & PAS_h Gate", tag="node_crafting_arbitrator", pos=_grid_pos(21)):
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
+                        dpg.add_combo(label="OreDict Tag", items=["ingotIron", "gemDiamond", "dustRedstone", "woodLog", "stone"], default_value="ingotIron", tag="combo_craft_tag")
+                        dpg.add_slider_int(label="Craft Quantity", default_value=1, min_value=1, max_value=64, tag="slider_craft_qty")
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_craft_out"):
+                        dpg.add_text("PAS_h & EMC Admissibility", tag="txt_craft_status")
+
+                # 22. Universal AI Reasoner & Orchestrator
+                with dpg.node(label="Universal AI Reasoner & Orchestrator", tag="node_ai_reasoner", pos=_grid_pos(22)):
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
+                        dpg.add_slider_float(label="Carnot Shear (xi)", default_value=0.1, min_value=0.01, max_value=1.0, tag="slider_ai_shear")
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_ai_reasoner_out"):
+                        dpg.add_text("PAS_h & Regime Out", tag="txt_ai_reasoner_status")
+
+                # 23. 8x8 Hessian Curvature & D4 Decombiner (Silicon)
+                with dpg.node(label="8x8 Hessian Curvature & D4 Decombiner", tag="node_curvature_ledger", pos=_grid_pos(23)):
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
+                        dpg.add_slider_float(label="Finite Diff (delta_h)", default_value=0.001, min_value=0.0001, max_value=0.05, tag="slider_curv_dh")
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_curvature_out"):
+                        dpg.add_text("Morse Trace & Bouligand Kink", tag="txt_curvature_status")
+
+                # 24. PQC Mesh & Topological Antivirus Shield (FIPS 203/204 + P-256 Block + Air-Gap Breaker)
+                with dpg.node(label="PQC Mesh & Topological Antivirus Shield", tag="node_pqc_antivirus", pos=_grid_pos(24)):
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input):
+                        dpg.add_checkbox(label="Engage Air-Gap Circuit-Breaker", default_value=False, tag="check_airgap_breaker")
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_pqc_status_out"):
+                        dpg.add_text("X25519+ML-KEM-768 / ML-DSA-65 | P-256 Blocked", tag="txt_pqc_antivirus_status")
+
+                # Re-hydrate existing virtual links across Ctrl+Shift+B toggles
+                self._link_id_map.clear()
+                for src_a, dst_a in list(self.virtual_links):
+                    if dpg.does_item_exist(src_a) and dpg.does_item_exist(dst_a):
+                        lid = dpg.add_node_link(src_a, dst_a, parent="node_editor")
+                        self._link_id_map[lid] = (src_a, dst_a)
+
+        dpg.set_primary_window("dpg_scripting_main_win", True)
 
     def _evaluation_worker(self):
         """
@@ -2623,9 +2798,15 @@ class PhysicalNodeEditor:
         from src.p2p.zk_aggregator import ZKAggregator
         from src.surrogates.calm_predictor import CALM
 
+        from src.safety.pqc_crypto import CryptographicCircuitBreaker, TopologicalAntivirusScanner
+        cb_inst = CryptographicCircuitBreaker.get_instance()
+        dummy_freenet = None
         try:
-            dummy_freenet = FreenetClient(ws_url="ws://localhost:8080/bonfire")
-            bonfire = BonfireNomadicRing(freenet_client=dummy_freenet)
+            if not cb_inst.is_airgapped:
+                dummy_freenet = FreenetClient(host="127.0.0.1")
+                bonfire = BonfireNomadicRing(freenet_client=dummy_freenet)
+            else:
+                bonfire = None
         except Exception:
             bonfire = None
             
@@ -2641,69 +2822,67 @@ class PhysicalNodeEditor:
             time.sleep(0.5) 
             
             try:
-                latent_dim = dpg.get_value("slider_latent_dim") if dpg.does_item_exist("slider_latent_dim") else 3
-                resolution = dpg.get_value("slider_resolution") if dpg.does_item_exist("slider_resolution") else 20
-                iterations = dpg.get_value("slider_iterations") if dpg.does_item_exist("slider_iterations") else 500
-                dt = dpg.get_value("slider_dt") if dpg.does_item_exist("slider_dt") else 0.05
-                mass_cost = dpg.get_value("slider_mass_cost") if dpg.does_item_exist("slider_mass_cost") else 1.0
-                topo_persist = dpg.get_value("slider_topo_persist") if dpg.does_item_exist("slider_topo_persist") else 0.5
-                resonance = dpg.get_value("slider_resonance") if dpg.does_item_exist("slider_resonance") else 432.0
-                quantum_tunnel = dpg.get_value("slider_quantum_tunnel") if dpg.does_item_exist("slider_quantum_tunnel") else 0.05
+                latent_dim = self._dpg_get("slider_latent_dim", 3)
+                resolution = self._dpg_get("slider_resolution", 12)
+                iterations = self._dpg_get("slider_iterations", 500)
+                dt = self._dpg_get("slider_dt", 0.05)
+                mass_cost = self._dpg_get("slider_mass_cost", 1.0)
+                topo_persist = self._dpg_get("slider_topo_persist", 0.5)
+                resonance = self._dpg_get("slider_resonance", 432.0)
+                quantum_tunnel = self._dpg_get("slider_quantum_tunnel", 0.05)
                 current_links = list(self.virtual_links)
                 
                 # Sync GUI parameters to canonical engines
-                if dpg.does_item_exist("slider_engine_throttle"):
-                    self.engine.throttle = dpg.get_value("slider_engine_throttle")
-                if dpg.does_item_exist("slider_sleeve_timing"):
-                    self.engine.electrical_timing_degrees = dpg.get_value("slider_sleeve_timing")
-                if dpg.does_item_exist("check_plasma_air"):
-                    self.battery.plasma_air_induction = dpg.get_value("check_plasma_air")
-                if dpg.does_item_exist("check_chassis_reinforced"):
-                    self.rigid_body.reinforced_alloy_chassis = dpg.get_value("check_chassis_reinforced")
-                if dpg.does_item_exist("check_harvester"):
-                    self.rigid_body.impact_energy_harvester = dpg.get_value("check_harvester")
-                if dpg.does_item_exist("slider_admin_margin"):
-                    self.admin_margin = dpg.get_value("slider_admin_margin")
+                self.engine.throttle = self._dpg_get("slider_engine_throttle", self.engine.throttle)
+                self.engine.electrical_timing_degrees = self._dpg_get("slider_sleeve_timing", self.engine.electrical_timing_degrees)
+                self.battery.plasma_air_induction = self._dpg_get("check_plasma_air", self.battery.plasma_air_induction)
+                self.rigid_body.reinforced_alloy_chassis = self._dpg_get("check_chassis_reinforced", getattr(self.rigid_body, "reinforced_alloy_chassis", False))
+                self.rigid_body.impact_energy_harvester = self._dpg_get("check_harvester", getattr(self.rigid_body, "impact_energy_harvester", False))
+                self.admin_margin = self._dpg_get("slider_admin_margin", self.admin_margin)
 
                 # Cleanroom GUI parameters
-                radar_radius = dpg.get_value("slider_radar_radius") if dpg.does_item_exist("slider_radar_radius") else 64
-                show_death = dpg.get_value("check_radar_death") if dpg.does_item_exist("check_radar_death") else True
-                jer_y = dpg.get_value("slider_jer_y") if dpg.does_item_exist("slider_jer_y") else 16
-                jer_looting = dpg.get_value("slider_jer_looting") if dpg.does_item_exist("slider_jer_looting") else 0
-                mek_tier = dpg.get_value("slider_mek_tier") if dpg.does_item_exist("slider_mek_tier") else 2
-                mek_ore = dpg.get_value("slider_mek_ore") if dpg.does_item_exist("slider_mek_ore") else 8
-                mek_reagent = dpg.get_value("slider_mek_reagent") if dpg.does_item_exist("slider_mek_reagent") else 1000.0
-                sem_tailings = dpg.get_value("slider_sem_tailings") if dpg.does_item_exist("slider_sem_tailings") else 128
-                sem_saltwater = dpg.get_value("slider_sem_saltwater") if dpg.does_item_exist("slider_sem_saltwater") else 5000.0
-                sem_energy = dpg.get_value("slider_sem_energy") if dpg.does_item_exist("slider_sem_energy") else 1500.0
-                sem_membrane = dpg.get_value("slider_sem_membrane") if dpg.does_item_exist("slider_sem_membrane") else 1.0
-                aero_volume = dpg.get_value("slider_aero_volume") if dpg.does_item_exist("slider_aero_volume") else 1200.0
-                aero_gas = dpg.get_value("combo_aero_gas") if dpg.does_item_exist("combo_aero_gas") else "helium"
-                aero_rpm = dpg.get_value("slider_aero_rpm") if dpg.does_item_exist("slider_aero_rpm") else 1200.0
-                food_id = dpg.get_value("text_food_id") if dpg.does_item_exist("text_food_id") else "hearty_stew"
-                food_nutr = dpg.get_value("slider_food_nutr") if dpg.does_item_exist("slider_food_nutr") else 8.0
-                food_sat = dpg.get_value("slider_food_sat") if dpg.does_item_exist("slider_food_sat") else 12.0
-                rednet_color = dpg.get_value("combo_rednet_color") if dpg.does_item_exist("combo_rednet_color") else "red"
-                rednet_signal = dpg.get_value("slider_rednet_signal") if dpg.does_item_exist("slider_rednet_signal") else 255
-                conduit_power = dpg.get_value("check_conduit_power") if dpg.does_item_exist("check_conduit_power") else True
-                conduit_fluid = dpg.get_value("check_conduit_fluid") if dpg.does_item_exist("check_conduit_fluid") else True
-                belt_tier = dpg.get_value("slider_belt_tier") if dpg.does_item_exist("slider_belt_tier") else 2
-                inserter_speed = dpg.get_value("slider_inserter_speed") if dpg.does_item_exist("slider_inserter_speed") else 1.5
-                inserter_stack = dpg.get_value("slider_inserter_stack") if dpg.does_item_exist("slider_inserter_stack") else 4
-                mob_hp = dpg.get_value("slider_mob_hp") if dpg.does_item_exist("slider_mob_hp") else 40.0
-                mob_dmg = dpg.get_value("slider_mob_damage") if dpg.does_item_exist("slider_mob_damage") else 6.0
-                affix_1 = dpg.get_value("combo_affix_1") if dpg.does_item_exist("combo_affix_1") else "Bulwark"
-                affix_2 = dpg.get_value("combo_affix_2") if dpg.does_item_exist("combo_affix_2") else "Berserk"
-                amb_str = dpg.get_value("combo_ambulatory_class") if dpg.does_item_exist("combo_ambulatory_class") else "BIPED"
-                sub_str = dpg.get_value("combo_enemy_subtype") if dpg.does_item_exist("combo_enemy_subtype") else "NONE"
-                enemy_diff = dpg.get_value("slider_enemy_diff") if dpg.does_item_exist("slider_enemy_diff") else 1.0
-                mm_power = dpg.get_value("slider_mm_power") if dpg.does_item_exist("slider_mm_power") else 0.35
-                fauna_mut = dpg.get_value("slider_fauna_mut_rate") if dpg.does_item_exist("slider_fauna_mut_rate") else 0.05
-                chisel_x = dpg.get_value("slider_chisel_x") if dpg.does_item_exist("slider_chisel_x") else 0
-                chisel_y = dpg.get_value("slider_chisel_y") if dpg.does_item_exist("slider_chisel_y") else 0
-                chisel_z = dpg.get_value("slider_chisel_z") if dpg.does_item_exist("slider_chisel_z") else 0
-                dy_p = dpg.get_value("slider_dy_pressure") if dpg.does_item_exist("slider_dy_pressure") else 100.0
-                dy_tau = dpg.get_value("slider_dy_shear") if dpg.does_item_exist("slider_dy_shear") else 50.0
+                radar_radius = self._dpg_get("slider_radar_radius", 64)
+                show_death = self._dpg_get("check_radar_death", True)
+                jer_y = self._dpg_get("slider_jer_y", 16)
+                jer_looting = self._dpg_get("slider_jer_looting", 0)
+                mek_tier = self._dpg_get("slider_mek_tier", 2)
+                mek_ore = self._dpg_get("slider_mek_ore", 8)
+                mek_reagent = self._dpg_get("slider_mek_reagent", 1000.0)
+                sem_tailings = self._dpg_get("slider_sem_tailings", 128)
+                sem_saltwater = self._dpg_get("slider_sem_saltwater", 5000.0)
+                sem_energy = self._dpg_get("slider_sem_energy", 1500.0)
+                sem_membrane = self._dpg_get("slider_sem_membrane", 1.0)
+                aero_volume = self._dpg_get("slider_aero_volume", 1200.0)
+                aero_gas = self._dpg_get("combo_aero_gas", "helium")
+                aero_rpm = self._dpg_get("slider_aero_rpm", 1200.0)
+                food_id = self._dpg_get("text_food_id", "hearty_stew")
+                food_nutr = self._dpg_get("slider_food_nutr", 8.0)
+                food_sat = self._dpg_get("slider_food_sat", 12.0)
+                rednet_color = self._dpg_get("combo_rednet_color", "red")
+                rednet_signal = self._dpg_get("slider_rednet_signal", 255)
+                conduit_power = self._dpg_get("check_conduit_power", True)
+                conduit_fluid = self._dpg_get("check_conduit_fluid", True)
+                belt_tier = self._dpg_get("slider_belt_tier", 2)
+                inserter_speed = self._dpg_get("slider_inserter_speed", 1.5)
+                inserter_stack = self._dpg_get("slider_inserter_stack", 4)
+                mob_hp = self._dpg_get("slider_mob_hp", 40.0)
+                mob_dmg = self._dpg_get("slider_mob_damage", 6.0)
+                affix_1 = self._dpg_get("combo_affix_1", "Bulwark")
+                affix_2 = self._dpg_get("combo_affix_2", "Berserk")
+                amb_str = self._dpg_get("combo_ambulatory_class", "BIPED")
+                sub_str = self._dpg_get("combo_enemy_subtype", "NONE")
+                enemy_diff = self._dpg_get("slider_enemy_diff", 1.0)
+                mm_power = self._dpg_get("slider_mm_power", 0.35)
+                fauna_mut = self._dpg_get("slider_fauna_mut_rate", 0.05)
+                chisel_x = self._dpg_get("slider_chisel_x", 0)
+                chisel_y = self._dpg_get("slider_chisel_y", 0)
+                chisel_z = self._dpg_get("slider_chisel_z", 0)
+                dy_p = self._dpg_get("slider_dy_pressure", 100.0)
+                dy_tau = self._dpg_get("slider_dy_shear", 50.0)
+                craft_tag = self._dpg_get("combo_craft_tag", "ingotIron")
+                craft_qty = self._dpg_get("slider_craft_qty", 1)
+                ai_shear = self._dpg_get("slider_ai_shear", 0.1)
+                curv_dh = self._dpg_get("slider_curv_dh", 1e-3)
 
                 amb_enum = getattr(AmbulatoryClass, amb_str, AmbulatoryClass.BIPED)
                 sub_enum = getattr(EnemySubtype, sub_str, EnemySubtype.NONE)
@@ -2749,43 +2928,51 @@ class PhysicalNodeEditor:
                 )
 
                 # Push live simulation telemetry back to DearPyGui output labels
-                if dpg.does_item_exist("txt_radar_status"):
-                    dpg.set_value("txt_radar_status", f"Blips: {sim_res['radar']['blip_count']} | Waypoints: {len(sim_res['radar']['waypoints'])}")
-                if dpg.does_item_exist("txt_jer_status"):
-                    dpg.set_value("txt_jer_status", f"Ore Density: {sim_res['jer']['ore_density']:.3f} | Drops: {sim_res['jer']['mob_drop_count']}")
-                if dpg.does_item_exist("txt_mek_status"):
-                    dpg.set_value("txt_mek_status", f"Tier {sim_res['mekanism']['tier']} -> {sim_res['mekanism']['ingots_out']} Ingots (Eta: {sim_res['mekanism']['thermodynamic_eta']:.2f})")
-                if dpg.does_item_exist("txt_sem_status"):
-                    dpg.set_value("txt_sem_status", f"Precious: {sim_res['sem_tech']['precious_metal_units']:.3f} | Recycled H2O: {sim_res['sem_tech']['recycled_saltwater_mb']:.0f}mB")
-                if dpg.does_item_exist("txt_aero_status"):
-                    dpg.set_value("txt_aero_status", f"Lift: {sim_res['aeronautics']['buoyant_lift_N']:.1f}N | Speed: {sim_res['aeronautics']['speed']:.1f}m/s | Yield: {sim_res['aeronautics']['structural_yield']:.2f}")
-                if dpg.does_item_exist("txt_nutrition_status"):
-                    dpg.set_value("txt_nutrition_status", f"Max HP: {sim_res['nutrition']['max_hp']:.1f} (+{sim_res['nutrition']['bonus_hearts']}H) | Entropy: {sim_res['nutrition']['shannon_entropy']:.2f}")
-                if dpg.does_item_exist("txt_conduit_status"):
-                    dpg.set_value("txt_conduit_status", f"RedNet: {sim_res['conduit_rednet']['channel_signal']} | FE: {sim_res['conduit_rednet']['transferred_fe']:.0f} | Fluid: {sim_res['conduit_rednet']['transferred_mb']:.0f}")
-                if dpg.does_item_exist("txt_factorio_status"):
-                    dpg.set_value("txt_factorio_status", f"Belt: {sim_res['logistics']['belt_throughput_items_per_sec']:.1f} it/s | Inserter: {sim_res['logistics']['inserter_rate_items_per_sec']:.1f} it/s")
-                if dpg.does_item_exist("txt_mob_status"):
-                    dpg.set_value("txt_mob_status", f"HP: {sim_res['mob']['effective_hp']:.1f} | Dmg: {sim_res['mob']['attack_damage']:.1f} | Affixes: {','.join(sim_res['mob']['active_affixes'])}")
-                if dpg.does_item_exist("txt_multi_mine_status"):
-                    dpg.set_value("txt_multi_mine_status", f"Block {sim_res['multi_mine']['coord']}: {sim_res['multi_mine']['damage']:.1%} broken")
-                if dpg.does_item_exist("txt_fauna_genetics_status"):
-                    dpg.set_value("txt_fauna_genetics_status", f"Child Speed: {sim_res['fauna_genetics']['offspring_speed']:.2f} | Jump: {sim_res['fauna_genetics']['offspring_jump']:.2f}")
-                if dpg.does_item_exist("txt_chisels_status"):
-                    dpg.set_value("txt_chisels_status", f"Morton Bits: {sim_res['chisels_octree']['total_morton_bits']}")
-                if dpg.does_item_exist("txt_dual_yield_status"):
-                    dpg.set_value("txt_dual_yield_status", f"MC Flow: {sim_res['dual_yield']['mohr_coulomb_flow']:.2f} | DP Flow: {sim_res['dual_yield']['drucker_prager_flow']:.2f}")
-                if dpg.does_item_exist("txt_vehicle_status"):
-                    dpg.set_value("txt_vehicle_status", f"Speed: {sim_res['vehicle']['speed']:.2f} | Battery: {sim_res['vehicle']['battery_charge']:.1f} | Delta-v: {sim_res['vehicle']['accumulated_delta_v']:.2f}")
-                if dpg.does_item_exist("txt_character_status"):
-                    dpg.set_value("txt_character_status", f"Rig Bones: {len(sim_res['adaptive_rig']['bones'])}")
-                if dpg.does_item_exist("txt_economy_status"):
-                    dpg.set_value("txt_economy_status", f"Eta: {sim_res['economy']['eta_stack']:.2f} | Waste: {sim_res['economy']['p_waste']:.2f} | Friction: {sim_res['economy']['market_friction']:.2f}")
+                self._dpg_set("txt_radar_status", f"Blips: {sim_res['radar']['blip_count']} | Waypoints: {len(sim_res['radar']['waypoints'])}")
+                self._dpg_set("txt_jer_status", f"Ore Density: {sim_res['jer']['ore_density']:.3f} | Drops: {sim_res['jer']['mob_drop_count']}")
+                self._dpg_set("txt_mek_status", f"Tier {sim_res['mekanism']['tier']} -> {sim_res['mekanism']['ingots_out']} Ingots (Eta: {sim_res['mekanism']['thermodynamic_eta']:.2f})")
+                self._dpg_set("txt_sem_status", f"Precious: {sim_res['sem_tech']['precious_metal_units']:.3f} | Recycled H2O: {sim_res['sem_tech']['recycled_saltwater_mb']:.0f}mB")
+                self._dpg_set("txt_aero_status", f"Lift: {sim_res['aeronautics']['buoyant_lift_N']:.1f}N | Speed: {sim_res['aeronautics']['speed']:.1f}m/s | Yield: {sim_res['aeronautics']['structural_yield']:.2f}")
+                self._dpg_set("txt_nutrition_status", f"Max HP: {sim_res['nutrition']['max_hp']:.1f} (+{sim_res['nutrition']['bonus_hearts']}H) | Entropy: {sim_res['nutrition']['shannon_entropy']:.2f}")
+                self._dpg_set("txt_conduit_status", f"RedNet: {sim_res['conduit_rednet']['channel_signal']} | FE: {sim_res['conduit_rednet']['transferred_fe']:.0f} | Fluid: {sim_res['conduit_rednet']['transferred_mb']:.0f}")
+                self._dpg_set("txt_factorio_status", f"Belt: {sim_res['logistics']['belt_throughput_items_per_sec']:.1f} it/s | Inserter: {sim_res['logistics']['inserter_rate_items_per_sec']:.1f} it/s")
+                self._dpg_set("txt_mob_status", f"HP: {sim_res['mob']['effective_hp']:.1f} | Dmg: {sim_res['mob']['attack_damage']:.1f} | Affixes: {','.join(sim_res['mob']['active_affixes'])}")
+                self._dpg_set("txt_multi_mine_status", f"Block {sim_res['multi_mine']['coord']}: {sim_res['multi_mine']['damage']:.1%} broken")
+                self._dpg_set("txt_fauna_genetics_status", f"Child Speed: {sim_res['fauna_genetics']['offspring_speed']:.2f} | Jump: {sim_res['fauna_genetics']['offspring_jump']:.2f}")
+                self._dpg_set("txt_chisels_status", f"Morton Bits: {sim_res['chisels_octree']['total_morton_bits']}")
+                self._dpg_set("txt_dual_yield_status", f"MC Flow: {sim_res['dual_yield']['mohr_coulomb_flow']:.2f} | DP Flow: {sim_res['dual_yield']['drucker_prager_flow']:.2f}")
+                self._dpg_set("txt_vehicle_status", f"Speed: {sim_res['vehicle']['speed']:.2f} | Battery: {sim_res['vehicle']['battery_charge']:.1f} | Delta-v: {sim_res['vehicle']['accumulated_delta_v']:.2f}")
+                self._dpg_set("txt_character_status", f"Rig Bones: {len(sim_res['adaptive_rig']['bones'])}")
+                self._dpg_set("txt_economy_status", f"Eta: {sim_res['economy']['eta_stack']:.2f} | Waste: {sim_res['economy']['p_waste']:.2f} | Friction: {sim_res['economy']['market_friction']:.2f}")
+
+                self.crafting_arbitrator_node.inputs["in_material_tag"].value = craft_tag
+                self.crafting_arbitrator_node.inputs["in_quantity"].value = craft_qty
+                craft_res = self.crafting_arbitrator_node.evaluate()
+                self._dpg_set("txt_craft_status", f"Admissible: {craft_res.get('out_admissible')} | PAS_h: {craft_res.get('out_pas_phase', 0.0):.2f} | Mat: {craft_res.get('out_material_id')}")
+
+                self.ai_reasoner_node.inputs["in_xi_shear"].value = ai_shear
+                ai_res = self.ai_reasoner_node.evaluate()
+                self._dpg_set("txt_ai_reasoner_status", f"PAS_h: {ai_res.get('out_pas_h', 1.0):.3f} | Regime: {'SERIOUS' if ai_res.get('out_regime_code') else 'PLAY'}")
+
+                self.curvature_ledger_node.inputs["in_delta_h"].value = curv_dh
+                curv_res = self.curvature_ledger_node.evaluate()
+                self._dpg_set("txt_curvature_status", f"Trace: {curv_res.get('out_trace_morse', 0.0):.3f} | Kink: {curv_res.get('out_bouligand_kink', 0.0):.3f}")
+
+                airgap_req = bool(self._dpg_get("check_airgap_breaker", cb_inst.is_airgapped))
+                if airgap_req and not cb_inst.is_airgapped:
+                    cb_inst.engage_airgap("DEARPYGUI_OPERATOR_TOGGLE")
+                elif not airgap_req and cb_inst.is_airgapped and cb_inst._trip_reason == "DEARPYGUI_OPERATOR_TOGGLE":
+                    cb_inst.reset_airgap()
+                q_telem = TopologicalAntivirusScanner.get_quarantine_telemetry()
+                self._dpg_set(
+                    "txt_pqc_antivirus_status",
+                    f"Mode: {'AIRGAPPED' if cb_inst.is_airgapped else 'PQC-ACTIVE'} | Quarantined: {q_telem['quarantined_count']} | P-256: BLOCKED",
+                )
             except Exception as e:
                 logger.debug(f"[Evaluation Worker] Tick exception: {e}")
                 continue
 
-            state_tuple = (latent_dim, resolution, iterations, dt, mass_cost, topo_persist, resonance, quantum_tunnel, len(current_links))
+            state_tuple = (latent_dim, resolution, iterations, dt, mass_cost, topo_persist, resonance, quantum_tunnel, chisel_x, chisel_y, chisel_z, tuple(current_links))
             if not hasattr(self, 'last_state_tuple') or self.last_state_tuple != state_tuple:
                 self.last_state_tuple = state_tuple
                 
@@ -2804,16 +2991,20 @@ class PhysicalNodeEditor:
                 
                 connected_bspline = False
                 connected_dark_matter = False
+                connected_chisels = False
                 for link in current_links:
                     if link[0] == "attr_bspline_out" and link[1] == "attr_sink_in":
                         connected_bspline = True
                     elif link[0] == "attr_dark_matter_out" and link[1] == "attr_sink_in":
                         connected_dark_matter = True
+                    elif link[0] == "attr_chisels_out" and link[1] == "attr_sink_in":
+                        connected_chisels = True
                         
                 if self.patch_state:
                     with self.patch_state.lock:
                         self.patch_state.routine.layers = [l for l in self.patch_state.routine.layers if not getattr(l, 'name', '').startswith("NodeCompiledMod_")]
                         jitter_id = str(harvest_honest_jitter(torch.Size([1])).item())
+                        compiled_names = []
                         
                         if connected_bspline:
                             dummy_gauge = torch.zeros(1)
@@ -2829,7 +3020,7 @@ class PhysicalNodeEditor:
                             new_layer.settings.resonance_frequency = resonance
                             new_layer.settings.quantum_tunnel_prob = quantum_tunnel
                             self.patch_state.routine.layers.append(new_layer)
-                            self.patch_state.graph.dirty = True
+                            compiled_names.append("BSpline")
 
                         if connected_dark_matter:
                             proof = zk_agg.prove_chern_simons_invariant(current_state_tensor, torch.zeros(1))
@@ -2844,37 +3035,81 @@ class PhysicalNodeEditor:
                             new_layer.settings.resonance_frequency = resonance
                             new_layer.settings.quantum_tunnel_prob = quantum_tunnel
                             self.patch_state.routine.layers.append(new_layer)
-                            self.patch_state.graph.dirty = True
+                            compiled_names.append("DarkMatter")
+
+                        if connected_chisels:
+                            carve_layer = BooleanXORLayer(
+                                f"NodeCompiledMod_Chisel_{jitter_id}",
+                                center=(int(chisel_x) - 8, int(chisel_y) - 8, int(chisel_z) - 8),
+                                dimensions=(3, 3, 3),
+                            )
+                            self.patch_state.routine.layers.append(carve_layer)
+                            compiled_names.append("ChiselXOR")
+
+                        self.patch_state.graph.dirty = True
+                        if hasattr(self.patch_state, "mesh_dirty"):
+                            self.patch_state.mesh_dirty = True
+                        self._dpg_set("txt_sink_status", f"Active Layers: {', '.join(compiled_names) if compiled_names else 'None (Idle)'}")
+        if dummy_freenet is not None:
+            try:
+                dummy_freenet.stop()
+            except Exception:
+                pass
 
     def _run_dpg(self):
-        dpg.create_context()
-        dpg.create_viewport(title='Voxelboxter - Physical Scripting Console', width=1200, height=800)
-        dpg.setup_dearpygui()
-        self._setup_nodes()
-        dpg.show_viewport()
-        while dpg.is_dearpygui_running() and self.running:
-            dpg.render_dearpygui_frame()
-        dpg.destroy_context()
-        self.running = False
+        try:
+            with self._dpg_lock:
+                dpg.create_context()
+                dpg.create_viewport(title='Voxelboxter - Physical Scripting Console (Ctrl+Shift+B)', width=1280, height=840)
+                dpg.setup_dearpygui()
+                self._setup_nodes()
+                dpg.show_viewport()
+                self._dpg_context_ready = True
+            while dpg.is_dearpygui_running() and self.running:
+                dpg.render_dearpygui_frame()
+        finally:
+            with self._dpg_lock:
+                self._dpg_context_ready = False
+                try:
+                    dpg.destroy_context()
+                except Exception:
+                    pass
+            self.running = False
 
     def start(self):
         if not self.running:
             self.running = True
+            self.last_state_tuple = None
             if _HAS_DPG and dpg is not None:
-                self.thread = threading.Thread(target=self._run_dpg, daemon=True)
+                self.thread = threading.Thread(target=self._run_dpg, daemon=True, name="VoxelboxterDearPyGuiScripting")
                 self.thread.start()
-                logger.info("[Physical Scripting] DearPyGui window and Evaluation Pool activated.")
+                logger.info("[Physical Scripting] DearPyGui window and Evaluation Pool activated (Ctrl+Shift+B).")
             else:
                 logger.info("[Physical Scripting] Running PhysicalNodeEditor in headless dataflow mode (dearpygui not installed).")
-            self.eval_thread = threading.Thread(target=self._evaluation_worker, daemon=True)
+            self.eval_thread = threading.Thread(target=self._evaluation_worker, daemon=True, name="VoxelboxterScriptingEval")
             self.eval_thread.start()
 
     def stop(self):
         self.running = False
-        if self.thread:
+        if _HAS_DPG and dpg is not None and self._dpg_context_ready:
+            try:
+                dpg.stop_dearpygui()
+            except Exception:
+                pass
+        if self.thread and self.thread is not threading.current_thread():
             self.thread.join(timeout=2.0)
-        if self.eval_thread:
+        if self.eval_thread and self.eval_thread is not threading.current_thread():
             self.eval_thread.join(timeout=2.0)
+        self.thread = None
+        self.eval_thread = None
+
+    def toggle(self) -> bool:
+        """Toggle the DearPyGui Physical Scripting Console on/off (Ctrl+Shift+B)."""
+        if self.running:
+            self.stop()
+            return False
+        self.start()
+        return True
 
 
 # Canonical alias for scripting environment

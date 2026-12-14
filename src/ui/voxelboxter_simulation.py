@@ -2026,8 +2026,16 @@ class PointerlessOctree:
         """
         import pyopencl as cl
         import pyopencl.array as cl_array
-        
-        prg = cl.Program(ctx, self.get_pyopencl_kernel()).build()
+
+        prog_cache = getattr(self, "_cl_program_cache", None)
+        if prog_cache is None:
+            prog_cache = {}
+            self._cl_program_cache = prog_cache
+        ctx_key = id(ctx)
+        prg = prog_cache.get(ctx_key)
+        if prg is None:
+            prg = cl.Program(ctx, self.get_pyopencl_kernel()).build()
+            prog_cache[ctx_key] = prg
         
         # Prepare SVM buffers (CL_MEM_USE_HOST_PTR logic conceptually encapsulated)
         mf = cl.mem_flags
@@ -2628,6 +2636,15 @@ WORLDGEN_PRESETS: Dict[str, Dict[str, Any]] = {
 }
 
 
+_CUSTOM_WORLDGEN_EVALUATORS: Dict[str, Any] = {}
+
+
+def register_worldgen_preset(preset_id: str, metadata: Dict[str, Any], field_fn: Any) -> None:
+    """Register a custom Voxelboxter worldgen preset metadata + field evaluator fn(x, y, z, cfg, phase)."""
+    WORLDGEN_PRESETS[str(preset_id)] = copy.deepcopy(metadata)
+    _CUSTOM_WORLDGEN_EVALUATORS[str(preset_id)] = field_fn
+
+
 def list_worldgen_presets() -> List[Dict[str, Any]]:
     """Return serializable metadata for all selectable Voxelboxter worldgen presets."""
     return [copy.deepcopy(v) for v in WORLDGEN_PRESETS.values()]
@@ -2873,6 +2890,9 @@ class VoxelboxterWorldGenerator:
             solid = dist_shell <= (cfg.density_threshold * 1.45) or (refl >= 6 and dist_shell <= cfg.density_threshold * 2.2)
             mat_id = 11 if refl % 2 == 0 else 12
             return solid, mat_id, ["coxeter", "limit_world", "fractal_isolation"]
+
+        if preset in _CUSTOM_WORLDGEN_EVALUATORS:
+            return _CUSTOM_WORLDGEN_EVALUATORS[preset](x, y, z, cfg, phase)
 
         return False, 1, ["voxelboxter"]
 
@@ -3204,68 +3224,6 @@ class VoxelboxterWorldGenerator:
         if on_road_chunk:
             added += self._apply_bspline_corridor_to_chunk(
                 cx_chunk, cy_chunk, cz_chunk, graph, octree=octree, chunk_size=chunk_size, seed=cfg.seed, min_clearance=8
-            )
-        return added
-
-        for lx in range(chunk_size):
-            gx = x0 + lx
-            for ly in range(chunk_size):
-                gy = y0 + ly
-                for lz in range(chunk_size):
-                    gz = z0 + lz
-                    cell = (gx, gy, gz)
-                    if cell in graph.blocks:
-                        continue
-                    solid, mat_id, cell_tags = self._evaluate_field(chunk_preset, gx, gy, gz, fine_cfg, rng_phase)
-                    if not solid:
-                        continue
-                    if cfg.vein_abundance > 0.0:
-                        h_val = ((gx * 73856093) ^ (gy * 19349663) ^ (gz * 83492791) ^ cfg.seed) & 0xFFFF
-                        if (h_val / 65535.0) < (cfg.vein_abundance * 0.14):
-                            mat_id = 11
-                    blk = Block(
-                        local_cell=cell,
-                        rotation=(0, 0, 0, 1),
-                        material_id=mat_id,
-                        health=100.0,
-                        parent_id=f"chunk_{cx_chunk}_{cy_chunk}_{cz_chunk}_{chunk_preset}",
-                        tags=list(cell_tags),
-                        public_domain_tags=list(preset_meta["tags"]),
-                    )
-                    graph.add_block(blk)
-                    if octree is not None and hasattr(octree, "insert_voxel"):
-                        octree.insert_voxel(gx + chunk_size * 4, gy + chunk_size * 4, gz + chunk_size * 4, mat_id)
-                    added += 1
-
-        # Keep P2P N/S/E/W transit roads paved and cleared in chunks intersecting y in [0..5]
-        if on_road_chunk:
-            for lx in range(chunk_size):
-                gx = x0 + lx
-                for lz in range(chunk_size):
-                    gz = z0 + lz
-                    on_ew = (abs(gz) <= 2)
-                    on_ns = (abs(gx) <= 2)
-                    if on_ew or on_ns:
-                        road_cell = (gx, 0, gz)
-                        if road_cell not in graph.blocks:
-                            graph.add_block(
-                                Block(
-                                    local_cell=road_cell,
-                                    rotation=(0, 0, 0, 1),
-                                    material_id=3,
-                                    health=150.0,
-                                    parent_id="p2p_patch_road",
-                                    tags=["p2p_road", "transit_corridor"],
-                                    public_domain_tags=["voxelboxter", "p2p_road"],
-                                )
-                            )
-                            added += 1
-                        for dy in (1, 2, 3, 4, 5):
-                            graph.blocks.pop((gx, dy, gz), None)
-        # Carve continuous arched B-spline P2P cave corridors across streamed chunks (non-block spline ribbon renders the deck)
-        if on_road_chunk:
-            added += self._apply_bspline_corridor_to_chunk(
-                cx_chunk, cy_chunk, cz_chunk, graph, octree=octree, chunk_size=chunk_size, seed=cfg.seed, min_clearance=5, pave_blocks=False
             )
         return added
 

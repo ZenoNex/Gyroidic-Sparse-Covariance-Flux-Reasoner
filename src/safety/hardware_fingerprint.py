@@ -76,7 +76,14 @@ get_hardware_fingerprint = get_stable_hardware_fingerprint
 def discover_public_ip() -> str:
     """
     Discovers the node's public IP address via wide-web echo protocols.
+    Immediately returns 127.0.0.1 when CryptographicCircuitBreaker air-gap sovereignty is engaged.
     """
+    try:
+        from src.safety.pqc_crypto import CryptographicCircuitBreaker
+        if CryptographicCircuitBreaker.get_instance().is_airgapped:
+            return "127.0.0.1"
+    except Exception:
+        pass
     echo_services = [
         "https://api.ipify.org",
         "https://icanhazip.com",

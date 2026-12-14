@@ -688,9 +688,10 @@ class DataViewer:
             return
         fpath = os.path.join(self.base_path, fname)
         try:
-            data = torch.load(fpath, map_location='cpu', weights_only=False)
+            from src.safety.pqc_crypto import TopologicalAntivirusScanner
+            data = TopologicalAntivirusScanner.safe_load_file(fpath, map_location='cpu')
         except Exception as e:
-            messagebox.showerror("Load error", str(e))
+            messagebox.showerror("Load / Antivirus Quarantine Error", str(e))
             return
         if not isinstance(data, dict):
             messagebox.showinfo("N/A", "Payload is not a dict.")
@@ -753,13 +754,13 @@ class DataViewer:
             return
 
         try:
+            from src.safety.pqc_crypto import TopologicalAntivirusScanner
             if fname.endswith('.pt'):
-                data = torch.load(fpath, map_location='cpu', weights_only=False)
+                data = TopologicalAntivirusScanner.safe_load_file(fpath, map_location='cpu')
                 self._show_pt(data, fname, fsize)
                 self.update_visualization(data, fname)
             elif fname.endswith('.pkl'):
-                with open(fpath, 'rb') as f:
-                    data = pickle.load(f)
+                data = TopologicalAntivirusScanner.safe_load_file(fpath, map_location='cpu')
                 self._show_object(data, fname)
                 self.update_visualization(data, fname)
             elif fname.endswith(('.arrow', '.feather')) and _HAS_PYARROW:
@@ -774,7 +775,7 @@ class DataViewer:
                 self._show_object(data, fname)
                 self.update_visualization(data, fname)
             elif fname.endswith(('.npy', '.npz')):
-                np_data = np.load(fpath)
+                np_data = TopologicalAntivirusScanner.safe_load_file(fpath, map_location='cpu')
                 if isinstance(np_data, np.lib.npyio.NpzFile):
                     data = {k: torch.from_numpy(np_data[k]) for k in np_data.files}
                 else:

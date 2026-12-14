@@ -12,6 +12,11 @@ Date: August 2026
 
 import os
 import sys
+
+_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
 import json
 import time
 import argparse
@@ -154,8 +159,14 @@ class PatchStateResource(_PyBevyResourceBase):
         self.local_inventory = InventoryComponent()
         self.local_peer_id = "ADMIN_OWNER_1337"
         
-        # Self-gift admin role since we host the patch
-        self.permissions.roles[self.local_peer_id] = Role.ADMIN
+        # Grant ADMIN on unconfigured local profiles; enforce Argon2id /login when Option-D passphrase hygiene is active
+        try:
+            from src.safety.hardware_fingerprint import load_or_create_node_salt_envelope
+            _salt_env = load_or_create_node_salt_envelope()
+            _requires_pass = bool(getattr(_salt_env, "passphrase_auth", None))
+        except Exception:
+            _requires_pass = False
+        self.permissions.roles[self.local_peer_id] = Role.BUILDER if _requires_pass else Role.ADMIN
         self.copyable_text_enabled = True
         self.alien_script_locked = True
         self.admin_password_tooltip = (
@@ -548,6 +559,96 @@ def setup_scene(commands: 'Commands'):
             Transform.from_xyz(-10.0, 20.0, 10.0),
         )
 
+def toggle_physical_node_editor(state: 'PatchStateResource', force_open: bool = False) -> bool:
+    """
+    Toggle (or force-open) the native DearPyGui Physical Scripting Console
+    (`src/scripting/node_environment.py`) via Ctrl+Shift+B or `/addon node`.
+    """
+    if PhysicalNodeEditor is None:
+        logging.warning("[Physical Scripting] PhysicalNodeEditor (src/scripting/node_environment.py) unavailable.")
+        return False
+    with state.lock:
+        if state.node_editor is None:
+            state.node_editor = PhysicalNodeEditor(patch_state=state)
+        fpos = getattr(state, "_fps_pos", [-14.0, 1.05, 0.0])
+        fyaw = float(getattr(state, "_fps_yaw", -1.5707963))
+        import math as _m
+        ax = int(round((fpos[0] - _m.sin(fyaw) * 4.5) / 0.5))
+        ay = int(round((fpos[1] + 1.0) / 0.5))
+        az = int(round((fpos[2] - _m.cos(fyaw) * 4.5) / 0.5))
+        if not state.node_editor.running:
+            state._script_anchor_cell = (ax, ay, az)
+        if force_open:
+            if not state.node_editor.running:
+                state.node_editor.start()
+            return True
+        is_open = bool(state.node_editor.toggle())
+        logging.info(
+            "[Physical Scripting] DearPyGui Console %s (Ctrl+Shift+B).",
+            "OPENED" if is_open else "CLOSED",
+        )
+        return is_open
+
+
+def _apply_scripted_routine_overlay(state: 'PatchStateResource') -> None:
+    """
+    Non-destructively overlay `state.routine` layers onto `state.graph.blocks`
+    near `_script_anchor_cell`, preserving procedural Gyroid worldgen terrain.
+    """
+    from src.ui.voxelboxter_simulation import Block
+    prev_cells = set(getattr(state, "_scripted_addon_cells", set()) or set())
+    touched_chunks = set()
+    cbk = getattr(state, "_chunk_block_keys", None)
+
+    for old_c in prev_cells:
+        if old_c in state.graph.blocks:
+            state.graph.remove_block(old_c)
+            ck = (old_c[0] // 32, old_c[1] // 32, old_c[2] // 32)
+            touched_chunks.add(ck)
+            if cbk is not None and ck in cbk:
+                try:
+                    cbk[ck].remove(old_c)
+                except ValueError:
+                    pass
+
+    new_scripted = set()
+    if state.routine.layers:
+        ax, ay, az = getattr(state, "_script_anchor_cell", (-20, 4, 0))
+        addon_graph = state.routine.generate_graph()
+        for local_c, blk in addon_graph.blocks.items():
+            wc = (int(local_c[0]) + ax, int(local_c[1]) + ay, int(local_c[2]) + az)
+            if wc not in state.graph.blocks:
+                placed = Block(
+                    local_cell=wc,
+                    rotation=getattr(blk, "rotation", (0, 0, 0, 1)),
+                    material_id=getattr(blk, "material_id", 20),
+                    health=float(getattr(blk, "health", 100.0)),
+                    parent_id="node_scripted_mod",
+                    tags=["scripted_addon", "dearpygui_node"],
+                    public_domain_tags=["voxelboxter", "physical_scripting"],
+                )
+                state.graph.add_block(placed)
+                new_scripted.add(wc)
+                ck = (wc[0] // 32, wc[1] // 32, wc[2] // 32)
+                touched_chunks.add(ck)
+                if cbk is not None:
+                    cbk.setdefault(ck, []).append(wc)
+
+    state._scripted_addon_cells = new_scripted
+    if touched_chunks:
+        pb_map = getattr(state, "_prebuilt_chunk_meshes", None)
+        if pb_map is not None:
+            for ck in touched_chunks:
+                pb_map.pop(ck, None)
+        if getattr(state, "_pybevy_meshes_spawned", False):
+            dirty_set = getattr(state, "_dirty_cubic_chunks", None)
+            if dirty_set is None:
+                dirty_set = set()
+            dirty_set.update(touched_chunks)
+            state._dirty_cubic_chunks = dirty_set
+        state.mesh_dirty = True
+
+
 def simulate_engine(state: 'ResMut[PatchStateResource]', commands: 'Commands'):
     """
     ECS System: Processes the Dual Engine logic.
@@ -556,11 +657,11 @@ def simulate_engine(state: 'ResMut[PatchStateResource]', commands: 'Commands'):
     """
     with state.lock:
         if state.mode == EngineMode.CREATION:
-            # Rebuild graph non-destructively from the addon layer stack when addon layers exist
+            # Overlay addon layer stack non-destructively onto worldgen terrain
             if state.graph.dirty:
-                if state.routine.layers:
-                    logging.info(f"[Creation Mode] Rebuilding graph from {len(state.routine.layers)} layers...")
-                    state.graph = state.routine.generate_graph()
+                if state.routine.layers or getattr(state, "_scripted_addon_cells", None):
+                    logging.info(f"[Creation Mode] Applying {len(state.routine.layers)} scripted addon layers...")
+                    _apply_scripted_routine_overlay(state)
                 state.graph.dirty = False
                 state.mesh_dirty = True
                 
@@ -603,6 +704,8 @@ def simulate_engine(state: 'ResMut[PatchStateResource]', commands: 'Commands'):
                     except Exception:
                         pass
             if state.graph.dirty:
+                if any(getattr(l, "name", "").startswith("NodeCompiledMod_") for l in state.routine.layers) or getattr(state, "_scripted_addon_cells", None):
+                    _apply_scripted_routine_overlay(state)
                 if len(state.graph.blocks) <= 8000:
                     islands = state.graph.find_disconnected_components()
                     if len(islands) > 1:
@@ -1814,6 +1917,20 @@ def animate_pybevy_world_system(
         state._fps_noclip = not bool(state._fps_noclip)
         logging.info("[FPS] Noclip/Free-Fly mode: %s", state._fps_noclip)
 
+    # Ctrl+Shift+B toggles native DearPyGui Physical Scripting Console (src/scripting/node_environment.py)
+    ctrl_held = bool(
+        keys.pressed(KeyCode.ControlLeft)
+        or (hasattr(KeyCode, "ControlRight") and keys.pressed(KeyCode.ControlRight))
+    )
+    shift_held = bool(keys.pressed(KeyCode.ShiftLeft) or keys.pressed(KeyCode.ShiftRight))
+    if ctrl_held and shift_held and keys.just_pressed(KeyCode.KeyB):
+        editor_open = toggle_physical_node_editor(state)
+        if editor_open:
+            state._cursor_locked = False
+            for cur in q_cursor:
+                cur.grab_mode = CursorGrabMode.None_
+                cur.visible = True
+
     # Mouse look (when cursor locked or right mouse held) + Arrow keys fallback
     md = mouse_motion.delta
     if getattr(state, "_cursor_locked", False) or mouse_btns.pressed(MouseButton.Right()):
@@ -2452,33 +2569,39 @@ def abeb_lifecycle_system(state: 'ResMut[PatchStateResource]'):
 
 def _audit_and_execute_voxel_command(state: Any, code: str, is_exec: bool = False) -> Dict[str, Any]:
     """
-    Audits untrusted /eval or /exec code through ResonantSVNNOracle.audit_untrusted_code_and_state()
-    before execution. Refuses blocked escape attempts cleanly without mutating state.
+    Audits and executes untrusted /eval or /exec code strictly inside the out-of-process
+    UnsafeIsolationSandbox via ResonantSVNNOracle.audit_untrusted_code_and_state().
+    Never executes raw exec()/eval() inside the parent CPython heap.
     """
     svnn_oracle = getattr(state, "svnn_oracle", None)
-    if svnn_oracle is not None:
-        import hashlib
-        hidden_dim = int(getattr(svnn_oracle, "hidden_dim", 32) or 32)
-        digest = hashlib.blake2s(code.encode("utf-8"), digest_size=32).digest()
-        vals = [((digest[i % len(digest)] / 255.0) * 2.0 - 1.0) for i in range(hidden_dim)]
-        voxel_state = torch.tensor(vals, dtype=torch.float32).view(1, 1, hidden_dim)
-        audit_res = svnn_oracle.audit_untrusted_code_and_state(
-            code=code,
-            voxel_state=voxel_state,
-            entry_fn="run_flow",
-        )
-        sb = audit_res.get("sandbox_result", {}) if isinstance(audit_res, dict) else {}
-        if audit_res.get("escape_blocked", False) or sb.get("status") == "BLOCKED_ESCAPE_ATTEMPT":
-            violations = sb.get("audit", {}).get("violations", ["escape_attempt"])
-            logging.warning(f"[SVNN Oracle Refusal] Blocked unsafe {'exec' if is_exec else 'eval'}: {violations}")
-            return {"executed": False, "blocked": True, "audit": audit_res, "result": None}
+    if svnn_oracle is None:
+        logging.warning("[SVNN Oracle Refusal] Sandbox unavailable; refusing in-process execution.")
+        return {"executed": False, "blocked": True, "audit": {}, "result": None}
 
-    scope = {"state": state, "torch": torch, "logging": logging}
-    if is_exec:
-        exec(code, scope)
-        return {"executed": True, "blocked": False, "result": None}
-    res = eval(code, scope)
-    return {"executed": True, "blocked": False, "result": res}
+    import hashlib
+    hidden_dim = int(getattr(svnn_oracle, "hidden_dim", 32) or 32)
+    digest = hashlib.blake2s(code.encode("utf-8"), digest_size=32).digest()
+    vals = [((digest[i % len(digest)] / 255.0) * 2.0 - 1.0) for i in range(hidden_dim)]
+    voxel_state = torch.tensor(vals, dtype=torch.float32).view(1, 1, hidden_dim)
+
+    wrapped_code = code if ("def run_flow" in code or is_exec) else f"def run_flow(payload):\n    return ({code})\n"
+    audit_res = svnn_oracle.audit_untrusted_code_and_state(
+        code=wrapped_code,
+        voxel_state=voxel_state,
+        entry_fn="run_flow",
+    )
+    sb = audit_res.get("sandbox_result", {}) if isinstance(audit_res, dict) else {}
+    if audit_res.get("escape_blocked", False) or sb.get("status") == "BLOCKED_ESCAPE_ATTEMPT":
+        violations = sb.get("audit", {}).get("violations", ["escape_attempt"])
+        logging.warning(f"[SVNN Oracle Refusal] Blocked unsafe {'exec' if is_exec else 'eval'}: {violations}")
+        return {"executed": False, "blocked": True, "audit": audit_res, "result": None}
+
+    return {
+        "executed": sb.get("status") in ("EXECUTED", "NO_ENTRYPOINT"),
+        "blocked": False,
+        "audit": audit_res,
+        "result": sb.get("result"),
+    }
 
 
 def monitor_chat_system(state: 'ResMut[PatchStateResource]'):
@@ -2502,15 +2625,7 @@ def monitor_chat_system(state: 'ResMut[PatchStateResource]'):
                         # Example command parsing: /addon bspline 10 10 10
                         parts = cmd.split()
                         if len(parts) >= 2 and parts[1] == "node":
-                            if PhysicalNodeEditor:
-                                if state.node_editor is None:
-                                    state.node_editor = PhysicalNodeEditor(patch_state=state)
-                                if not state.node_editor.running:
-                                    state.node_editor.start()
-                                else:
-                                    logging.info("[Unified Terminal] Node Editor is already running.")
-                            else:
-                                logging.warning("[Unified Terminal] Node Editor not available.")
+                            toggle_physical_node_editor(state, force_open=True)
                         elif len(parts) >= 2 and parts[1] == "bspline":
                             try:
                                 # /addon bspline [latent_dim]
@@ -2551,6 +2666,23 @@ def monitor_chat_system(state: 'ResMut[PatchStateResource]'):
                         logging.info(f"[Unified Terminal] Copied selectable text to clipboard ({len(text_to_copy)} chars).")
                 elif cmd in ("/admin_info", "/jei_admin", "/password_files"):
                     logging.info(f"\n{state.admin_password_tooltip}")
+                elif cmd.startswith("/login "):
+                    pw = cmd[7:].strip()
+                    from src.safety.hardware_fingerprint import verify_node_account
+                    if verify_node_account(passphrase=pw):
+                        state.permissions.roles[state.local_peer_id] = Role.ADMIN
+                        logging.info("[Security] Argon2id Option-D passphrase verified. Elevated to Role.ADMIN.")
+                    else:
+                        logging.warning("[Security] Argon2id Option-D passphrase verification failed.")
+                elif cmd.startswith("/airgap"):
+                    from src.safety.pqc_crypto import CryptographicCircuitBreaker
+                    cb = CryptographicCircuitBreaker.get_instance()
+                    arg = cmd[7:].strip().lower()
+                    if arg in ("off", "reset"):
+                        st_cb = cb.reset_airgap()
+                    else:
+                        st_cb = cb.engage_airgap("VOXELBOXTER_OPERATOR_COMMAND")
+                    logging.info(f"[Security] Cryptographic Circuit-Breaker status: {st_cb}")
                 elif cmd.startswith("/eval "):
                     if role in (Role.ADMIN, Role.BUILDER):
                         expr = cmd[6:].strip()
@@ -2869,6 +3001,11 @@ def run_client(
         app.run()
     finally:
         state.stop_event.set()
+        if state.node_editor is not None:
+            try:
+                state.node_editor.stop()
+            except Exception:
+                pass
     return boot_report
 
 

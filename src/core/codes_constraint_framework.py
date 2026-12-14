@@ -85,14 +85,19 @@ class CODESConstraintFramework(nn.Module):
         from src.core.chern_simons_gasket import ChernSimonsGasket
         self.chern_simons_gasket = ChernSimonsGasket(manifold_dim=state_dim, device=str(DEVICE))
         
+    _CUSTOM_CONSTRAINT_INITIALIZERS: Dict[str, Any] = {}
+
+    @classmethod
+    def register_constraint_initializer(cls, name: str, init_fn: Any) -> None:
+        """Register a custom constraint initializer fn(framework, constraint_id) -> Tensor[state_dim, state_dim]."""
+        cls._CUSTOM_CONSTRAINT_INITIALIZERS[str(name)] = init_fn
+
     def add_constraint(self, constraint_id: int, constraint_type: str = 'quadratic'):
         """Add a new constraint to the system."""
         if constraint_id >= self.max_constraints:
             raise ValueError(f"Constraint ID {constraint_id} exceeds maximum {self.max_constraints}")
         
-        self.active_constraints[constraint_id] = True
-        
-        # Initialize constraint based on type
+        # Initialize constraint based on type before activating slot
         if constraint_type == 'quadratic':
             # Positive definite quadratic form
             # SILICON SOVEREIGNTY: Replace stochastic initialization with Honest Jitter
@@ -115,6 +120,13 @@ class CODESConstraintFramework(nn.Module):
                 W[i, i] = 1.0 / (abs(val) + 1e-8)
             
             self.constraint_weights[constraint_id].data = W
+        elif constraint_type in self._CUSTOM_CONSTRAINT_INITIALIZERS:
+            W = self._CUSTOM_CONSTRAINT_INITIALIZERS[constraint_type](self, constraint_id)
+            self.constraint_weights[constraint_id].data = W
+        else:
+            raise ValueError(f"Unknown constraint_type: {constraint_type!r}")
+
+        self.active_constraints[constraint_id] = True
     
     def compute_constraint_energy(self, state: torch.Tensor, constraint_id: int) -> torch.Tensor:
         """Compute energy for a specific constraint."""

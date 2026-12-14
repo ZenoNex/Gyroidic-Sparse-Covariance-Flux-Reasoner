@@ -2924,10 +2924,10 @@ class TracerOxygenAtmosphereEngine:
         for idx in range(self.num_molecules):
             base_theta = (2.0 * math.pi * idx) / max(1, self.num_molecules)
             theta = (base_theta + _honest_uniform(-0.25, 0.25)) % (2.0 * math.pi)
-            phi = _honest_uniform(0.2, math.pi - 0.2)
+            phi = _honest_uniform(0.35, math.pi - 0.35)
             vx = math.sin(phi) * math.cos(theta) * self.molecule_speed
-            vy = math.sin(phi) * math.sin(theta) * self.molecule_speed
-            vz = math.cos(phi) * self.molecule_speed
+            vz = math.sin(phi) * math.sin(theta) * self.molecule_speed
+            vy = math.cos(phi) * self.molecule_speed * 0.5
             self.molecules.append(TracerMolecule(
                 position=list(self.emitter_pos),
                 velocity=[vx, vy, vz],

@@ -57,11 +57,13 @@ from src.codec.image_extension import ImageProcessor
 
 # Silicon Sovereignty hardware resolution (PyOpenCL host staging / CPU substrate independence)
 try:
-    from src.core.device_utils import DEVICE, get_torch_device, get_preferred_device
+    from src.core.device_utils import DEVICE, safe_torch_load, get_torch_device, get_preferred_device
 except ImportError:
     try:
-        from core.device_utils import DEVICE, get_torch_device, get_preferred_device
+        from core.device_utils import DEVICE, safe_torch_load, get_torch_device, get_preferred_device
     except ImportError:
+        def safe_torch_load(path_or_file, map_location="cpu", weights_only=False):
+            return torch.load(path_or_file, map_location=map_location, weights_only=weights_only)
         def get_torch_device(target_hardware: str) -> str:
             if str(target_hardware).lower() == "opencl":
                 return "cpu"
@@ -70,9 +72,12 @@ except ImportError:
             return "opencl"
         DEVICE = torch.device("cpu")
 
-# Import training examples
-sys.path.append('examples')
-from enhanced_temporal_training import NonLobotomyTemporalModel, NonLobotomyTemporalTrainer
+# Canonical non-lobotomy temporal trainer (prefer src.training over legacy examples)
+try:
+    from src.training.enhanced_temporal_training import NonLobotomyTemporalModel, NonLobotomyTemporalTrainer
+except ImportError:
+    sys.path.append('examples')
+    from enhanced_temporal_training import NonLobotomyTemporalModel, NonLobotomyTemporalTrainer
 
 @dataclass
 class DatasetConfig:
@@ -130,7 +135,7 @@ class SovereignDynamicDataset(torch.utils.data.Dataset):
             legacy_path = self.dataset_path / "processed_data.pt"
             if legacy_path.exists():
                 print(f"   [WARN] Legacy dataset detected at {legacy_path}. Loading into memory (one last time).")
-                self.data = torch.load(legacy_path)
+                self.data = safe_torch_load(legacy_path, map_location='cpu', weights_only=False)
                 self.num_samples = len(self.data)
                 self.is_legacy = True
             else:
@@ -168,7 +173,7 @@ class SovereignDynamicDataset(torch.utils.data.Dataset):
         if chunk_idx != self._current_chunk_idx:
             chunk_path = self.dataset_path / "chunks" / f"chunk_{chunk_idx}.pt"
             if chunk_path.exists():
-                self._current_chunk_data = torch.load(chunk_path)
+                self._current_chunk_data = safe_torch_load(chunk_path, map_location='cpu', weights_only=False)
                 self._current_chunk_idx = chunk_idx
             else:
                 return {}
@@ -713,9 +718,10 @@ class DatasetIngestionSystem:
                             # Sovereign Logistic Expansion maps byte structure to manifold
                             structural_embedding = engine((768,), seed_val=deterministic_seed, scaled=False)
                             
+                            file_size_bytes = mod_file.stat().st_size
                             sample = {
-                                'text': f"RAW_BYTE_TOPOLOGY:{hashlib.md5(raw_bytes).hexdigest()}",
-                                'length': len(raw_bytes),
+                                'text': f"RAW_BYTE_TOPOLOGY:{mod_file.name}:{structural_hash:08x}",
+                                'length': file_size_bytes,
                                 'source': f"minecraft_mod_raw_byte_stream",
                                 'metadata': {
                                     'world_name': config.source_path,
@@ -848,15 +854,25 @@ class DatasetIngestionSystem:
             
             print(f"[HF] Loading HuggingFace dataset: {config.source_path}")
             
-            # Load dataset
+            # Load dataset (support optional 'repo:config' syntax e.g. Salesforce/wikitext:wikitext-2-raw-v1)
+            hf_repo = config.source_path
+            hf_subset = None
+            if ':' in hf_repo and not hf_repo.startswith(('http://', 'https://')):
+                hf_repo, hf_subset = hf_repo.split(':', 1)
             if config.max_samples:
                 # Load streaming for large datasets
-                dataset = load_dataset(config.source_path, streaming=True)
+                dataset = load_dataset(hf_repo, hf_subset, streaming=True) if hf_subset else load_dataset(hf_repo, streaming=True)
                 # Take first max_samples
                 if 'train' in dataset:
                     dataset = dataset['train'].take(config.max_samples)
+                elif hasattr(dataset, 'keys'):
+                    first_split = next(iter(dataset.keys()))
+                    dataset = dataset[first_split].take(config.max_samples)
             else:
-                dataset = load_dataset(config.source_path)
+                dataset = load_dataset(hf_repo, hf_subset) if hf_subset else load_dataset(hf_repo)
+                if hasattr(dataset, 'keys'):
+                    split_name = 'train' if 'train' in dataset else next(iter(dataset.keys()))
+                    dataset = dataset[split_name]
             
             # Save to local directory
             dataset_path = self.data_dir / config.safe_name
@@ -1527,10 +1543,11 @@ class DatasetIngestionSystem:
             print(f"   Device: {self.device}")
             
             if model_config.get('type', 'temporal') == 'temporal':
+                num_funcs = model_config.get('num_functionals', model_config.get('functionals', 33))
                 model = NonLobotomyTemporalModel(
                     input_dim=model_config.get('input_dim', 768),
                     hidden_dim=model_config.get('hidden_dim', 256),
-                    num_functionals=model_config.get('num_functionals', 33),
+                    num_functionals=num_funcs,
                     poly_degree=model_config.get('poly_degree', 4),
                     device=self.device
                 )
@@ -1688,72 +1705,94 @@ class DatasetIngestionSystem:
             return False
     
     def _create_temporal_dataset(self, processed_data: List[Dict], config: TrainingConfig):
-        """Create temporal dataset from processed data."""
-        # Convert text data to embeddings (simplified)
+        """Create temporal dataset from processed data using semantic CanonicalProjector when available."""
         embeddings = []
-        
+        projector = getattr(self.engine, 'projector', None)
+        if projector is None:
+            try:
+                from src.data.canonical_projection import CanonicalProjector
+                projector = CanonicalProjector(dim=768, k=5, device='cpu')
+            except Exception:
+                projector = None
+
+        fallback_engine = None
         for sample in processed_data:
             if 'text' in sample:
-                # Simple embedding: hash-based projection (in real system, use proper embeddings)
                 text = sample['text']
-                # Create deterministic embedding from text hash using Sovereign Logistic Expansion
-                from src.core.honest_jitter import AgentSmithEngine
-                engine = AgentSmithEngine(device=torch.device('cpu'))
-                hash_val = sum(ord(c) for c in text[:100]) % 1000000
-                deterministic_seed = hash_val / 1000000.0
-                embedding = engine((768,), seed_val=deterministic_seed, scaled=False)
-                embeddings.append(embedding)
+                if 'metadata' in sample and isinstance(sample['metadata'], dict) and 'residue_vector' in sample['metadata']:
+                    vec = torch.tensor(sample['metadata']['residue_vector'], dtype=torch.float32)
+                    if vec.numel() < 768:
+                        vec = torch.nn.functional.pad(vec, (0, 768 - vec.numel()))
+                    embeddings.append(vec[:768])
+                elif projector is not None:
+                    try:
+                        proj_out = projector.project_text_to_state(text)
+                        vec = proj_out['state'].detach().cpu().flatten()
+                        if vec.numel() < 768:
+                            vec = torch.nn.functional.pad(vec, (0, 768 - vec.numel()))
+                        embeddings.append(vec[:768])
+                        continue
+                    except Exception:
+                        pass
+                if len(embeddings) == 0 or projector is None:
+                    if fallback_engine is None:
+                        from src.core.honest_jitter import AgentSmithEngine
+                        fallback_engine = AgentSmithEngine(device=torch.device('cpu'))
+                    hash_val = sum(ord(c) for c in text[:100]) % 1000000
+                    embeddings.append(fallback_engine((768,), seed_val=hash_val / 1000000.0, scaled=False))
             elif 'image_path' in sample and self.image_processor:
-                # Use Image Processor to embed image
                 try:
                     embedding = self.image_processor(sample['image_path'])
-                    # Output is [1, 768], flatten to [768]
                     embeddings.append(embedding.squeeze(0).cpu())
                 except Exception as e:
                      print(f"   [WARN] Failed to embed image {sample['image_path']}: {e}")
-                     # Fallback to random (Sovereign Jitter)
                      embeddings.append(harvest_honest_jitter((768,), scaled=False).cpu())
-        
+
+        if not embeddings:
+            from src.core.honest_jitter import AgentSmithEngine
+            fallback_engine = AgentSmithEngine(device=torch.device('cpu'))
+            embeddings = [fallback_engine((768,), seed_val=0.618, scaled=False) for _ in range(max(2, config.batch_size))]
+
         # Create simple temporal dataset
         class SimpleTemporalDataset:
             def __init__(self, embeddings, sequence_length=8):
                 self.embeddings = embeddings
                 self.sequence_length = sequence_length
-            
+                self._pad_emb = None
+
             def get_batch(self, batch_size=4):
                 sequences = []
                 targets = []
-                
-                for _ in range(batch_size):
-                    # Random sequence (Sovereign Jitter)
-                    _j_val = (harvest_honest_jitter((1,), scaled=False).cpu().item() + 1.0) / 2.0
-                    start_idx = int(_j_val * max(1, len(self.embeddings) - self.sequence_length))
+                max_start = max(1, len(self.embeddings) - self.sequence_length)
+                # Batch jitter sampling avoids single-element cache collision across batch_size
+                jitter_vec = (harvest_honest_jitter((batch_size,), scaled=False).cpu() + 1.0) / 2.0
+
+                for b_idx in range(batch_size):
+                    start_idx = int(float(jitter_vec[b_idx].item()) * max_start) % max(1, len(self.embeddings))
                     sequence = []
                     sequence_targets = []
-                    
+
                     for i in range(self.sequence_length):
                         if start_idx + i < len(self.embeddings):
                             sequence.append(self.embeddings[start_idx + i])
-                            # Target is next embedding (or same if at end)
                             target_idx = min(start_idx + i + 1, len(self.embeddings) - 1)
                             sequence_targets.append(self.embeddings[target_idx])
                         else:
-                            # Pad with deterministic boundary (Sovereign Logistic Expansion)
-                            from src.core.honest_jitter import AgentSmithEngine
-                            engine = AgentSmithEngine(device=torch.device('cpu'))
-                            pad_emb = engine((768,), seed_val=0.618, scaled=False)
-                            sequence.append(pad_emb)
-                            sequence_targets.append(pad_emb)
-                    
+                            if self._pad_emb is None:
+                                from src.core.honest_jitter import AgentSmithEngine
+                                self._pad_emb = AgentSmithEngine(device=torch.device('cpu'))((768,), seed_val=0.618, scaled=False)
+                            sequence.append(self._pad_emb)
+                            sequence_targets.append(self._pad_emb)
+
                     sequences.append(torch.stack(sequence))
                     targets.append(torch.stack(sequence_targets))
-                
+
                 return {
                     'sequences': torch.stack(sequences),
                     'targets': torch.stack(targets)
                 }
-        
-        return SimpleTemporalDataset(embeddings, sequence_length=config.batch_size)
+
+        return SimpleTemporalDataset(embeddings, sequence_length=max(2, config.batch_size))
     
     def run_training(self, model_name: str, dataset_name: str) -> bool:
         """Run training for a model-dataset pair."""
@@ -1835,7 +1874,9 @@ class DatasetIngestionSystem:
             model = self.models[model_name]
             final_trust = model.trust_scalars
             print(f"   Final trust: {[f'{t:.3f}' for t in final_trust.tolist()]}")
-            print(f"   Fossilized functionals: {(final_trust > config.fossilization_threshold).sum().item()}")
+            fossilized_count = int(model.is_fossilized.sum().item()) if hasattr(model, 'is_fossilized') else int((final_trust > config.fossilization_threshold).sum().item())
+            trust_above_thresh = int((final_trust > config.fossilization_threshold).sum().item())
+            print(f"   Fossilized functionals: {fossilized_count} (trust > {config.fossilization_threshold}: {trust_above_thresh})")
             
             # Save final state
             safe_trainer_key = trainer_key.replace(':', '_').replace(',', '_').replace('/', '_').replace('\\', '_')
@@ -1856,6 +1897,7 @@ class DatasetIngestionSystem:
                 if hasattr(model, 'is_fossilized') and model.is_fossilized.sum() == 0 and config.num_epochs > 0:
                     betti_collapse = 1 # Complete loss of structural anchors
                     
+                surv_pressure = float(final_metrics.get('survivorship_pressure', 0.1))
                 validation_veto = VetoSubspace()
                 veto_result = validation_veto.evaluate(
                     abort_score=1.0 - final_metrics.get('association_accuracy', 1.0),
@@ -1868,13 +1910,14 @@ class DatasetIngestionSystem:
                     betti_number_collapse=betti_collapse,
                     voynich_slip_degradation=0.0,
                     global_performance_improvement=0.1,
-                    topological_pressure=final_metrics.get('survivorship_pressure', 0.1),
+                    spectral_pressure=surv_pressure,
+                    homological_pressure=surv_pressure,
                     elapsed_seconds=0.1,
                     valence_hunger=0.1
                 )
                 
                 # Check critical unrecoverable topology violations
-                unrecoverable = any(s.level == validation_veto._evaluate_trajectory.__code__.co_consts[0] for s in veto_result.signals if s.triggered and not s.can_recover)
+                unrecoverable = any(s.triggered and not s.can_recover for s in veto_result.signals)
                 if unrecoverable or betti_collapse > 0:
                     print(f"   [VETO] SOUL FUSION ABORTED! Critical topological invariant violation.")
                     print(f"   [VETO] Active vetoes: {veto_result.active_vetoes}")
@@ -1891,9 +1934,9 @@ class DatasetIngestionSystem:
                 import os as _os
                 _root = _os.path.dirname(_os.path.abspath(__file__))
                 _soul_path = _os.path.join(_root, 'gyroid_state.pt')
-                # Load existing soul (may not exist yet)
+                # Load existing soul (may not exist yet) via canonical safe_torch_load
                 if _os.path.exists(_soul_path):
-                    _soul = torch.load(_soul_path, map_location='cpu')
+                    _soul = safe_torch_load(_soul_path, map_location='cpu', weights_only=False)
                 else:
                     _soul = {}
                 # Inject the offline model's state dict as the temporal model layer
@@ -1943,7 +1986,7 @@ class DatasetIngestionSystem:
         for name, config in self.datasets.items():
             dataset_path = self.data_dir / config.safe_name / "processed_data.pt"
             if dataset_path.exists():
-                data = torch.load(dataset_path)
+                data = safe_torch_load(dataset_path, map_location='cpu', weights_only=False)
                 sample_count = len(data)
             else:
                 sample_count = "Unknown"

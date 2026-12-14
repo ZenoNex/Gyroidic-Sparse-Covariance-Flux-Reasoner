@@ -68,6 +68,9 @@ class MangostienBSplineMod(AddonLayer):
 
     def execute(self, graph: StructuralGraph, gcve_pressure: Optional[torch.Tensor] = None):
         if not self.enabled: return
+        _, BlockCls, SliderCls, _ = _get_voxelboxter_classes()
+        if self.settings is None:
+            self.settings = SliderCls()
         
         with torch.no_grad():
             # Check yield projection before allowing generation
@@ -79,21 +82,30 @@ class MangostienBSplineMod(AddonLayer):
             if yielded_pressure.item() > 0.8 and not self.kagh.is_fossilized:
                 self.kagh.fossilize(structural_pressure=yielded_pressure.item())
 
-            u = torch.linspace(-1, 1, self.resolution)
+            res_cap = max(3, min(int(self.resolution), 24))
+            u = torch.linspace(-1, 1, res_cap)
             grid_u, grid_v, grid_w = torch.meshgrid(u, u, u, indexing='ij')
-            latent_coords = torch.stack([grid_u.flatten(), grid_v.flatten(), grid_w.flatten()], dim=-1)
+            base_coords = torch.stack([grid_u.flatten(), grid_v.flatten(), grid_w.flatten()], dim=-1)
+            if self.latent_dim <= 3:
+                latent_coords = base_coords[:, :self.latent_dim]
+            else:
+                repeats = (self.latent_dim // 3) + 1
+                harmonic_pad = torch.sin(base_coords.repeat(1, repeats) * 1.61803398875)[:, :self.latent_dim - 3]
+                latent_coords = torch.cat([base_coords, harmonic_pad], dim=-1)
             
             # Apply KAGH mapping (subject to gcve_pressure and Boltzmann stochasticity)
             spatial_coords = self.kagh(latent_coords, use_boltzmann=True, gcve_pressure=gcve_pressure)
+            max_abs = float(spatial_coords.abs().max().item()) if spatial_coords.numel() > 0 else 1.0
+            scale_factor = 4.0 if max_abs < 2.5 else 1.0
             
             for i in range(spatial_coords.shape[0]):
-                x, y, z = spatial_coords[i].tolist()
+                x, y, z = (spatial_coords[i] * scale_factor).tolist()
                 cell = (int(round(x)), int(round(y)), int(round(z)))
                 if cell not in graph.blocks:
                     # Health is tied to the yielded pressure from Mohr-Coulomb
                     health = 100.0 * yielded_pressure.item()
-                    b = Block(local_cell=cell, rotation=(0,0,0,1), 
-                              material_id=self.settings.material_id, health=health)
+                    b = BlockCls(local_cell=cell, rotation=(0,0,0,1), 
+                                 material_id=self.settings.material_id, health=health)
                     graph.add_block(b)
 
     def execute_non_voxelbloxter_primitives(self, gcve_pressure: Optional[torch.Tensor] = None) -> List[Any]:
@@ -131,6 +143,9 @@ class DarkMatterAttractorLayer(AddonLayer):
 
     def execute(self, graph: StructuralGraph, gcve_pressure: Optional[torch.Tensor] = None):
         if not self.enabled: return
+        _, BlockCls, SliderCls, _ = _get_voxelboxter_classes()
+        if self.settings is None:
+            self.settings = SliderCls()
         
         # Physical Seed via Honest Jitter (not math.random)
         seed_state = harvest_honest_jitter(torch.Size([1, 3]), scaled=False).squeeze(0)
@@ -158,9 +173,9 @@ class DarkMatterAttractorLayer(AddonLayer):
             cell = (int(round(x * 5)), int(round(y * 5)), int(round(z * 5)))
             
             if cell not in graph.blocks:
-                b = Block(local_cell=cell, rotation=(0,0,0,1), 
-                          material_id=self.settings.material_id, 
-                          health=100.0 * self.settings.topological_persistence)
+                b = BlockCls(local_cell=cell, rotation=(0,0,0,1), 
+                             material_id=self.settings.material_id, 
+                             health=100.0 * self.settings.topological_persistence)
                 graph.add_block(b)
 
 class BooleanXORLayer(AddonLayer):

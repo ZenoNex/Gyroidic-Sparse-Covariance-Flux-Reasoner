@@ -4,7 +4,7 @@ from flask_cors import CORS
 import requests
 
 app = Flask(__name__)
-CORS(app)
+CORS(app, resources={r"/api/*": {"origins": [r"http://127\.0\.0\.1(:\d+)?", r"http://localhost(:\d+)?"]}})
 
 MAIN_BACKEND_URL = os.environ.get("MAIN_BACKEND_URL", "http://localhost:8000")
 
@@ -24,8 +24,8 @@ def get_status():
 def get_scripting_resources():
     """Query material properties and resource parameters from ResourceRegistry."""
     try:
-        from src.scripting.node_environment import ResourceRegistry
-        registry = ResourceRegistry()
+        from src.scripting.node_environment import get_shared_resource_registry
+        registry = get_shared_resource_registry()
         resources = [
             {
                 "name": r.name,
@@ -46,8 +46,8 @@ def get_scripting_resources():
 def get_ore_dictionary():
     """Query unified canonical material tags from OreDictionary."""
     try:
-        from src.scripting.node_environment import OreDictionary
-        ore_dict = OreDictionary()
+        from src.scripting.node_environment import get_shared_ore_dictionary
+        ore_dict = get_shared_ore_dictionary()
         mappings = {
             tag: ore_dict.get_materials(tag)
             for tag in ore_dict._tag_to_materials
@@ -58,5 +58,6 @@ def get_ore_dictionary():
 
 if __name__ == '__main__':
     port = int(os.environ.get("VOXELBOXTER_PORT", 1337))
-    print(f"[Voxelboxter Backend] Listening on port {port} and forwarding to Main Backend at {MAIN_BACKEND_URL}")
-    app.run(host='0.0.0.0', port=port, debug=False)
+    bind_host = os.environ.get("VOXELBOXTER_HOST", "127.0.0.1")
+    print(f"[Voxelboxter Backend] Listening on {bind_host}:{port} and forwarding to Main Backend at {MAIN_BACKEND_URL}")
+    app.run(host=bind_host, port=port, debug=False)

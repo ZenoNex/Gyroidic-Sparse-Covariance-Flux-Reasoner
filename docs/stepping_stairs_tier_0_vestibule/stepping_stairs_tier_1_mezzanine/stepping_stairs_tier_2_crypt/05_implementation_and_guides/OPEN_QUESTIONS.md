@@ -177,7 +177,7 @@ These questions from the original plan have been resolved:
 | Q10.4 Elipsodistrophy Switching | [OK] Resolved (Decoupled continuous density tensor from 2D percolation threshold) |
 | Q10.5 Drucker-Prager Convexity | [OK] Resolved (Euler-Heisenberg cubic screening & Feshbach-Zeno boundary decay in `SolitonStabilityHealer`) |
 | Q10.6 SAR* Computability | [OK] Resolved (Derived from PAS_h, Atrophy, & Veto Count in src/core/veto_subspace.py) |
-| Q10.7 SLERP/LERP Mode Labeling | Unresolved / Aliased (`mode` emits `'interior' \| 'grazing' \| 'switching' \| 'undefined'`; literal `'slerp' \| 'lerp' \| 'void'` alias open) |
+| Q10.7 SLERP/LERP Mode Labeling | [OK] Resolved (`ZeitgeistRouter._build_diagnostics` emits canonical `nav_mode` `'SLERP' \| 'LERP' \| 'VOID'` alongside `mode`) |
 | Q10.8 Anti-Disentanglement | [OK] Resolved (System 2 Hyperbolic Unfolding) |
 | Q11.1 LSS Correlation Break | [OK] Implemented (Exponential suppression factor $\beta$) |
 | Q11.2 Fibonacci Multipoles | [OK] Implemented (FibonacciResonanceEntropy + CoherentPrimeResonance) |
@@ -363,7 +363,7 @@ When high-density states are packed into the latent representation, the compress
 2. **Rehybridized Modes (2026-11-29 Backport)**: True cumulative-probability `top_p` nucleus filtering (`ResonanceLarynx.filter_logits_top_k_top_p`), multi-hypothesis topological `beam` search (`num_beams > 1`), `CODES v40` Lawful Emission vs. `honest_multinomial` runtime arbitration (`LazarusSoftmax.resolve_emission_regime` + `compute_live_pas_and_drift` using live `PAS_h`, `PAS_zeta`, and $\kappa$), and bimodal hard `argmax(M)` Birkhoff switching (`ObscuredBirkhoffManifold.project_bimodal` in `birkhoff_projection.py` + `ModularAttention`) are now unified in [`src/models/diegetic_heads.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/diegetic_heads.py), with `diegetic_backend.py`, `voxelboxter_simulation.py`, the 7 ingestor loops, `garden_statistical_attractors.py`, `operational_admm.py`, and `quantum_inspired_reasoning.py` migrated onto them.
 
 
-### Q13.5 Cosmological-Polytope Facet Forms, "Sociahedron" Disambiguation, and Gap 3 / Gap 4 Resolution
+### Q13.6 Cosmological-Polytope Facet Forms, "Sociahedron" Disambiguation, and Gap 3 / Gap 4 Resolution
 **Status**: [OK] **RESOLVED & WIRED**.
 - **Cosmological-Polytope Facet Forms (`PolynomialADMRSolver.evaluate_cosmological_polytope_facet_form`, `src/core/admr_solver.py`)**: Replaces heuristic/penalty scoring on sub-graph couplings with positive-geometry facet slacks $\sum_{v \in S} x_v + \sum_{e \in \partial S} y_e$. Hitting a boundary facet (`|min_slack| <= eps`, `SEAM_FACTORIZATION`) triggers lawful factorization / `CRT_switch`, whereas leaving the positive domain (`min_slack < -eps`, `BOUNDARY_REFUSAL`) triggers `BoundaryState` / `BOT` refusal.
 - **"Sociahedron" Locked Definition**: Formally specified as the **Graph-Associahedron / Nested-Set Polytope $\mathcal{A}(G)$** (`PolynomialADMRSolver.evaluate_graph_associahedron_sociahedron`) over multi-agent/archetype coupling graphs $G = (V, E)$, where facets are connected tubes $T \subsetneq V$ and vertices are maximal compatible nested tubings (generalizing Stasheff $K_{n+1}$, Cyclohedron, and Permutohedron).

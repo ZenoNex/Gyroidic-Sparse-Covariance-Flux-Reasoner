@@ -598,6 +598,8 @@ class BonfireNomadicRing:
         
         # Callback for when a foreign Agent Smith payload is received
         self.on_agent_smith_received = None
+        self.require_pqc_signatures: bool = True
+        self.quarantined_packets: List[Dict[str, Any]] = []
 
     def _handle_network_update(self, state_update: Dict):
         """Callback for incoming state updates from the Freenet contract."""
@@ -633,32 +635,79 @@ class BonfireNomadicRing:
                 logger.warning(f"[BONFIRE] Rejected corrupted CRT Channel {channel_id} from {peer_id}")
 
     def _handle_agent_smith_update(self, state_update: Dict):
-        """Callback for incoming Agent Smith payloads (Base64 encoded, PQC-verified, weights_only=True)."""
-        peer_id = state_update.get("peer_id", "unknown")
+        """Callback for incoming Agent Smith payloads (ML-DSA-65 mandatory, P-256 blocked, Antivirus-scanned, weights_only=True)."""
+        if not isinstance(state_update, dict):
+            return
+        from src.safety.pqc_crypto import (
+            ClassicalCryptoDeprecationGuard,
+            CryptographicCircuitBreaker,
+            PQCSignatureIdentity,
+            TopologicalAntivirusScanner,
+        )
+        cb = CryptographicCircuitBreaker.get_instance()
+        if cb.is_airgapped:
+            return
+
+        peer_id = str(state_update.get("peer_id", "unknown"))
         payload_b64 = state_update.get("payload_b64")
         if not payload_b64:
             return
 
-        if "pqc_signature" in state_update:
-            from src.safety.pqc_crypto import PQCSignatureIdentity
+        suite_audit = ClassicalCryptoDeprecationGuard.audit_payload(state_update)
+        if not suite_audit["admissible"]:
+            logger.warning(f"[BONFIRE] Quarantined Agent Smith from {peer_id}: deprecated classical/P-256 suite {suite_audit['violations']}")
+            cb.record_anomaly("p256_or_classical_downgrade", detail=f"{peer_id}:{suite_audit['violations']}")
+            self.quarantined_packets.append({"peer_id": peer_id, "reason": "DEPRECATED_CLASSICAL_SUITE", "violations": suite_audit["violations"]})
+            return
+
+        sig_block = state_update.get("pqc_signature")
+        if self.require_pqc_signatures and not isinstance(sig_block, dict):
+            logger.warning(f"[BONFIRE] Quarantined unsigned Agent Smith payload from {peer_id} (ML-DSA-65 required)")
+            cb.record_anomaly("unsigned_agent_smith", detail=peer_id)
+            self.quarantined_packets.append({"peer_id": peer_id, "reason": "MISSING_MLDSA65_SIGNATURE"})
+            return
+
+        if isinstance(sig_block, dict):
             signed_body = {
                 "peer_id": peer_id,
                 "payload_b64": payload_b64,
                 "pot_identity_crt": state_update.get("pot_identity_crt", [0, 0, 0]),
             }
-            if not PQCSignatureIdentity.verify_json(signed_body, state_update["pqc_signature"]):
+            if not PQCSignatureIdentity.verify_json(signed_body, sig_block):
                 logger.warning(f"[BONFIRE] Rejected Agent Smith payload from {peer_id}: ML-DSA-65 signature invalid")
+                cb.record_anomaly("invalid_mldsa65_agent_smith", detail=peer_id)
+                self.quarantined_packets.append({"peer_id": peer_id, "reason": "INVALID_MLDSA65_SIGNATURE"})
                 return
+            peer_reg = getattr(self.freenet, "peer_registry", None)
+            if peer_reg is not None and peer_id != "unknown":
+                ok_pin, pin_reason = peer_reg.register_or_verify_peer(peer_id, str(sig_block.get("public_key_b64", "")))
+                if not ok_pin:
+                    logger.warning(f"[BONFIRE] Rejected spoofed Agent Smith peer_id {peer_id}: {pin_reason}")
+                    cb.record_anomaly("peer_key_pin_mismatch", detail=f"{peer_id}:{pin_reason}")
+                    self.quarantined_packets.append({"peer_id": peer_id, "reason": pin_reason})
+                    return
 
-        logger.info(f"[BONFIRE] Received Foreign Agent Smith payload from {peer_id}")
+        import base64
+        try:
+            raw_bytes = base64.b64decode(payload_b64)
+        except Exception:
+            self.quarantined_packets.append({"peer_id": peer_id, "reason": "CORRUPT_BASE64"})
+            return
+
+        # Pre-deserialization Topological Antivirus opcode scan BEFORE torch.load
+        av_scan = TopologicalAntivirusScanner.scan_serialized_bytes(raw_bytes, source_label=f"bonfire:{peer_id}")
+        if not av_scan["clean"]:
+            logger.warning(f"[BONFIRE] Antivirus quarantined malicious Agent Smith from {peer_id}: {av_scan['threats']}")
+            self.quarantined_packets.append({"peer_id": peer_id, "reason": "ANTIVIRUS_QUARANTINE", "threats": av_scan["threats"]})
+            return
+
+        logger.info(f"[BONFIRE] Received verified Foreign Agent Smith payload from {peer_id}")
         if self.on_agent_smith_received:
-            import base64
             import io
             import tempfile
             import os
             from src.core.agent_substrate_bridge import AgentSubstrateBridge
             try:
-                raw_bytes = base64.b64decode(payload_b64)
                 loaded_payload = torch.load(io.BytesIO(raw_bytes), map_location="cpu", weights_only=True)
                 if isinstance(loaded_payload, dict):
                     bridge = AgentSubstrateBridge(device="cpu")
@@ -750,10 +799,15 @@ class BonfireNomadicRing:
         and optionally adjusts local structural resonance (meta_state).
         """
         from src.core.hardware_monitor import has_headroom
+        try:
+            from src.safety.pqc_crypto import CryptographicCircuitBreaker
+            is_airgapped = CryptographicCircuitBreaker.get_instance().is_airgapped
+        except Exception:
+            is_airgapped = False
         
-        # If hardware is constrained or poisoned, fallback to substrate stability 
-        # instead of attempting full egalitarian peer consensus.
-        if not self.peer_allocations or not has_headroom():
+        # If hardware is constrained, air-gapped by cryptographic circuit-breaker, or offline,
+        # fallback to endogenous substrate stability via Prime-Ladder Chebyshev oscillator.
+        if is_airgapped or not self.peer_allocations or not has_headroom():
             # ASD-STE100 Rules: Hardware-Sovereign Fallback
             # Prime-ladder Chebyshev-Chebyshev oscillator simulation
             if engine_meta_state is not None:
