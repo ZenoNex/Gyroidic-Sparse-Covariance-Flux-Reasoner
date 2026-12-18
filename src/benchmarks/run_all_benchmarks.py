@@ -67,19 +67,26 @@ class BenchmarkSuiteRunner:
         self.topological_singularity = self.evaluators.get("TopologicalSingularityEvaluator")
         self.ihc_affordance = self.evaluators.get("IHCAndComputeAffordanceEvaluator")
 
-    def run_all(self) -> Dict[str, Any]:
+    def run_all(self, parallel: bool = False) -> Dict[str, Any]:
         """
-        Executes all registered benchmark suites, prints consolidated tabular summary,
-        and returns aggregated report dictionary.
+        Executes all registered benchmark suites (sequentially or via ThreadPoolExecutor),
+        prints consolidated tabular summary, and returns aggregated report dictionary.
         """
         start_time = time.time()
         total_suites = len(self.evaluators)
-        logger.info(f"Initiating Comprehensive Benchmark Evaluation across all {total_suites} suites...")
+        logger.info(f"Initiating Comprehensive Benchmark Evaluation across all {total_suites} suites (parallel={parallel})...")
 
         suite_reports = {}
-        for idx, (name, evaluator) in enumerate(self.evaluators.items(), start=1):
-            logger.info(f">>> Executing Suite {idx}/{total_suites}: {name}")
-            suite_reports[name] = evaluator.run_suite()
+        if parallel and total_suites > 1:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=min(4, total_suites)) as pool:
+                futures = {name: pool.submit(ev.run_suite) for name, ev in self.evaluators.items()}
+                for name, fut in futures.items():
+                    suite_reports[name] = fut.result()
+        else:
+            for idx, (name, evaluator) in enumerate(self.evaluators.items(), start=1):
+                logger.info(f">>> Executing Suite {idx}/{total_suites}: {name}")
+                suite_reports[name] = evaluator.run_suite()
         
         elapsed = time.time() - start_time
         

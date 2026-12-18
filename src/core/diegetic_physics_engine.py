@@ -73,6 +73,15 @@ class DiegeticPhysicsEngine(nn.Module):
             tag_stacker=self.tag_stacker,
             fractional_stacker=self.fractional_tag_stacker,
         )
+        from src.core.meta_polytope_matrioshka import MetaPolytopeMatrioshka
+        from src.topology.gyroid_covariance import SparseGyroidCovarianceProbe
+        self.meta_polytope = MetaPolytopeMatrioshka(max_depth=3, base_dim=state_dim).to(device)
+        self.gyroid_probe = SparseGyroidCovarianceProbe(
+            hidden_dim=state_dim,
+            window_size=min(32, state_dim),
+            k_hop=2,
+            num_eigenvalues=min(8, state_dim),
+        ).to(device)
         self.parent_backend: Optional[Any] = None
         self.veto_subspace: Optional[Any] = None
         self.resonance_cavity: Optional[Any] = None
@@ -117,6 +126,10 @@ class DiegeticPhysicsEngine(nn.Module):
             self.resonance_cavity = res_cav
         if getattr(backend, "fossilizer", None) is not None:
             self.fossilizer = backend.fossilizer
+        if getattr(backend, "meta_polytope", None) is not None:
+            self.meta_polytope = backend.meta_polytope
+        if getattr(backend, "gyroid_probe", None) is not None:
+            self.gyroid_probe = backend.gyroid_probe
         orch = getattr(backend, "orchestrator", None)
         if orch is None and hasattr(backend, "leontief") and hasattr(backend, "tripsodic_ledger"):
             orch = backend

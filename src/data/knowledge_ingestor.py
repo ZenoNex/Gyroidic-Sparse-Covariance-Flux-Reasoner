@@ -1190,16 +1190,16 @@ class ArXivSovereignIngestor:
             courtesy_delay = min(float(delay), 2.0) if delay is not None else 0.0
             return {
                 "bot_allowed": bool(bot_allowed),
-                "allow_transformative_distillation": True,
+                "allow_transformative_distillation": bool(bot_allowed),
                 "courtesy_delay": courtesy_delay,
-                "sycophancy_vetoed": not bool(bot_allowed),
+                "robots_disallowed": not bool(bot_allowed),
             }
         except Exception:
             return {
                 "bot_allowed": True,
                 "allow_transformative_distillation": True,
                 "courtesy_delay": 0.0,
-                "sycophancy_vetoed": False,
+                "robots_disallowed": False,
             }
 
     def _fetch_url_resilient(self, target_url: str, timeout: float = 10.0) -> Optional[str]:

@@ -26,6 +26,8 @@ To avoid the "hard-coded prime heresy," the converter dynamically fetches resona
 ### 3. Defect Scout Anomalies
 By calculating the Z-score of the byte distribution, we identify extremely sparse, negative-entropy regions (where frequency drops significantly below the mean). These anomalies are passed as a `[1, 256]` tensor representing structural defects, analogous to geometric yield points.
 
+> **Reconciling Statistical Z-Scores with Deterministic CRT Pressure (Layer 0 vs. Layer 1)**: `UniversalTopologyConverter` pairs empirical byte-level statistics (Shannon entropy, 256-bin histograms, and Z-score normalization) with deterministic Polynomial CRT signatures without introducing stochasticity into the reasoning manifold. Under the Deterministic Quasi-Gaussian Envelope (`MATHEMATICAL_DETAILS.md`), Z-scores act strictly as scale-invariant ergodic baseline sensors ($C^+$) that isolate non-ergodic anomalies ($C^-$); once projected through `PolynomialBasis`, statistical moments relinquish authority to `get_prime_ladder(num_moduli)`, where structural identity is locked solely by algebraic resistance to modular collapse.
+
 ### 4. Media Delegation
 When native structural reasoning requires intrinsic temporal analysis (e.g., video or audio), the converter delegates directly to the `IVSTEncoder`, avoiding reimplementation of the intrinsic volume and spectral tensor extractions.
 

@@ -1031,8 +1031,15 @@ class DiegeticPhysicsEngine(nn.Module):
                 engine=self
             )
             # Re-enable the background slow-drip learning (Valence Modulated & Compute Affordance Gated)
-            from src.core.hardware_monitor import has_compute_affordance
-            disable_bg = bool(os.environ.get("Sovereign_Disable_Background")) or bool(self.config.get("lightweight", False)) or not has_compute_affordance()
+            from src.core.hardware_monitor import has_compute_affordance, ComputeAffordanceType
+            disable_bg = (
+                bool(os.environ.get("Sovereign_Disable_Background"))
+                or bool(self.config.get("lightweight", False))
+                or not (
+                    has_compute_affordance(ComputeAffordanceType.COMPUTE_BATCH)
+                    and has_compute_affordance(ComputeAffordanceType.THERMAL)
+                )
+            )
             if not disable_bg:
                 self.ingestor.start_background_learning()
                 print(" Sovereign Ingestor (Option D) initialized. Background learning ACTIVE.")
@@ -1052,8 +1059,15 @@ class DiegeticPhysicsEngine(nn.Module):
                 engine=self
             )
             self.arxiv_ingestor._engine_busy_fn = lambda: self._is_processing
-            from src.core.hardware_monitor import has_compute_affordance
-            disable_bg = bool(os.environ.get("Sovereign_Disable_Background")) or bool(self.config.get("lightweight", False)) or not has_compute_affordance()
+            from src.core.hardware_monitor import has_compute_affordance, ComputeAffordanceType
+            disable_bg = (
+                bool(os.environ.get("Sovereign_Disable_Background"))
+                or bool(self.config.get("lightweight", False))
+                or not (
+                    has_compute_affordance(ComputeAffordanceType.COMPUTE_BATCH)
+                    and has_compute_affordance(ComputeAffordanceType.THERMAL)
+                )
+            )
             if not disable_bg:
                 self.arxiv_ingestor.start_sovereign_loop()
                 print(" ArXiv Sovereign Ingestor ACTIVE. Realtime lore ingestion enabled.")
@@ -1124,8 +1138,15 @@ class DiegeticPhysicsEngine(nn.Module):
                     except Exception:
                         pass
                 
-            from src.core.hardware_monitor import has_compute_affordance
-            disable_bg = bool(os.environ.get("Sovereign_Disable_Background")) or bool(self.config.get("lightweight", False)) or not has_compute_affordance()
+            from src.core.hardware_monitor import has_compute_affordance, ComputeAffordanceType
+            disable_bg = (
+                bool(os.environ.get("Sovereign_Disable_Background"))
+                or bool(self.config.get("lightweight", False))
+                or not (
+                    has_compute_affordance(ComputeAffordanceType.COMPUTE_BATCH)
+                    and has_compute_affordance(ComputeAffordanceType.THERMAL)
+                )
+            )
             if not disable_bg:
                 self._chatgpt_harvester_thread = threading.Thread(target=run_harvester_loop, daemon=True)
                 self._chatgpt_harvester_thread.start()

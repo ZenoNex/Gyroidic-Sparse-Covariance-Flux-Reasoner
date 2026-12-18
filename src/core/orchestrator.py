@@ -90,9 +90,12 @@ class UniversalOrchestrator(nn.Module):
         mischief_threshold: float = 0.5,
         play_volition_ratio: float = 0.15,
         device: Optional[Union[str, torch.device]] = None,
-        hidden_dim: Optional[int] = None
+        hidden_dim: Optional[int] = None,
+        lightweight: Optional[bool] = None,
     ):
         super().__init__()
+        import os as _os
+        self.lightweight = (_os.environ.get("Sovereign_Disable_Background", "0") == "1") if lightweight is None else bool(lightweight)
         self.dim = hidden_dim if hidden_dim is not None else dim
         self.fossil_threshold = fossil_threshold
         self.mischief_threshold = mischief_threshold
@@ -714,8 +717,9 @@ class UniversalOrchestrator(nn.Module):
         try:
             from src.topology.embedding_graph import GyroidicGraphManager
             self.graph_manager = GyroidicGraphManager(data_dir="data/encodings")
-            # Rehydrate Neglecton fossil graph from snapshot on initialization
-            self.graph_manager.load_fossils(limit=150, use_snapshot=True)
+            # Rehydrate Neglecton fossil graph from snapshot on initialization (skipped in lightweight mode)
+            if not self.lightweight:
+                self.graph_manager.load_fossils(limit=150, use_snapshot=True)
         except Exception:
             self.graph_manager = None
 
@@ -853,7 +857,8 @@ class UniversalOrchestrator(nn.Module):
             print("[ORCHESTRATOR] Initializing Freenet P2P Core & OpenRouter...")
             self.freenet_router = FreenetBulletinRouter()
             self.freenet_ws = FreenetClient()
-            self.freenet_ws.start()
+            if not self.lightweight:
+                self.freenet_ws.start()
             self.bonfire_ring = BonfireNomadicRing(self.freenet_ws)
             self.bonfire_ring.on_agent_smith_received = self._on_agent_smith_received
             if hasattr(self, 'video_dyad_parser') and self.video_dyad_parser is not None:

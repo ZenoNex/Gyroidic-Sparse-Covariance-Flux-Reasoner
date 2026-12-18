@@ -386,7 +386,7 @@ Implements computable harmonic invariants. Contains `ImplicationInvariant` (Anti
 **Classes**: `HuffmanNode`, `HuffmanEntropyCodec`  
 **Role**: Canonical Huffman entropy codec and variable-length prefix bitstream engine.
 
-Implements information-theoretic entropy coding grounded in Shannon's source coding theorem ($H(X) \le \bar{L} < H(X) + 1$). Used across `PointerlessOctree` for Morton delta and material ID bitstream compression, Cleanroom `RedNet16BundledCable` and `CompositeVoxelConduit` for analog telemetry wire compaction, `DyadFossilizer` for Agent Smith discrete syntax mesh serialization, and `UniversalTopologyConverter` for empirical Shannon entropy estimation.
+Implements information-theoretic entropy coding grounded in Shannon's source coding theorem ($H(X) \le \bar{L} < H(X) + 1$). Operates strictly at **Layer 0 (Wire & Pruning)**: used across `PointerlessOctree` for Morton delta and material ID bitstream compression, Cleanroom `RedNet16BundledCable` and `CompositeVoxelConduit` for analog telemetry wire compaction, `DyadFossilizer` for Agent Smith discrete syntax mesh serialization, and `UniversalTopologyConverter` for empirical Shannon entropy estimation, leaving **Layer 1** reasoning legality to `PAS_h` and CRT residue channels.
 
 ---
 

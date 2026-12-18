@@ -74,3 +74,52 @@ def get_compute_acceleration_summary() -> dict:
 
 # Unified DEVICE constant for the entire source tree, routed safely for PyTorch
 DEVICE = torch.device(get_torch_device(get_preferred_device()))
+
+
+class MutableNamespaceMount:
+    """
+    Endogenous cross-platform per-process mutable bind/overlay mount resolver.
+
+    Inspired by Plan 9 `rfork(RFNAMEG)` (`bind`/`union`), Linux `unshare(CLONE_NEWNS)`
+    + `overlayfs`, Windows `BindFlt`/`ProjFS`, and macOS `clonefile()`, this provides
+    process-local Copy-on-Write (CoW) path redirection without root/kernel drivers.
+    """
+
+    def __init__(self) -> None:
+        self._bindings: dict[str, str] = {}
+
+    def bind(self, virtual_root: str, upper_dir: str) -> None:
+        """Bind `virtual_root` to a mutable process-local `upper_dir`."""
+        v_abs = os.path.abspath(virtual_root)
+        u_abs = os.path.abspath(upper_dir)
+        os.makedirs(u_abs, exist_ok=True)
+        self._bindings[v_abs] = u_abs
+
+    def unbind(self, virtual_root: str) -> None:
+        self._bindings.pop(os.path.abspath(virtual_root), None)
+
+    def resolve(self, target_path: str, for_write: bool = False) -> str:
+        """Resolve a path through active per-process bind mounts (CoW on write)."""
+        abs_target = os.path.abspath(target_path)
+        for v_root, u_dir in self._bindings.items():
+            try:
+                rel = os.path.relpath(abs_target, v_root)
+            except ValueError:
+                continue
+            if rel == "." or not rel.startswith(".."):
+                upper_target = os.path.join(u_dir, rel) if rel != "." else u_dir
+                if for_write:
+                    os.makedirs(os.path.dirname(upper_target), exist_ok=True)
+                    return upper_target
+                if os.path.exists(upper_target):
+                    return upper_target
+                return abs_target
+        return target_path
+
+
+_PROCESS_NAMESPACE_MOUNT = MutableNamespaceMount()
+
+
+def get_process_namespace_mount() -> MutableNamespaceMount:
+    """Return the active per-process mutable bind/overlay mount table."""
+    return _PROCESS_NAMESPACE_MOUNT

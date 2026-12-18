@@ -761,9 +761,10 @@ def render_dirty_chunks(state: 'ResMut[PatchStateResource]'):
             HardwareMonitor,
             enforce_500ms_restless_thermal_guard,
             has_compute_affordance,
+            ComputeAffordanceType,
         )
         hm = HardwareMonitor.get_instance()
-        if hm.thermal_runaway or not has_compute_affordance():
+        if hm.thermal_runaway or not has_compute_affordance(ComputeAffordanceType.SILICON):
             return
         now_t = time.time()
         should_deform = (not getattr(state, "_tailslayer_boot_done", False)) or (
@@ -2834,7 +2835,7 @@ def run_client(
                 stream_wait = 0.12
                 continue
             hm = HardwareMonitor.get_instance()
-            if hm.thermal_runaway or not has_compute_affordance():
+            if hm.thermal_runaway or not has_compute_affordance(ComputeAffordanceType.SILICON):
                 st.stop_event.wait(1.0)
                 continue
             pos = getattr(st, "_fps_pos", [-14.0, 1.05, 0.0])

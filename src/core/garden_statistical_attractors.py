@@ -331,6 +331,23 @@ class InfluenceAttractor(nn.Module):
             # Normalize trust scalars to prevent unbounded growth
             self.trust_scalars /= (self.trust_scalars.mean() + 1e-8)
 
+            # Transition from Poincaré Voronoi/centroid stasis onto Matrioshka shells + GCVE gap probing
+            try:
+                from src.core.hardware_monitor import has_compute_affordance, ComputeAffordanceType
+                if has_compute_affordance(ComputeAffordanceType.TOPOLOGICAL):
+                    if getattr(self, "_matrioshka_bridge", None) is None:
+                        from src.core.meta_polytope_matrioshka import MetaPolytopeMatrioshka
+                        self._matrioshka_bridge = MetaPolytopeMatrioshka(
+                            max_depth=3, base_dim=self.feature_dim, device=self.fossilized_basins.device
+                        )
+                    shell_out = self._matrioshka_bridge(self.fossilized_basins)
+                    if isinstance(shell_out, dict) and isinstance(shell_out.get("reconstructed"), torch.Tensor):
+                        rec = shell_out["reconstructed"]
+                        if rec.shape == self.fossilized_basins.shape and torch.isfinite(rec).all():
+                            self.fossilized_basins.copy_(0.9 * self.fossilized_basins + 0.1 * rec)
+            except Exception:
+                pass
+
     def compute_basin_density(self) -> torch.Tensor:
         """
         Map the density of attractor basins using the local correlation function.

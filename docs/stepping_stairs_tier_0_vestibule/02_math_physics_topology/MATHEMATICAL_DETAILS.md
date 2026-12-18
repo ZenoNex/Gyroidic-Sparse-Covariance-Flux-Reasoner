@@ -2657,6 +2657,8 @@ Discrete symbol streams across the architecture (octree Morton keys, Cleanroom c
    where $H(X) = -\sum p_i \log_2(p_i)$ is the empirical Shannon entropy and $L_i$ is the bit length of prefix code $i$.
 2. **Run-Length Interleaving**:
    Repetitive symbol runs $(c_k, v_k)$ are Huffman-coded, shrinking sparse voxel octrees and idle conduit channels by up to $85\%$, eliminating bus stalling during zero-copy GPU memory transfers.
+3. **Layer 0 (Wire & Pruning) vs. Layer 1 (CODES / RNS Legality) Scope Boundary**:
+   `HuffmanEntropyCodec` and OKLab information-gain pruning operate strictly in **Layer 0 (Substrate Transport)** prior to or downstream of coherence arbitration. They exploit statistical redundancy on the wire to minimize bus bandwidth without introducing stochasticity into **Layer 1 (Structural Legality)**, where validity is governed by deterministic phase alignment ($\text{PAS}_h \ge \theta_L$), bounded drift ($\Delta\text{PAS}_\zeta \le \varepsilon_{\text{drift}}$), and prime-anchored recurrence.
 
 ---
 

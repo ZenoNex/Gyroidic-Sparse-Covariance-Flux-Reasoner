@@ -15,6 +15,7 @@ def get_freenet_udp_port() -> int:
     Dynamically attempts to locate the local Freenet/Locutus UDP peer port.
     Returns the port number if found, otherwise returns None.
     """
+    _psutil_scanned = False
     try:
         import psutil
         for proc in psutil.process_iter(['name', 'pid']):
@@ -30,12 +31,14 @@ def get_freenet_udp_port() -> int:
                                     return conn.laddr.port
                 except (psutil.AccessDenied, psutil.NoSuchProcess):
                     continue
+        _psutil_scanned = True
     except ImportError:
         pass
     
-    # PowerShell fallback
+    # PowerShell fallback (skip when psutil already scanned cleanly or background probes are disabled)
     import sys
-    if sys.platform == 'win32':
+    import os
+    if not _psutil_scanned and os.environ.get("Sovereign_Disable_Background", "0") != "1" and sys.platform == 'win32':
         import subprocess
         try:
             ps_cmd = (
@@ -62,6 +65,7 @@ def get_freenet_tcp_port() -> int:
     Returns the port number if found, otherwise returns None.
     """
     candidate_ports = []
+    _psutil_scanned = False
     try:
         import psutil
         for proc in psutil.process_iter(['name', 'pid']):
@@ -76,12 +80,14 @@ def get_freenet_tcp_port() -> int:
                                     candidate_ports.append(conn.laddr.port)
                 except (psutil.AccessDenied, psutil.NoSuchProcess):
                     continue
+        _psutil_scanned = True
     except ImportError:
         pass
 
-    # PowerShell fallback
+    # PowerShell fallback (skip when psutil already scanned cleanly or background probes are disabled)
     import sys
-    if not candidate_ports and sys.platform == 'win32':
+    import os
+    if not candidate_ports and not _psutil_scanned and os.environ.get("Sovereign_Disable_Background", "0") != "1" and sys.platform == 'win32':
         import subprocess
         try:
             ps_cmd = (

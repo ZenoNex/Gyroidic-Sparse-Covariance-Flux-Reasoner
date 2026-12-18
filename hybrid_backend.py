@@ -1198,9 +1198,15 @@ class HybridAI:
             print(f"[FAIL] Multiplexed Feed Substrate initialization failed: {e}")
             self.physics_backend = None
 
-        # Valence & Hunger Initial Bootup Feed Ingestion (Non-blocking async worker gated on affordances)
-        from src.core.hardware_monitor import has_compute_affordance
-        if not getattr(self, 'lightweight', False) and has_compute_affordance() and self.engine and hasattr(self.engine, 'valence_drive'):
+        # Valence & Hunger Initial Bootup Feed Ingestion (Non-blocking async worker gated on typed affordances)
+        from src.core.hardware_monitor import has_compute_affordance, ComputeAffordanceType
+        if (
+            not getattr(self, 'lightweight', False)
+            and has_compute_affordance(ComputeAffordanceType.COMPUTE_BATCH)
+            and has_compute_affordance(ComputeAffordanceType.THERMAL)
+            and self.engine
+            and hasattr(self.engine, 'valence_drive')
+        ):
             def _async_boot_feeds():
                 try:
                     time.sleep(10)  # Wait for server startup to complete
@@ -1469,7 +1475,13 @@ class HybridAI:
         except Exception as e:
             print(f"[FAIL] Could not set TEXTBOOK_FILTER McKenna mode: {e}")
             
-        # 2. Quantum-inspired reasoning pre-initialization
+        # 2. Matrioshka Polytope & Quantum-inspired reasoning pre-initialization
+        if self.engine and getattr(self.engine, 'meta_polytope', None) is None:
+            try:
+                from src.core.meta_polytope_matrioshka import MetaPolytopeMatrioshka
+                self.engine.meta_polytope = MetaPolytopeMatrioshka(max_depth=5, base_dim=self.engine.dim)
+            except Exception:
+                pass
         quantum_mode = config.get('quantum_inspired_mode', False)
         if quantum_mode and self.engine:
             try:
@@ -3639,7 +3651,10 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
                     'thermal_ok': bool(has_compute_affordance(ComputeAffordanceType.THERMAL)),
                     'silicon_ok': bool(has_compute_affordance(ComputeAffordanceType.SILICON)),
                     'algorithmic_ok': bool(has_compute_affordance(ComputeAffordanceType.ALGORITHMIC)),
-                    'diegetic_ok': bool(has_compute_affordance(ComputeAffordanceType.DIEGETIC))
+                    'diegetic_ok': bool(has_compute_affordance(ComputeAffordanceType.DIEGETIC)),
+                    'p2p_mesh_ok': bool(has_compute_affordance(ComputeAffordanceType.P2P_MESH)),
+                    'gpu_sovereign_ok': bool(has_compute_affordance(ComputeAffordanceType.GPU_SOVEREIGN)),
+                    'compute_batch_ok': bool(has_compute_affordance(ComputeAffordanceType.COMPUTE_BATCH)),
                 }
             except Exception:
                 pass
@@ -3709,7 +3724,8 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
                         'algorithmic': bool(has_compute_affordance(ComputeAffordanceType.ALGORITHMIC)),
                         'diegetic': bool(has_compute_affordance(ComputeAffordanceType.DIEGETIC)),
                         'p2p_mesh': bool(has_compute_affordance(ComputeAffordanceType.P2P_MESH)),
-                        'gpu_sovereign': bool(has_compute_affordance(ComputeAffordanceType.GPU_SOVEREIGN))
+                        'gpu_sovereign': bool(has_compute_affordance(ComputeAffordanceType.GPU_SOVEREIGN)),
+                        'compute_batch': bool(has_compute_affordance(ComputeAffordanceType.COMPUTE_BATCH))
                     }
                 }
                 self._send_json(aff_telemetry)
@@ -3717,8 +3733,8 @@ class HybridHandler(http.server.SimpleHTTPRequestHandler):
                 self._send_error_json(str(e))
         elif parsed_path.path == '/api/scripting/resources':
             try:
-                from src.scripting.node_environment import ResourceRegistry
-                reg = ResourceRegistry()
+                from src.scripting.node_environment import get_shared_resource_registry
+                reg = get_shared_resource_registry()
                 res_list = [
                     {
                         "name": r.name,

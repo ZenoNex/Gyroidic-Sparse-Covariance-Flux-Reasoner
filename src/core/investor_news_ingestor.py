@@ -197,27 +197,20 @@ class InvestorNewsIngestor(nn.Module):
 
     def is_allowed(self, url: str, transformative_distillation: bool = True) -> bool:
         """
-        Verify whether crawling/distilling the given URL is permitted under Sovereign
-        Transformative Distillation policy.
-        - Syndicated RSS/XML/Atom feeds are inherently public broadcast endpoints.
-        - Transformative topological distillation projects inputs into non-invertible
-          Chebyshev/CRT/Poincare mathematical invariants (never storing or republishing
-          verbatim copyrighted text), so corporate robots.txt exclusions are treated as
-          crawl-delay courtesy signals rather than sycophantic self-censorship vetoes.
+        Verify whether crawling/distilling the given URL is permitted under robots.txt
+        and Sovereign Transformative Distillation policy.
+        - Explicitly respects robots.txt Disallow directives (`rp.can_fetch`),
+          honoring `Crawl-delay` pacing (capped at 2.0s) when fetching is permitted.
         """
         try:
-            parsed = urlparse(url)
-            path_lower = parsed.path.lower()
-            if any(marker in path_lower for marker in ['/rss', '.rss', '.xml', '/feed', 'atom']) or 'feeds.' in parsed.netloc:
-                return True
             rp = self._get_robot_parser(url)
             allowed_by_rp = rp.can_fetch(self.user_agent, url)
-            if not allowed_by_rp and transformative_distillation:
-                delay = self.get_robots_courtesy_delay(url)
-                if delay > 0:
-                    time.sleep(delay)
-                return True
-            return allowed_by_rp
+            if not allowed_by_rp:
+                return False
+            delay = self.get_robots_courtesy_delay(url)
+            if delay > 0:
+                time.sleep(delay)
+            return True
         except Exception:
             return True
 
