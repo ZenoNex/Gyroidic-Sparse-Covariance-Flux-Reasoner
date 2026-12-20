@@ -1694,6 +1694,43 @@ def compute_prove_self_play_drgrpo_advantage(
     }
 
 
+def compute_prove_tournament_allocation(
+    compute_budget: float,
+    small_pass_prob: float,
+    small_round_cost: float,
+    large_pass_prob: float,
+    large_round_cost: float,
+) -> Dict[str, Any]:
+    """
+    Fixed-Budget Tournament Rounds vs. Model Size Allocation Under a Formal Judge
+    (e.g., Lean verifier / ADMM-ADMR formal admissibility probe).
+    Given fixed compute budget C, compares:
+      - Small model: R_s = floor(C / c_s) rounds, P_win = 1 - (1 - p_s)^{R_s}
+      - Large model: R_l = floor(C / c_l) rounds, P_win = 1 - (1 - p_l)^{R_l}
+    """
+    budget = max(0.0, float(compute_budget))
+    p_s = max(0.0, min(1.0, float(small_pass_prob)))
+    p_l = max(0.0, min(1.0, float(large_pass_prob)))
+    c_s = max(1e-6, float(small_round_cost))
+    c_l = max(1e-6, float(large_round_cost))
+
+    rounds_small = max(0, int(math.floor(budget / c_s)))
+    rounds_large = max(0, int(math.floor(budget / c_l)))
+
+    win_small = 1.0 - ((1.0 - p_s) ** rounds_small) if rounds_small > 0 else 0.0
+    win_large = 1.0 - ((1.0 - p_l) ** rounds_large) if rounds_large > 0 else 0.0
+
+    recommended = "small_more_rounds" if win_small >= win_large else "large_fewer_rounds"
+    return {
+        "compute_budget": budget,
+        "rounds_small": rounds_small,
+        "rounds_large": rounds_large,
+        "success_prob_small": float(win_small),
+        "success_prob_large": float(win_large),
+        "recommended_strategy": recommended,
+    }
+
+
 def compute_hypergraph_stein_degree_anomaly(
     degree_tensor: Union[List[float], torch.Tensor],
     order_k: int = 3,

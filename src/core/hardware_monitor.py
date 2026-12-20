@@ -1171,6 +1171,53 @@ class HardwareMonitor:
         routing["cooldown_applied_sec"] = float(cooldown_sleep_sec) if exceeded else 0.0
         return routing
 
+    def estimate_vram_tiling_tradeoff(
+        self,
+        model_footprint_gb: float,
+        available_vram_gb: float = 4.0,
+        system_ram_gb: float = 16.0,
+        base_latency_sec: float = 1.0,
+    ) -> Dict[str, Any]:
+        """
+        Models wall-clock latency penalties and partial feature degradation under
+        extreme VRAM tiling (e.g., 31GB model tiled onto 2GB VRAM vs. 4GB GTX 1050 Ti
+        backed by 16GB DDR4 system RAM).
+        """
+        vram = max(0.25, float(available_vram_gb))
+        model_gb = max(0.01, float(model_footprint_gb))
+        tiling_ratio = model_gb / vram
+        fits_in_vram = model_gb <= vram * 0.85
+        host_spill_gb = max(0.0, model_gb - vram * 0.85)
+        ram_feasible = host_spill_gb <= max(0.0, float(system_ram_gb) - 2.0)
+
+        # Superlinear PCIe/UMA thrash penalty when tiling_ratio > 1
+        if fits_in_vram:
+            latency_multiplier = 1.0
+            degradation_tier = "none"
+            dropped_features: List[str] = []
+        elif tiling_ratio <= 2.5:
+            latency_multiplier = 1.0 + 1.8 * (tiling_ratio - 0.85) ** 1.5
+            degradation_tier = "moderate_tiling"
+            dropped_features = ["high_res_temporal_cache"]
+        else:
+            # Extreme tiling (e.g. 31GB on 2GB VRAM -> ~15.5x ratio)
+            latency_multiplier = 1.0 + 4.0 * (tiling_ratio ** 1.85)
+            degradation_tier = "extreme_tiling"
+            dropped_features = ["alpha_transparency_pass", "multi_pass_specular", "full_frame_kv_cache"]
+
+        return {
+            "model_footprint_gb": model_gb,
+            "available_vram_gb": vram,
+            "tiling_ratio": float(tiling_ratio),
+            "fits_in_vram": bool(fits_in_vram),
+            "host_spill_gb": float(host_spill_gb),
+            "system_ram_feasible": bool(ram_feasible),
+            "estimated_latency_multiplier": float(latency_multiplier),
+            "estimated_wall_clock_sec": float(base_latency_sec * latency_multiplier),
+            "degradation_tier": degradation_tier,
+            "dropped_features": dropped_features,
+        }
+
 
 def enforce_500ms_restless_thermal_guard(
     execution_ms: float,

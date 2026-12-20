@@ -28,6 +28,7 @@ The Continuous B-spline learning architecture is accelerated across multiple tie
 - **SciPy (`scipy.interpolate`)**: `scipy.interpolate.BSpline` and `scipy.interpolate.make_interp_spline` provide verified reference knots, analytical derivatives, and CPU boundary evaluations when operating under constrained GPU affordance.
 - **PyTorch (`torch`)**: End-to-end differentiable autograd tensor recursion in `KANLayer` (`src/surrogates/kagh_networks.py`) and `PolynomialBasis(basis_type='bspline')` (`src/core/polynomial_coprime.py`), driving gradient flow through adaptive grid knots and micro-wave modulations ($\omega_{\text{micro}} = 137.0$).
 - **Compute Affordance Gating**: Dispatched conditionally by querying singleton `HardwareMonitor.has_compute_affordance(ComputeAffordanceType.GPU_SOVEREIGN)`. When thermal runaway or GPU contention occurs, computation falls back seamlessly to CPU/SciPy or deferred evaluation.
+- **Extreme VRAM Tiling Latency & Feature Degradation Budget**: Under extreme VRAM tiling (e.g., spilling a 31 GB model across 2 GB VRAM backed by 16 GB system RAM, or exceeding the 4 GB GTX 1050 Ti budget), `HardwareMonitor.estimate_vram_tiling_tradeoff` explicitly budgets for superlinear wall-clock latency multipliers (minutes-to-hours scale host-RAM thrashing) and partial feature degradation (`dropped_features` such as `alpha_transparency_pass`, `multi_pass_specular`, and `full_frame_kv_cache`) rather than assuming lossless zero-cost offloading.
 
 ```mermaid
 graph TD

@@ -67,7 +67,8 @@ class PolynomialBasis:
         window_len: int,
         alpha: float = 0.25,
         min_degree: int = 2,
-        max_degree: int = 32
+        max_degree: int = 32,
+        prime_mod: Optional[int] = None,
     ) -> int:
         """
         Dynamically adjusts polynomial degree D based on observation window length L.
@@ -75,10 +76,16 @@ class PolynomialBasis:
         the physical observation window L and scaling polynomial basis capacity D,
         avoiding the 'zero-padding interpolation trap' where padding short frames merely
         interpolates Dirichlet sidelobes without increasing true resolution.
+        When prime_mod q is supplied and window_len < sqrt(q) (Karatsuba short-interval
+        regime), enforces an odd degree (>= 3) so the polynomial functional cannot
+        degenerate into a perfect square c * g(x)^2 (mod q).
         """
         import math
         adaptive_deg = int(math.floor(alpha * float(window_len)))
         new_degree = max(min_degree, min(max_degree, adaptive_deg))
+        if prime_mod is not None and prime_mod > 2 and window_len < math.sqrt(float(prime_mod)):
+            if new_degree % 2 == 0:
+                new_degree = min(max_degree, max(3, new_degree + 1))
         self.degree = new_degree
         self.dim = new_degree + 1
         return self.degree

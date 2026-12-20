@@ -17,10 +17,13 @@ import math
 
 class EulerTourSparseTableLCA:
     """
-    O(1) LCA Query Engine via Euler Tour and Sparse Table RMQ.
+    O(1) LCA Query Engine via Euler Tour and Farach-Colton-Bender / Four-Russians
+    +-1 RMQ (true O(N) linear preprocessing and space).
     
     Complexity:
-    - Preprocessing: O(M log M) time, O(M log M) space, where M = 2N - 1
+    - Preprocessing: O(N) time, O(N) space, where M = 2N - 1 is split into
+      chunks of size b = max(1, floor(0.5 * log2(M))) with O(sqrt(M) log^2 M)
+      intra-block lookup tables and O((M/b) log(M/b)) = O(N) inter-block Sparse Table.
     - LCA Query: O(1) time
     - Distance Query: O(1) time
     - Ancestry Check: O(1) time
@@ -40,6 +43,11 @@ class EulerTourSparseTableLCA:
         self.node_depth: Dict[Any, int] = {}
         self.sparse_table: List[List[int]] = []
         self.log_table: List[int] = []
+        self.block_size: int = 1
+        self.num_blocks: int = 0
+        self.block_min_idx: List[int] = []
+        self.block_masks: List[int] = []
+        self.block_rmq_tables: Dict[int, List[List[int]]] = {}
         self.root: Optional[Any] = root
         
         if tree:
@@ -138,44 +146,112 @@ class EulerTourSparseTableLCA:
         dfs(self.root, 0)
 
     def _build_sparse_table(self) -> None:
-        """Builds power-of-two Sparse Table on the depth tour array for O(1) RMQ."""
+        """
+        Builds true O(N) Farach-Colton-Bender / Method-of-Four-Russians +-1 RMQ
+        on the Euler depth tour array for O(1) queries with O(N) preprocessing/space.
+        """
         m = len(self.depth_tour)
         if m == 0:
+            self.block_size = 1
+            self.num_blocks = 0
+            self.block_min_idx = []
+            self.block_masks = []
+            self.block_rmq_tables = {}
+            self.sparse_table = []
+            self.log_table = []
             return
-            
-        # Precompute floor log2 table
-        self.log_table = [0] * (m + 1)
-        for i in range(2, m + 1):
-            self.log_table[i] = self.log_table[i // 2] + 1
-            
-        max_k = self.log_table[m] + 1
-        # sparse_table[k][i] holds index of minimum element in depth_tour[i : i + 2^k]
-        self.sparse_table = [[0] * m for _ in range(max_k)]
-        
-        # Base level k = 0
-        for i in range(m):
-            self.sparse_table[0][i] = i
-            
-        # Fill levels k >= 1
-        k = 1
-        while (1 << k) <= m:
-            step = 1 << (k - 1)
-            for i in range(m - (1 << k) + 1):
-                idx1 = self.sparse_table[k - 1][i]
-                idx2 = self.sparse_table[k - 1][i + step]
-                if self.depth_tour[idx1] <= self.depth_tour[idx2]:
-                    self.sparse_table[k][i] = idx1
+
+        # Chunk size b = max(1, floor(0.5 * log2(m)))
+        b = max(1, (m.bit_length() - 1) // 2)
+        self.block_size = b
+        num_blocks = (m + b - 1) // b
+        self.num_blocks = num_blocks
+        self.block_min_idx = [0] * num_blocks
+        self.block_masks = [0] * num_blocks
+        self.block_rmq_tables = {}
+
+        for j in range(num_blocks):
+            start = j * b
+            end = min(m, start + b)
+            best_idx = start
+            mask = 0
+            for offset in range(1, b):
+                pos = start + offset
+                if pos < end:
+                    if self.depth_tour[pos] < self.depth_tour[best_idx]:
+                        best_idx = pos
+                    # Encode +1 step as bit 1, -1 step as bit 0
+                    if self.depth_tour[pos] >= self.depth_tour[pos - 1]:
+                        mask |= (1 << (offset - 1))
                 else:
-                    self.sparse_table[k][i] = idx2
+                    # Pad incomplete trailing block with +1 steps so minimum stays inside valid prefix
+                    mask |= (1 << (offset - 1))
+            self.block_min_idx[j] = best_idx
+            self.block_masks[j] = mask
+
+            if mask not in self.block_rmq_tables:
+                # Precompute O(b^2) intra-block RMQ table once per distinct normalized block mask
+                rel = [0] * b
+                for offset in range(1, b):
+                    rel[offset] = rel[offset - 1] + (1 if (mask & (1 << (offset - 1))) else -1)
+                tbl = [[0] * b for _ in range(b)]
+                for l in range(b):
+                    cur_min_off = l
+                    tbl[l][l] = l
+                    for r in range(l + 1, b):
+                        if rel[r] < rel[cur_min_off]:
+                            cur_min_off = r
+                        tbl[l][r] = cur_min_off
+                self.block_rmq_tables[mask] = tbl
+
+        # Build Sparse Table over the compressed block_min_idx array of length num_blocks = O(m / log m)
+        self.log_table = [0] * (num_blocks + 1)
+        for i in range(2, num_blocks + 1):
+            self.log_table[i] = self.log_table[i // 2] + 1
+
+        max_k = self.log_table[num_blocks] + 1
+        self.sparse_table = [[0] * num_blocks for _ in range(max_k)]
+        for j in range(num_blocks):
+            self.sparse_table[0][j] = self.block_min_idx[j]
+
+        k = 1
+        while (1 << k) <= num_blocks:
+            step = 1 << (k - 1)
+            for j in range(num_blocks - (1 << k) + 1):
+                idx1 = self.sparse_table[k - 1][j]
+                idx2 = self.sparse_table[k - 1][j + step]
+                self.sparse_table[k][j] = idx1 if self.depth_tour[idx1] <= self.depth_tour[idx2] else idx2
             k += 1
 
     def _rmq(self, left: int, right: int) -> int:
         """Returns the index of the minimum depth in depth_tour[left:right+1] in O(1) time."""
-        length = right - left + 1
-        k = self.log_table[length]
-        idx1 = self.sparse_table[k][left]
-        idx2 = self.sparse_table[k][right - (1 << k) + 1]
-        return idx1 if self.depth_tour[idx1] <= self.depth_tour[idx2] else idx2
+        b = self.block_size
+        b_left = left // b
+        b_right = right // b
+        if b_left == b_right:
+            off = self.block_rmq_tables[self.block_masks[b_left]][left % b][right % b]
+            return b_left * b + off
+
+        # Left partial block [left % b .. b - 1]
+        best = b_left * b + self.block_rmq_tables[self.block_masks[b_left]][left % b][b - 1]
+
+        # Right partial block [0 .. right % b]
+        right_cand = b_right * b + self.block_rmq_tables[self.block_masks[b_right]][0][right % b]
+        if self.depth_tour[right_cand] < self.depth_tour[best]:
+            best = right_cand
+
+        # Middle full blocks [b_left + 1 .. b_right - 1] via O(1) compressed Sparse Table
+        if b_left + 1 <= b_right - 1:
+            ml = b_left + 1
+            mr = b_right - 1
+            k = self.log_table[mr - ml + 1]
+            c1 = self.sparse_table[k][ml]
+            c2 = self.sparse_table[k][mr - (1 << k) + 1]
+            mid_cand = c1 if self.depth_tour[c1] <= self.depth_tour[c2] else c2
+            if self.depth_tour[mid_cand] < self.depth_tour[best]:
+                best = mid_cand
+
+        return best
 
     def lca(self, u: Any, v: Any) -> Any:
         """

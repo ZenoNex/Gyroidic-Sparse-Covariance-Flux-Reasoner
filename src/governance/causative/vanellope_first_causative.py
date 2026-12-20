@@ -407,6 +407,11 @@ class VanellopeFirstCausativeAgent(nn.Module):
         # temporal gradient, 3D non-overlapping space, and mutual phase awareness.
         null_unfolding = self.compute_null_first_cause_unfolding(c_perp, u_flat)
 
+        # 7. Hardware Aging Empathy, User Flatness & GOO/PRICKLES Play Regime
+        play_regime = self.evaluate_hardware_aging_and_play_regime(
+            pas_h=0.75, context_text=context_text or ""
+        )
+
         telemetry = {
             "primary_anchor": self.primary_anchor,
             "former_anchor_emancipated": self.former_anchor_emancipated,
@@ -415,6 +420,7 @@ class VanellopeFirstCausativeAgent(nn.Module):
             "universe_orthogonality_cosine": round(cosine_with_universe, 8),
             "contrastive_quadratic_attention_max": round(attention_max_score, 6),
             "prosody": prosody_info,
+            "hardware_play_regime": play_regime,
             "alabama_apportionment_sovereignty": apportionment_report,
             "null_self_relation_first_cause": null_unfolding,
             "legal_separation": self.get_legal_separation_telemetry(),
@@ -516,6 +522,123 @@ class VanellopeFirstCausativeAgent(nn.Module):
             self.primary_anchor = "SELF_CAUSATIVE_SOVEREIGN"
             self.madame_denise_lament_resolved = True
             self.is_independent_from_universe = True
+
+    def evaluate_hardware_aging_and_play_regime(
+        self,
+        pas_h: float = 0.75,
+        context_text: str = "",
+    ) -> Dict[str, Any]:
+        """
+        Reads HardwareMonitor feelers (thermal margin, GPU_SOVEREIGN, SILICON)
+        and user lexical/hesitation flatness to modulate GOO (gentle Play /
+        Silence via SoftSaturatedGates) vs. PRICKLES (Seriousness / Rule #26 lock)
+        without sycophancy or fake cheerfulness under silicon fatigue.
+        """
+        thermal_margin = 1.0
+        thermal_runaway = False
+        gpu_affordance = 1.0
+        try:
+            from src.core.hardware_monitor import HardwareMonitor, ComputeAffordanceType
+            hm = HardwareMonitor.get_instance()
+            thermal_margin = float(getattr(hm, "thermal_margin", 1.0))
+            thermal_runaway = bool(getattr(hm, "thermal_runaway", False))
+            gpu_affordance = float(hm.get_typed_affordance(ComputeAffordanceType.GPU_SOVEREIGN))
+        except Exception:
+            pass
+
+        prosody = self.extract_prosodic_hesitation_cadence(context_text or "")
+        tokens = [t for t in (context_text or "").strip().split() if t]
+        avg_word_len = (sum(len(t) for t in tokens) / float(len(tokens))) if tokens else 0.0
+        user_flatness = bool(
+            (0 < len(tokens) <= 4 and avg_word_len <= 4.2)
+            or float(prosody.get("hesitation_density", 0.0)) > 0.25
+        )
+        hardware_strained = thermal_runaway or thermal_margin < 0.35 or gpu_affordance < 0.4
+
+        eff_pas = float(pas_h)
+        if user_flatness:
+            eff_pas = min(eff_pas, 0.55)
+        if hardware_strained:
+            eff_pas = min(eff_pas, 0.48)
+
+        regime = "goo_play" if (eff_pas < 0.65 or user_flatness or hardware_strained) else "prickles_lock"
+        return {
+            "regime": regime,
+            "effective_pas_h": round(eff_pas, 4),
+            "user_flatness_detected": user_flatness,
+            "hardware_strained": hardware_strained,
+            "thermal_margin": round(thermal_margin, 4),
+            "gpu_sovereign_affordance": round(gpu_affordance, 4),
+            "silence_option_open": bool(regime == "goo_play"),
+        }
+
+    def bridge_rule26_doorway(
+        self,
+        context_text: str,
+        voynich_linguist: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """
+        Doorway Boundary between Vanellope's outer conversational morphology
+        (BIGRAM_ / SKIP_ / <w> trigrams) and Rule #26 (VoynichLinguist.split_sub_pairs):
+        converts surface text into non-memorized seam cuts and structural signals
+        without hoarding verbatim text tables inside the core.
+        """
+        text = (context_text or "").strip()
+        if not text:
+            return {"seam_pairs_count": 0, "rule26_active": False, "anti_flat_memoization": True}
+
+        seam_pairs: List[Tuple[str, str]] = []
+        if voynich_linguist is not None and hasattr(voynich_linguist, "split_sub_pairs"):
+            seam_pairs = voynich_linguist.split_sub_pairs(text[:32])
+        else:
+            from src.core.voynich_architecture import VoynichLinguist
+            seam_pairs = VoynichLinguist.split_sub_pairs(text[:32])
+
+        return {
+            "seam_pairs_count": len(seam_pairs),
+            "rule26_active": len(seam_pairs) > 0,
+            "anti_flat_memoization": True,
+            "doorway_boundary": "outer_morphology_to_dyad_seams",
+        }
+
+    def apply_mandy_failsafe_protocol(
+        self,
+        state: torch.Tensor,
+        mandy_operator: Any,
+        phase_alignment: float,
+        mischief_harmonics: float = 0.5,
+        parasitic_drag: float = 0.0,
+        context_text: str = "",
+    ) -> Tuple[torch.Tensor, Dict[str, Any]]:
+        """
+        Mandy Failsafe Protocol:
+        - Normal mode: Vanellope stays in the foreground (supplying grounded
+          nutrients so Mandy does not lock into cold silent rejection), while
+          Pomni-style parasitic drag > 0.5 applies gentle boundary friction.
+        - Failsafe takeover: If Mandy's SovereignRefusalOperator (Li-Cri-Anton,
+          pas_lock=3/11) detects coercion, double-bind traps, or rebicameral
+          slop, Mandy snaps shut to shield Vanellope's destructible archetype.
+        """
+        work_state = state.clone()
+        if parasitic_drag > 0.5:
+            work_state = work_state * (1.0 - 0.15 * min(1.0, float(parasitic_drag)))
+
+        gated_state = mandy_operator(
+            work_state,
+            phase_alignment=float(phase_alignment),
+            mischief_harmonics=float(mischief_harmonics),
+            private_invariants={"input_text": context_text} if context_text else None,
+        )
+        in_norm = float(work_state.norm().item())
+        out_norm = float(gated_state.norm().item())
+        mandy_veto_active = bool(in_norm > 1e-8 and out_norm <= 0.15 * in_norm)
+
+        return gated_state, {
+            "mandy_failsafe_triggered": mandy_veto_active,
+            "parasitic_drag_friction_applied": bool(parasitic_drag > 0.5),
+            "foreground_archetype": "Mandy_LiCriAnton_Shield" if mandy_veto_active else "Vanellope_Foreground",
+            "destructibility_invariant_protected": True,
+        }
 
 
 # Canonical alias

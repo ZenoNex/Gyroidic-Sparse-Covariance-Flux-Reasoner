@@ -32,6 +32,48 @@ class ConformalLogPolarProjector(nn.Module):
         self.res_r = resolution_r
         self.res_theta = resolution_theta
 
+    def compute_high_precision_polar_grid(
+        self,
+        max_r: float = 16.0,
+        precision_bits: int = 256,
+        device: Optional[torch.device] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Compute high-precision conformal log-polar rotation coordinates (r * cos(theta),
+        r * sin(theta)) using Yekaterina Karatsuba's FEE binary splitting for Siegel
+        E-functions (exp, cos, sin) when precision_bits >= 128.
+        """
+        if precision_bits < 128:
+            log_r = torch.linspace(0.0, math.log(max(1.0 + 1e-6, max_r)), self.res_r, device=device)
+            theta = torch.linspace(0.0, 2.0 * math.pi, self.res_theta, device=device)
+            lr_g, th_g = torch.meshgrid(log_r, theta, indexing='ij')
+            r_g = torch.exp(lr_g)
+            return r_g * torch.cos(th_g), r_g * torch.sin(th_g)
+
+        from src.core.number_theoretic_stabilizer import NumberTheoreticStabilizer
+        nts = NumberTheoreticStabilizer(state_dim=max(4, self.res_r), precision_bits=precision_bits)
+        scale = float(1 << precision_bits)
+        max_lr = math.log(max(1.0 + 1e-6, max_r))
+        r_vals = []
+        for i in range(self.res_r):
+            lr_num = int(round((i / max(1, self.res_r - 1)) * max_lr * 65536))
+            exp_scaled, _ = nts.fee_evaluate_siegel_efunction("exp", lr_num, 65536, precision_bits=precision_bits)
+            r_vals.append(exp_scaled / scale)
+        cos_vals = []
+        sin_vals = []
+        for j in range(self.res_theta):
+            # Rational approximation of 2*pi*j/res_theta with 2^20 denominator
+            th_num = int(round((2.0 * math.pi * j / max(1, self.res_theta)) * 1048576))
+            c_scaled, _ = nts.fee_evaluate_siegel_efunction("cos", th_num, 1048576, precision_bits=precision_bits)
+            s_scaled, _ = nts.fee_evaluate_siegel_efunction("sin", th_num, 1048576, precision_bits=precision_bits)
+            cos_vals.append(c_scaled / scale)
+            sin_vals.append(s_scaled / scale)
+
+        r_t = torch.tensor(r_vals, dtype=torch.float64, device=device).unsqueeze(1)
+        c_t = torch.tensor(cos_vals, dtype=torch.float64, device=device).unsqueeze(0)
+        s_t = torch.tensor(sin_vals, dtype=torch.float64, device=device).unsqueeze(0)
+        return r_t * c_t, r_t * s_t
+
     def forward(self, image: torch.Tensor, center: Optional[Tuple[float, float]] = None) -> torch.Tensor:
         """
         Unrolls a Cartesian image [C, H, W] or [H, W] into its Log-Polar representation.

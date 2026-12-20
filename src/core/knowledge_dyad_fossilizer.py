@@ -9,6 +9,7 @@ import torch
 import torch.nn as nn
 import os
 import json
+import math
 import logging
 import hashlib
 import threading
@@ -1617,6 +1618,68 @@ class DyadFossilizer:
         
         if deleted_count > 0:
             self._save_index()
+
+    def audit_external_landmark_decay(
+        self,
+        dyad: KnowledgeDyad,
+        current_external_signature: Optional[torch.Tensor] = None,
+        horizon_days: float = 0.0,
+        decay_half_life_days: float = 3650.0,
+        vanish_threshold: float = 0.25,
+    ) -> Dict[str, Any]:
+        """
+        Long-Horizon External Referent Decay Audit:
+        Detects when the external physical/world landmark a fossilized KnowledgeDyad
+        was anchored to has drifted or physically vanished over long horizons
+        (distinct from internal DAQUF scars and short-term differential telemetry).
+        """
+        anchor = dyad.unified_spectral_signature
+        if anchor is None:
+            anchor = dyad.image_fingerprint
+        prior_decay = math.exp(-max(0.0, float(horizon_days)) / max(1.0, float(decay_half_life_days)))
+
+        if current_external_signature is None or anchor is None:
+            status = "referent_vanished" if current_external_signature is None and horizon_days > decay_half_life_days else "referent_unverified"
+            return {
+                "status": status,
+                "cosine_alignment": 0.0,
+                "horizon_prior": float(prior_decay),
+                "reanchor_recommended": True,
+            }
+
+        a = anchor.detach().float().reshape(-1)
+        b = current_external_signature.detach().float().reshape(-1)
+        n_min = min(a.numel(), b.numel())
+        if n_min == 0:
+            return {
+                "status": "referent_vanished",
+                "cosine_alignment": 0.0,
+                "horizon_prior": float(prior_decay),
+                "reanchor_recommended": True,
+            }
+        a = a[:n_min]
+        b = b[:n_min]
+        denom = float(a.norm().item() * b.norm().item())
+        cos_sim = float(torch.dot(a, b).item() / denom) if denom > 1e-8 else 0.0
+        effective_integrity = max(0.0, cos_sim) * (0.5 + 0.5 * prior_decay)
+
+        if cos_sim < vanish_threshold:
+            status = "referent_vanished"
+            reanchor = True
+        elif effective_integrity < 0.65:
+            status = "referent_decayed"
+            reanchor = True
+        else:
+            status = "landmark_intact"
+            reanchor = False
+
+        return {
+            "status": status,
+            "cosine_alignment": float(cos_sim),
+            "horizon_prior": float(prior_decay),
+            "effective_integrity": float(effective_integrity),
+            "reanchor_recommended": bool(reanchor),
+        }
 
 # Backward and cross-subsystem compatibility alias
 KnowledgeDyadFossilizer = DyadFossilizer

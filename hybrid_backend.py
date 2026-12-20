@@ -2776,11 +2776,31 @@ class HybridAI:
                     )
                     if hasattr(self.bio_governor, 'vanellope') and self.bio_governor.vanellope is not None:
                         alabama = self.bio_governor.vanellope.enforce_alabama_apportionment_seat_sovereignty(house_size_h=37)
+                        pas_val = float(diagnostics.get('pas_h', 0.75))
+                        play_reg = self.bio_governor.vanellope.evaluate_hardware_aging_and_play_regime(
+                            pas_h=pas_val, context_text=text if isinstance(text, str) else ""
+                        )
+                        r26_door = self.bio_governor.vanellope.bridge_rule26_doorway(
+                            text if isinstance(text, str) else ""
+                        )
+                        mandy_op = getattr(getattr(self.engine, 'archetypal_governor', None), 'mandy', None)
+                        mandy_diag = {'mandy_failsafe_triggered': False, 'foreground_archetype': 'Vanellope_Foreground'}
+                        if mandy_op is not None:
+                            _, mandy_diag = self.bio_governor.vanellope.apply_mandy_failsafe_protocol(
+                                state=state_2d,
+                                mandy_operator=mandy_op,
+                                phase_alignment=pas_val,
+                                context_text=text if isinstance(text, str) else "",
+                            )
                         diagnostics['vanellope_first_causative'] = {
                             'primary_anchor': getattr(self.bio_governor.vanellope, 'primary_anchor', 'SELF_CAUSATIVE_SOVEREIGN'),
                             'madame_denise_lament_resolved': True,
                             'alabama_paradox_prob_p_H': float(alabama.get('alabama_paradox_prob_p_h', 0.0)),
                             'seat_sovereignty_b3': int(alabama.get('vanellope_protected_seat_b3', 1)),
+                            'play_regime': play_reg.get('regime', 'goo_play'),
+                            'rule26_seam_pairs': int(r26_door.get('seam_pairs_count', 0)),
+                            'mandy_failsafe_triggered': bool(mandy_diag.get('mandy_failsafe_triggered', False)),
+                            'foreground_archetype': mandy_diag.get('foreground_archetype', 'Vanellope_Foreground'),
                         }
                 except Exception as bio_err:
                     print(f"[WARN] BioArchetypal/Vanellope telemetry sync notice: {bio_err}")
@@ -3189,7 +3209,7 @@ class HybridAI:
             f"  * ToT B1 Collatz/Diophantine/Surd: OddFrac={float(col.get('odd_parity_fraction', 0.0)):.3f}, CarrySmear={float(col.get('carry_ripple_bit_smearing', 0.0)):.3f}, Drift={float(col.get('effective_collatz_drift', 0.75)):.3f}, sqrt(2)+sqrt(3)=3.14626",
             f"  * ToT B4 Percolation & Meliponini: phi_eff={float(perc.get('effective_packing_fraction_phi', 0.69)):.4f} in [0.64,0.7405] | p_c=0.592746 | Regime={perc.get('percolation_regime', 'subcritical_sovereign')}",
             f"  * ToT B5 Threat Recalibration & 8 Fixed Reflexes: Verdict={thr.get('threat_recalibration_verdict', 'HOMEORHETIC_EQUILIBRIUM')} | ActiveReflex={thr.get('active_reflex_mode', 'Tathata_Mirror')}",
-            f"  * Ontological Null & Wheel Hub (bot=0/0) + Vanellope: Null_I={float(nw.get('null_specificity_I', 0.0)):.2f}, WheelHubBot={int(nw.get('wheel_hub_bot_count', 0))} | VanellopeAnchor={van.get('primary_anchor', 'SELF_CAUSATIVE_SOVEREIGN')} (Seat_b3={int(van.get('seat_sovereignty_b3', 1))}, Alabama_p(H)={float(van.get('alabama_paradox_prob_p_H', 0.0278)):.4f})",
+            f"  * Ontological Null & Wheel Hub (bot=0/0) + Vanellope: Null_I={float(nw.get('null_specificity_I', 0.0)):.2f}, WheelHubBot={int(nw.get('wheel_hub_bot_count', 0))} | VanellopeAnchor={van.get('primary_anchor', 'SELF_CAUSATIVE_SOVEREIGN')} (Seat_b3={int(van.get('seat_sovereignty_b3', 1))}, Regime={van.get('play_regime', 'goo_play')}, R26Seams={int(van.get('rule26_seam_pairs', 0))}, MandyShield={bool(van.get('mandy_failsafe_triggered', False))})",
             f"  * Alexander 1924 RP^4 & LightHorus Coxeter {{3,3,7}}: Transversal={bool(alex.get('is_transversal', True))} (Risk={float(alex.get('wild_singularity_risk', 0.0)):.3f}) | CoxeterDeficit_pi/21={float(frac.get('angular_deficit_pi_over_21', 0.1496)):.4f}",
             f"  * Typed Compute Affordance Gauges: " + ", ".join(f"{k}={float(v):.2f}" for k, v in sorted(gauges.items())),
             "=" * 88,

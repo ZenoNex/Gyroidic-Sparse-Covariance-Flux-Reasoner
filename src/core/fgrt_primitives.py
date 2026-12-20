@@ -510,29 +510,59 @@ class CoherentPrimeResonance(nn.Module):
         
         purity = prime_energy / total_energy
         return purity >= self.spectral_purity_threshold
-    
+
+    def check_short_window_non_square_guard(
+        self,
+        field_phases: torch.Tensor,
+        prime_mod: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """
+        Karatsuba Short-Interval Polynomial Character Sum Guard:
+        When observation window N = len(field_phases) < sqrt(q), verifies that
+        the modularized phase polynomial is not congruent to c * g(x)^2 (mod q),
+        preventing false constructive phase-locking below the Polya-Vinogradov
+        sqrt(q) barrier.
+        """
+        from src.core.number_theoretic_stabilizer import NumberTheoreticStabilizer
+        n_win = max(1, int(field_phases.numel()))
+        q_mod = int(prime_mod if prime_mod is not None else 97)
+        nts = NumberTheoreticStabilizer(state_dim=max(4, min(64, n_win)), prime_base_size=10)
+        return nts.audit_polynomial_non_square_mod_p(
+            field_phases, p=q_mod, window_len=n_win
+        )
+
     def forward(
         self,
         field_phases: torch.Tensor,
         breather_amplitudes: torch.Tensor,
         field_amplitudes: torch.Tensor,
-        field_spectrum: torch.Tensor = None
+        field_spectrum: torch.Tensor = None,
+        enforce_karatsuba_guard: bool = False,
+        prime_mod: Optional[int] = None,
     ) -> bool:
         """
-        Evaluate the full CPR condition (Eq 7).
-        
-        Returns True iff all three sub-conditions are satisfied.
+        Evaluate the full CPR condition (Eq 7), optionally gating short windows
+        (N < sqrt(q)) against degenerate mod-p square collapse via Karatsuba's
+        short-interval character sum bound.
+
+        Returns True iff all active sub-conditions are satisfied.
         """
         cond1 = self.check_phase_coherence(field_phases)
         cond2 = self.check_breather_alignment(breather_amplitudes, field_amplitudes)
-        
+
         if field_spectrum is not None:
             cond3 = self.check_spectral_purity(field_spectrum)
         else:
             # If no spectrum provided, skip spectral check
             cond3 = True
-        
-        return cond1 and cond2 and cond3
+
+        cond4 = True
+        if enforce_karatsuba_guard:
+            guard = self.check_short_window_non_square_guard(field_phases, prime_mod=prime_mod)
+            if guard.get("short_window_regime", False):
+                cond4 = bool(guard.get("karatsuba_cancellation_valid", True))
+
+        return cond1 and cond2 and cond3 and cond4
 
 
 class CALMCollapseDetector(nn.Module):

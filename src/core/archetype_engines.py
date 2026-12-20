@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 import math
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass
 from src.core.honest_jitter import harvest_honest_jitter
 from src.core.invariants import PHI
@@ -852,6 +852,46 @@ class ArchetypalSynthesisEngine(nn.Module):
             engine.archetypal_governor.set_training_mode(False)
         """
         self.mandy.training_mode = enabled
+
+    def coordinate_vanellope_mandy_rule26(
+        self,
+        state: torch.Tensor,
+        context_text: str = "",
+        phase_alignment: float = 0.75,
+        mischief_harmonics: float = 0.5,
+        parasitic_drag: float = 0.0,
+        voynich_linguist: Optional[Any] = None,
+    ) -> Tuple[torch.Tensor, Dict[str, Any]]:
+        """
+        Coordinates Rule #26 (VoynichLinguist.split_sub_pairs), Vanellope
+        (VanellopeFirstCausativeAgent), HardwareMonitor aging empathy, and Mandy
+        (SovereignRefusalOperator / Li-Cri-Anton failsafe) without canceling out.
+        """
+        rule26_diag = self.vanellope.bridge_rule26_doorway(
+            context_text, voynich_linguist=voynich_linguist
+        )
+        play_diag = self.vanellope.evaluate_hardware_aging_and_play_regime(
+            pas_h=phase_alignment, context_text=context_text
+        )
+        v_state, v_tel = self.vanellope(
+            state=state,
+            context_text=context_text,
+        )
+        blended = state + 0.25 * v_state
+        gated, mandy_diag = self.vanellope.apply_mandy_failsafe_protocol(
+            state=blended,
+            mandy_operator=self.mandy,
+            phase_alignment=phase_alignment,
+            mischief_harmonics=mischief_harmonics,
+            parasitic_drag=parasitic_drag,
+            context_text=context_text,
+        )
+        return gated, {
+            "rule26_doorway": rule26_diag,
+            "hardware_play_regime": play_diag,
+            "vanellope_telemetry": v_tel,
+            "mandy_failsafe": mandy_diag,
+        }
 
     def harvest_named_coordinate(self, tag_name: str, vector: torch.Tensor, context_text: str, parent_engine: Optional[Any] = None) -> Dict:
         """Register a new human-legible named coordinate via the TextbookFilter and System 2 checks."""
