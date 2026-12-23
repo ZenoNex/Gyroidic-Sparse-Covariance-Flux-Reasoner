@@ -8,7 +8,7 @@ Implements:
 
 "Floating-point arithmetic introduces nondeterminism... Fixed-point arithmetic preserves reproducibility."
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 """
 

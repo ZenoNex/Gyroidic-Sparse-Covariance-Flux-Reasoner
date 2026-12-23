@@ -10,7 +10,7 @@ Mandates:
 - Configurable REPOSITORY_ROOT for external capacity management.
 - Hacker News entropy focus (Recent/Ask HN).
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: April 2026
 """
 

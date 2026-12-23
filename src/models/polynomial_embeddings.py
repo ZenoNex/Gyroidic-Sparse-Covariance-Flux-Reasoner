@@ -4,7 +4,7 @@ Polynomial functional embeddings for multi-modal inputs.
 Projects text, graph, and numerical inputs into polynomial coefficient distributions
 for co-prime polynomial functionals.
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 """
 

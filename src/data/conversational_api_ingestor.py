@@ -12,7 +12,7 @@ Key Features:
 - Integration with affordance gradient system
 - Pressure-based constraint generation
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 """
 

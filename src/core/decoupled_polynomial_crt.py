@@ -3,7 +3,7 @@ GDPO-enhanced polynomial CRT reconstruction.
 
 Extends GDPO decoupled normalization to polynomial co-prime functionals.
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 """
 

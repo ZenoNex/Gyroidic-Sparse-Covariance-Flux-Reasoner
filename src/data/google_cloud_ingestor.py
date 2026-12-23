@@ -4,7 +4,7 @@ Google Cloud Ingestor
 Implements ingestion from Google Cloud Storage (GCS) and BigQuery.
 Allows the Reasoner to pull tabular and object-based data from cloud manifolds.
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: April 2026
 """
 

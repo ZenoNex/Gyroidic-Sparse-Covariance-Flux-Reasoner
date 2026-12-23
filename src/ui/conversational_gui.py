@@ -13,7 +13,7 @@ Features:
 - Training progress monitoring
 - Integration with diegetic backend
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 """
 

@@ -1,6 +1,6 @@
 # Invariant Optimization & Scalar Gyroidic Ergodicity
 
-**Author**: William Matthew Bryant  
+**Author**: ZenoNex  
 **Date**: January 2026
 
 This document specifies the **Invariant Optimization** framework (Phase 6), which operationalizes the system's "System 2" reasoning using fixed-point primitives and strict conservation laws.

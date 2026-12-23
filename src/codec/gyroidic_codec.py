@@ -27,7 +27,7 @@ Compliance:
     - Uses existing PolynomialCRT (no reimplementation)
     - Chinese Room doctrine: structural entanglement only, no comprehension claims (PHILOSOPHY 6)
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: February 2026
 """
 

@@ -11,7 +11,7 @@ Mathematical Foundation:
     ! polynomial L(x) such that:
         L(x)  r_k(x) (mod _k(x)) for all k
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 """
 

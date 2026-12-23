@@ -6,7 +6,7 @@ This Freenet client enforces Patch Sovereignty. It separates "Creation Mode"
 (additive/subtractive layered B-Splines with Admin roles) from "Play Mode" 
 (Survival logic, RigidBody physics, mass calculation). 
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Date: August 2026
 """
 

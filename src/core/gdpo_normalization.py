@@ -4,7 +4,7 @@ GDPO (Group Pressure-Decoupled Normalization Structural Adaptation) utilities.
 Based on arXiv:2601.05242 - implements decoupled per-dimension normalization
 to prevent collapse of distinct multi-Pressure (multi-residue) patterns.
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Reference: https://arxiv.org/abs/2601.05242
 """
 

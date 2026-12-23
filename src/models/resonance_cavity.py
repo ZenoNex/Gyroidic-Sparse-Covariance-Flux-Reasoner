@@ -4,7 +4,7 @@ Resonance cavity memory module for persistent self-model storage.
 Modular resonant cavity per prime field with introspection integration
 and GDPO-enhanced residue pattern storage.
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Enhanced: January 2026 with GDPO integration
 """
 

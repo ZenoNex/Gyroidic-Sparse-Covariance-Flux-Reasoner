@@ -17,7 +17,7 @@ Manages:
 3. TEMPOLOCK (Temporal Prime Gating)
 4. CHORDLOCK (Phase Anchoring)
 
-Author: William Matthew Bryant
+Author: ZenoNex
 """
 
 import math

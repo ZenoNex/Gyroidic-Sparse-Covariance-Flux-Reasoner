@@ -5,7 +5,7 @@ Specialized nutrient extractor for massive local image datasets
 (CIFAR-10, MNIST, etc.). Implements drip-feeding to sustain 
 manifold growth without saturation.
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: April 2026
 """
 

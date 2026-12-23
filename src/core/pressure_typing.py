@@ -4,7 +4,7 @@ Structural Pressure Typing.
 Enforces domain isolation and prevents scalarization traps.
 Prevents cross-domain pressure aggregation to maintain non-teleological design.
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 """
 

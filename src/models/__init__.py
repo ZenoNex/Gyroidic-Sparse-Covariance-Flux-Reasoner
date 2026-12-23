@@ -7,7 +7,7 @@ Includes:
 - Resonance cavity memory
 - Geometric introspection heads
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 """
 

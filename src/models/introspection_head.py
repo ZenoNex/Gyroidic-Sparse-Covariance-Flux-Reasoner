@@ -4,7 +4,7 @@ Geometric self-modeling head for structural state extraction.
 Probes hidden states to extract normalized directions representing
 internal geometric configurations (e.g., structural tension, uncertainty).
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 """
 

@@ -12,7 +12,7 @@ Mathematical Foundation:
         - gcd(_i, _j) = 1 for all i  j (co-primality)
         - p_i(x) are orthogonal polynomial basis functions
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 """
 

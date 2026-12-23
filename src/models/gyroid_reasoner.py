@@ -15,7 +15,7 @@ Integrates Phase 1-3 implementations:
 - Phase 2: Hyper-ring closure, persistence obstruction, soliton stability
 - Phase 3: Structural irreducibility, gyroidic differentiation, continuous co-primality, meta-invariant
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 GDPO Reference: arXiv:2601.05242
 """
@@ -77,7 +77,7 @@ class GyroidicFluxReasoner(nn.Module):
         - Homology pressure on obstruction cycles
         - Resonance cavity memory
     
-    Author: William Matthew Bryant
+    Author: ZenoNex
     GDPO Reference: arXiv:2601.05242
     """
     
@@ -135,7 +135,7 @@ class GyroidicFluxReasoner(nn.Module):
             use_saturation: Enable Symbolic Saturated Gates
         """
         
-        # Author: William Matthew Bryant
+        # Author: ZenoNex
         super().__init__()
         
         self.engine = None

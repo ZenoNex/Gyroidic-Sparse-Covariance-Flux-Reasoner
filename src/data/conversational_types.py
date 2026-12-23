@@ -4,7 +4,7 @@ Conversational Data Types
 Shared dataclasses and utilities for the Gyroidic Reasoner's 
 ingestion pipeline. Separated to prevent circular imports.
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: April 2026
 """
 

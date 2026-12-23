@@ -7,7 +7,7 @@ Role: Ensures that the DyadicTransferMap remains a valid stochastic matrix
 Uses the Sinkhorn-Knopp algorithm to project any transfer matrix T onto
 the Birkhoff polytope (Doubly Stochastic) or Stochastic polytope.
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 Refactored: January 2026 (Anti-Lobotomy)
 """

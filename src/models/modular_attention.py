@@ -3,7 +3,7 @@ Modular attention with Birkhoff projection and CRT fusion.
 
 Computes attention separately in each functional field, then fuses via Saturated CRT.
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 """
 

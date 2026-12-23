@@ -15,7 +15,7 @@ Implements the canonical architectures documented in:
     * Anti-Lobotomy Clause: Strict prohibition of hardcoded primes ([3, 5, 7, 11, 13]).
       Dynamically bound to PolynomialCoprimeConfig and get_prime_ladder.
 
-Author: William Matthew Bryant / Architecture Alignment
+Author: ZenoNex / Architecture Alignment
 Created: January 2026 / Rehybridized 2026
 """
 

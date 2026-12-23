@@ -12,7 +12,7 @@ Features:
 - Dataset access verification
 - Chat interface backend
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 """
 

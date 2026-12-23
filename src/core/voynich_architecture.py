@@ -9,7 +9,7 @@ enforcing the anti-hardcoded-prime invariant.
 Structural honesty is verified via consensus variance across polynomial
 channels rather than integer CRT reconstruction.
 
-Author: William Matthew Bryant
+Author: ZenoNex
 """
 
 import torch

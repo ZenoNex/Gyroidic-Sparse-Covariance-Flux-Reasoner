@@ -14,7 +14,7 @@ Key Features:
 - Non-teleological Flow
 - Love Invariant Preservation
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 Ported to src/training: May 2026
 """

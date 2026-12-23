@@ -1,7 +1,7 @@
 # Mathematical Details: Gyroidic Sparse Covariance Flux Reasoner
 ##  Archaeological Edition with Fossil Preservation
 
-**Author**: William Matthew Bryant  
+**Author**: ZenoNex  
 **Date**: January 2026  
 **Fossil Preservation**: Active (Archaeological Recovery Enabled)
 

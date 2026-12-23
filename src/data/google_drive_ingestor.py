@@ -4,7 +4,7 @@ Google Drive Ingestor
 Implements selective sync and shard-based ingestion from Google Drive.
 Supports recursive folder discovery and efficient chunk-based downloads.
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: April 2026
 """
 

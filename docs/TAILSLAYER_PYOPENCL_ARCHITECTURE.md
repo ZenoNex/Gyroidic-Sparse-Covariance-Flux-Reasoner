@@ -1,6 +1,6 @@
 # TailSlayer PyOpenCL Target Architecture
 
-**Author**: William Matthew Bryant  
+**Author**: ZenoNex  
 **Date**: April 2026
 
 This document specifies the hardware execution blueprint for the Gyroidic Sparse Covariance Flux Reasoner, targeting constrained hardware (GTX 1050 Ti, Pascal architecture, OpenCL 1.2, i7-6700HQ host) as a **Silicon Sovereign** environment. Hardware limitations (e.g., DRAM refresh latency) are not treated as performance bugs; they are structural features utilized for topological switching.

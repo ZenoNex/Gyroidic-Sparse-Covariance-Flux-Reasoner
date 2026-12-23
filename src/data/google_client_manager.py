@@ -4,7 +4,7 @@ Google API Client Manager
 Manages OAuth 2.0 credentials and service building for the Gyroidic Reasoner.
 Handles token persistence and service initialization for GCS, BigQuery, and Drive.
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: April 2026
 """
 

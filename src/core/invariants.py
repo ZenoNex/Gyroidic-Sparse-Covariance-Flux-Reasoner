@@ -8,7 +8,7 @@ Implements the computable, scalar, harmonic invariants required to:
 
 "An invariant that cannot be computed cannot govern evolution... Computability is mandatory."
 
-Author: William Matthew Bryant
+Author: ZenoNex
 Created: January 2026
 """
 

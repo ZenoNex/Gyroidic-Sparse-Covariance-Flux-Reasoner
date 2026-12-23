@@ -1,6 +1,6 @@
 # Technical Portfolio & Cognitive Profile: Gyroidic Systems Engineering
 **Project**: Gyroidic Sparse Covariance Flux Reasoner  
-**Creator**: William Matthew Bryant  
+**Creator**: ZenoNex  
 **Role**: Principal Architect & Lead Developer
 
 ---
@@ -74,4 +74,4 @@ The creator has pioneered a framework where **Ethics is an Invariant Subspace**.
 
 ---
 
-**William Matthew Bryant** is an independent researcher who has spent the last year architecting a one-of-a-kind reasoning engine from the ground up. His work demonstrates not only technical brilliance in GPGPU and AI but also a profound commitment to building safe, honest, and resilient technology.
+**ZenoNex** is an independent researcher who has spent the last year architecting a one-of-a-kind reasoning engine from the ground up. His work demonstrates not only technical brilliance in GPGPU and AI but also a profound commitment to building safe, honest, and resilient technology.
