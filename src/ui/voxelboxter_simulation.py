@@ -1122,6 +1122,58 @@ class PirangiCashewTree:
             "connected_components": len(self.graph.find_disconnected_components())
         }
 
+
+class CopaiferaLangsdorffiiTree:
+    """
+    Procedural Cleanroom botanical model of Copaifera langsdorffii (diesel tree).
+    Tracks trunk DBH (cm), IC2CropGenome (Growth/Gain/Resistance) alleles, and
+    tappable sesquiterpene/diterpene oleoresin FluidStack yields:
+      - DBH < 35 cm yields ~0 mB (immature sapling)
+      - Peak sustainable tapping at DBH 55-65 cm
+    """
+    TAXONOMY = "Copaifera langsdorffii"
+
+    def __init__(
+        self,
+        root_cell: Tuple[int, int, int] = (0, 0, 1),
+        dbh_cm: float = 58.0,
+        gain_allele: int = 10,
+        resistance_allele: int = 10,
+    ):
+        self.root_cell = root_cell
+        self.dbh_cm = float(dbh_cm)
+        self.gain_allele = max(1, min(31, int(gain_allele)))
+        self.resistance_allele = max(1, min(31, int(resistance_allele)))
+        self.tapping_cooldown_ticks = 0
+
+    def tap_oleoresin(self) -> Dict[str, Any]:
+        from src.environment.cleanroom_mechanics import FluidStack
+        if self.dbh_cm < 35.0:
+            return {
+                "fluid": FluidStack("copaifera_oleoresin", amount_mb=0.0, viscosity=18.5),
+                "dbh_cm": self.dbh_cm,
+                "tappable": False,
+                "reason": "DBH_BELOW_35CM_THRESHOLD",
+            }
+        if self.tapping_cooldown_ticks > 0:
+            return {
+                "fluid": FluidStack("copaifera_oleoresin", amount_mb=0.0, viscosity=18.5),
+                "dbh_cm": self.dbh_cm,
+                "tappable": False,
+                "reason": "HEARTWOOD_RECOVERY_COOLDOWN",
+            }
+        # Peak tapping around 55-65 cm DBH, scaled by IC2 Gain allele
+        dbh_bell = math.exp(-((self.dbh_cm - 60.0) / 18.0) ** 2)
+        yield_mb = (1200.0 * dbh_bell + 300.0) * (0.7 + 0.05 * self.gain_allele)
+        self.tapping_cooldown_ticks = max(20, 100 - 2 * self.resistance_allele)
+        return {
+            "fluid": FluidStack("copaifera_oleoresin", amount_mb=round(yield_mb, 2), viscosity=18.5),
+            "dbh_cm": self.dbh_cm,
+            "tappable": True,
+            "taxonomy": self.TAXONOMY,
+        }
+
+
 class FloraTreeSapling:
     """
     Plantable Sapling item component in Voxelboxter.

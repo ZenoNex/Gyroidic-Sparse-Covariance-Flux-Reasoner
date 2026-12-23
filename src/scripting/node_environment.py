@@ -1250,6 +1250,61 @@ class PhysicalNodeEditor:
             "engine_tank_level_mb": self.engine.diesel_fuel_mb
         }
 
+    def hook_cleanroom_copaifera_diesel(
+        self,
+        dbh_cm: float = 60.0,
+        hydrogen_mb: float = 200.0,
+        tier: int = 3,
+        use_hit_and_miss_direct: bool = False,
+        load_su: float = 48.0,
+        deposit_to_vehicle: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Hook for Copaifera langsdorffii botanical oleoresin tapping, early-game
+        HitAndMissEngine combustion (raw oleoresin -> RotationalKineticNetwork),
+        and hydrocracked refining into copaifera_diesel for VehicleEngine.
+        """
+        from src.ui.voxelboxter_simulation import CopaiferaLangsdorffiiTree
+        from src.environment.cleanroom_mechanics import (
+            HitAndMissEngine,
+            RotationalKineticNetwork,
+            refine_copaifera_oleoresin,
+        )
+        tree = CopaiferaLangsdorffiiTree(dbh_cm=dbh_cm)
+        tapped = tree.tap_oleoresin()
+        raw_fluid = tapped["fluid"]
+        if not tapped["tappable"] or raw_fluid.amount_mb <= 0.0:
+            return {"tappable": False, "reason": tapped.get("reason", "NO_YIELD"), "diesel_mb": 0.0}
+
+        if use_hit_and_miss_direct:
+            net = RotationalKineticNetwork()
+            hm_engine = HitAndMissEngine(name="node_hit_and_miss")
+            burn = hm_engine.burn_fuel_tick(raw_fluid, load_su=load_su, network=net)
+            self.expanded_inventory.add_fluid(raw_fluid)
+            return {
+                "tappable": True,
+                "mode": "hit_and_miss_raw_oleoresin",
+                "burn_tick": burn,
+                "network_capacity_su": net.compute_network_state()["total_capacity_su"],
+            }
+
+        refined = refine_copaifera_oleoresin(
+            oleoresin_mb=raw_fluid.amount_mb, hydrogen_mb=hydrogen_mb, tier=tier
+        )
+        diesel_fluid = refined["diesel_fluid"]
+        if diesel_fluid.amount_mb > 0:
+            self.expanded_inventory.add_fluid(diesel_fluid)
+            if deposit_to_vehicle:
+                self.engine.add_diesel_fuel(diesel_fluid.amount_mb)
+        return {
+            "tappable": True,
+            "mode": "refined_copaifera_diesel",
+            "diesel_mb": diesel_fluid.amount_mb,
+            "refined_cetane": refined["refined_cetane"],
+            "p_waste": refined["p_waste"],
+            "engine_tank_level_mb": self.engine.diesel_fuel_mb,
+        }
+
     def hook_cleanroom_aeronautics(
         self,
         balloon_volume_m3: float = 1200.0,

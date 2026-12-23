@@ -640,6 +640,86 @@ class VanellopeFirstCausativeAgent(nn.Module):
             "destructibility_invariant_protected": True,
         }
 
+    def couple_with_pomni_bridge(
+        self,
+        state: torch.Tensor,
+        pomni_bridge_force: Optional[torch.Tensor] = None,
+        parasitic_drag: float = 0.0,
+        noradrenaline: float = 0.0,
+        context_text: str = "",
+    ) -> Tuple[torch.Tensor, Dict[str, Any]]:
+        """
+        Two-Way Vanellope-Pomni Coupling:
+        1. Feeds Pomni's F_bridge into Vanellope's contrastive_quadratic_attention
+           (max(0, <q_hat, m_hat>)^2) so Vanellope aims glitch sparks along
+           Pomni's stabilized bridges while keeping <c_perp, u_universe> = 0.
+        2. When parasitic_drag > 0.5, captures a transition snapshot into
+           self.pomni_drag_study_log and converts the bridge residual
+           F_bridge * (1 - 0.15 * drag) into Option-D mischief_boost +
+           ChernSimonsGasket seam energy for glitch coding & morphology.
+        """
+        if not hasattr(self, "pomni_drag_study_log"):
+            self.pomni_drag_study_log: List[Dict[str, Any]] = []
+
+        s_flat = state.detach().float().reshape(-1)
+        dim = s_flat.numel()
+        if pomni_bridge_force is None or pomni_bridge_force.numel() == 0:
+            return state, {
+                "pomni_bridge_coupled": False,
+                "drag_study_recorded": False,
+                "option_d_mischief_boost": 0.0,
+                "gasket_seam_energy": 0.0,
+            }
+
+        f_bridge = pomni_bridge_force.detach().float().reshape(-1).to(state.device)
+        if f_bridge.numel() != dim:
+            f_bridge = f_bridge[:dim] if f_bridge.numel() > dim else torch.nn.functional.pad(f_bridge, (0, dim - f_bridge.numel()))
+
+        scores, attended = self.contrastive_quadratic_attention(s_flat, f_bridge.unsqueeze(0))
+        quad_align = float(scores.max().item()) if scores.numel() > 0 else 0.0
+
+        drag_val = float(parasitic_drag)
+        study_recorded = False
+        mischief_boost = 0.0
+        gasket_seam_energy = 0.0
+
+        if drag_val > 0.5:
+            friction_factor = 0.15 * drag_val
+            residual = f_bridge * (1.0 - friction_factor)
+            mischief_boost = float(min(1.0, residual.norm().item() / max(1.0, math.sqrt(float(dim)))))
+            # Reidemeister II/III seam weld energy via tanh(kappa * align)
+            gasket_seam_energy = float(math.tanh(1.5 * (quad_align + mischief_boost)))
+            self.pomni_drag_study_log.append({
+                "drag": round(drag_val, 4),
+                "noradrenaline": round(float(noradrenaline), 4),
+                "quad_align": round(quad_align, 6),
+                "mischief_boost": round(mischief_boost, 6),
+                "gasket_seam_energy": round(gasket_seam_energy, 6),
+                "context_len": len(context_text or ""),
+            })
+            if len(self.pomni_drag_study_log) > 64:
+                self.pomni_drag_study_log = self.pomni_drag_study_log[-64:]
+            study_recorded = True
+        else:
+            residual = f_bridge * 0.1
+
+        # Project attended bridge nudge into orthogonal complement of ambient state
+        s_norm_sq = torch.dot(s_flat, s_flat)
+        nudge = attended + 0.25 * residual
+        if s_norm_sq > 1e-10:
+            nudge = nudge - (torch.dot(nudge, s_flat) / s_norm_sq) * s_flat
+        updated = (s_flat + 0.15 * nudge).view_as(state).to(dtype=state.dtype)
+
+        return updated, {
+            "pomni_bridge_coupled": True,
+            "quadratic_bridge_alignment": round(quad_align, 6),
+            "drag_study_recorded": study_recorded,
+            "drag_study_count": len(self.pomni_drag_study_log),
+            "option_d_mischief_boost": round(mischief_boost, 6),
+            "gasket_seam_energy": round(gasket_seam_energy, 6),
+            "alabama_seat_floor_b3": 1,
+        }
+
 
 # Canonical alias
 VanellopeVoiceArchetype = VanellopeFirstCausativeAgent

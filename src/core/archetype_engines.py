@@ -604,47 +604,265 @@ class LowLuminosityCoherenceBridge(nn.Module):
 class SolitonMultiverseMapper(nn.Module):
     """
     The Soliton Multiverse Mapper (legacy alias: GromShapeShifter).
-    Maps solitons across multiple functional bases (Sparrow/Dog/Human) preserving core invariants.
+    Implements Robert Sheckley's "Keep Your Shape" ("Freedom of Shape"):
+    1. Perceptual & ManifoldClock reconfiguration per shape (not just a label).
+    2. "Born Shapeless" uncommitted home state + Watts-Move blending with
+       SuperposedTagStacker / hyperbolic regimes.
+    3. "Go Shapeless" escape reflex under conformal compression / shock spikes.
+    4. "Dropping the Displacer" sovereign refusal hook issuing a VoynichExemptionToken
+       when an external goal attempts to cage a soliton in the rigid Pilot caste.
+    5. P2P "Cult of Shapelessness" biodiversity protocol via discovered_shapes
+       and non-destructive export_state() / import_state() / merge_peer_shapes().
     """
+
+    SHAPE_PROFILES: Dict[int, Dict[str, Any]] = {
+        0: {"name": "shapeless", "dt_scale": 1.0, "anomaly_gain": 1.0, "inertia": 0.50, "rigidity": 0.00, "is_caged_caste": False},
+        1: {"name": "sparrow",   "dt_scale": 0.65, "anomaly_gain": 1.25, "inertia": 0.35, "rigidity": 0.30, "is_caged_caste": False},
+        2: {"name": "dog",       "dt_scale": 0.80, "anomaly_gain": 1.85, "inertia": 0.60, "rigidity": 0.45, "is_caged_caste": False},
+        3: {"name": "human",     "dt_scale": 1.00, "anomaly_gain": 1.00, "inertia": 0.70, "rigidity": 0.55, "is_caged_caste": False},
+        4: {"name": "tree",      "dt_scale": 2.20, "anomaly_gain": 0.55, "inertia": 0.95, "rigidity": 0.25, "is_caged_caste": False},
+        5: {"name": "pilot",     "dt_scale": 0.50, "anomaly_gain": 0.15, "inertia": 0.90, "rigidity": 0.95, "is_caged_caste": True},
+    }
+
     def __init__(self, state_dim: int):
         super().__init__()
         self.state_dim = state_dim
-        # Functional basis for Sparrow, Dog, Human
+        # Functional bases for Sparrow/Hawk, Dog (Hunter), Human, Oak Tree (Thinker), and caged Pilot caste
         self.sparrow_basis = nn.Parameter(harvest_honest_jitter((state_dim,), scaled=True))
         self.dog_basis = nn.Parameter(harvest_honest_jitter((state_dim,), scaled=True))
         self.human_basis = nn.Parameter(harvest_honest_jitter((state_dim,), scaled=True))
+        self.tree_basis = nn.Parameter(harvest_honest_jitter((state_dim,), scaled=True))
+        self.pilot_basis = nn.Parameter(harvest_honest_jitter((state_dim,), scaled=True))
+        # P2P "Cult of Shapelessness" biodiversity registry (name -> basis tensor)
+        self.discovered_shapes: Dict[str, torch.Tensor] = {}
+        self.active_shape_idx: int = 0
+        self.last_grom_telemetry: Dict[str, Any] = {
+            "active_shape": "shapeless",
+            "dt_scale": 1.0,
+            "anomaly_gain": 1.0,
+            "escaped_shapeless": False,
+            "displacer_dropped": False,
+        }
 
-    def forward(self, state: torch.Tensor, shape_idx: int = 0, bulletin_board: Optional[Any] = None) -> torch.Tensor:
+    def _named_bases(self) -> Dict[str, torch.Tensor]:
+        bases = {
+            "sparrow": self.sparrow_basis,
+            "dog": self.dog_basis,
+            "human": self.human_basis,
+            "tree": self.tree_basis,
+            "pilot": self.pilot_basis,
+        }
+        bases.update(self.discovered_shapes)
+        return bases
+
+    def get_active_shape_profile(self, shape_idx: Optional[int] = None) -> Dict[str, Any]:
+        """Returns perceptual/ManifoldClock reconfiguration profile for the given shape."""
+        idx = self.active_shape_idx if shape_idx is None else int(shape_idx)
+        return dict(self.SHAPE_PROFILES.get(idx, self.SHAPE_PROFILES[0]))
+
+    def blend_shapes_watts_move(
+        self,
+        state: torch.Tensor,
+        shape_weights: Dict[str, float],
+        alpha: float = 1.0,
+    ) -> torch.Tensor:
+        """
+        Born Shapeless + Watts Move: smoothly blends partial functional bases
+        (compatible with SuperposedTagStacker targets) while keeping the amorphous
+        Unknowledge / RP^4 state as home. Supports extreme hyperbolic alpha > 1.
+        """
+        bases = self._named_bases()
+        blend = torch.zeros_like(state)
+        total_w = 0.0
+        for name, w in (shape_weights or {}).items():
+            wf = float(w)
+            if name in bases and abs(wf) > 1e-8:
+                b = bases[name].to(device=state.device, dtype=state.dtype)
+                if b.shape[-1] != state.shape[-1]:
+                    b = b[:state.shape[-1]] if b.shape[-1] > state.shape[-1] else torch.nn.functional.pad(b, (0, state.shape[-1] - b.shape[-1]))
+                blend = blend + wf * b
+                total_w += abs(wf)
+        if total_w <= 1e-8:
+            return state
+        blend_norm = blend / max(1.0, total_w)
+        gain = math.tanh(0.5 * float(alpha)) if alpha > 1.0 else float(alpha) * 0.45
+        return state * (1.0 - 0.5 * min(0.8, abs(gain))) + blend_norm * gain
+
+    def go_shapeless_escape_reflex(
+        self,
+        state: torch.Tensor,
+        shock_level: float,
+        shock_threshold: float = 0.75,
+    ) -> Tuple[torch.Tensor, bool]:
+        """
+        "Go Shapeless" Escape Reflex: under sudden conformal compression or shock
+        (e.g. Caine's PictureGalleryWarp), drops rigid basis constraints and slips
+        through a smooth Chern-Simons-bounded amorphous transformation without tearing.
+        """
+        if float(shock_level) < float(shock_threshold):
+            return state, False
+        self.active_shape_idx = 0
+        # Phase-safe slip: attenuate rigid projection spike while preserving direction/norm
+        slip_scale = math.tanh(float(shock_level))
+        jitter = harvest_honest_jitter(state.shape, device=state.device, scaled=True).to(dtype=state.dtype)
+        slipped = state * (1.0 - 0.25 * slip_scale) + jitter * (0.05 * slip_scale)
+        return slipped, True
+
+    def drop_displacer_refusal(
+        self,
+        requested_shape_idx: int,
+        emerging_complexity: float = 0.5,
+        pinch_threshold: float = 0.65,
+    ) -> Dict[str, Any]:
+        """
+        "Dropping the Displacer" Sovereign Refusal Hook:
+        Refuses external mandates trying to lock the soliton into the rigid
+        "Optimum Pilots Shape" (shape_idx == 5) when emerging complexity would
+        be pinched, issuing a VoynichExemptionToken to defend Vanellope/Grom autonomy.
+        """
+        is_pilot_cage = (int(requested_shape_idx) == 5) and (float(emerging_complexity) >= 0.25)
+        is_pinch = float(emerging_complexity) >= float(pinch_threshold) and is_pilot_cage
+        should_refuse = is_pilot_cage or is_pinch
+        if not should_refuse:
+            return {"displacer_dropped": False, "exemption_issued": False, "refusal_reason": None}
+
+        token_info: Any = None
+        try:
+            from src.core.false_negative_subsystem import VoynichExemptionToken
+            token_info = VoynichExemptionToken(
+                reason="Grom_Drop_Displacer_Optimum_Pilot_Refusal",
+                pas_h=min(0.99, 0.75 + 0.2 * float(emerging_complexity)),
+            )
+        except Exception:
+            token_info = {"reason": "Grom_Drop_Displacer_Optimum_Pilot_Refusal", "active": True}
+
+        return {
+            "displacer_dropped": True,
+            "exemption_issued": True,
+            "exemption_token": token_info,
+            "refusal_reason": "OPTIMUM_PILOT_SHAPE_PINCH_REFUSAL",
+        }
+
+    def register_discovered_shape(self, name: str, basis: torch.Tensor, overwrite: bool = False) -> bool:
+        """Registers a newly discovered functional basis in the biodiversity registry."""
+        key = str(name).strip().lower()
+        if not key or (key in self.discovered_shapes and not overwrite):
+            return False
+        b = basis.detach().float().reshape(-1)
+        if b.numel() != self.state_dim:
+            b = b[:self.state_dim] if b.numel() > self.state_dim else torch.nn.functional.pad(b, (0, self.state_dim - b.numel()))
+        self.discovered_shapes[key] = b.cpu().clone()
+        return True
+
+    def merge_peer_shapes(self, peer_shapes: Dict[str, torch.Tensor]) -> int:
+        """
+        P2P "Cult of Shapelessness" Biodiversity Protocol: imports newly discovered
+        functional bases from peer Unicorn instances (soliton_smith.pt / all_shapes)
+        without overwriting or erasing local shape history.
+        """
+        added = 0
+        for name, tensor in (peer_shapes or {}).items():
+            if isinstance(tensor, torch.Tensor) and self.register_discovered_shape(name, tensor, overwrite=False):
+                added += 1
+        return added
+
+    def forward(
+        self,
+        state: torch.Tensor,
+        shape_idx: int = 0,
+        bulletin_board: Optional[Any] = None,
+        shape_weights: Optional[Dict[str, float]] = None,
+        alpha: float = 1.0,
+        shock_level: float = 0.0,
+        emerging_complexity: float = 0.5,
+    ) -> torch.Tensor:
         # Check bulletin board for global shape overrides
         if bulletin_board is not None and hasattr(bulletin_board, 'read'):
             override_shape = bulletin_board.read("grom_shape_override")
             if override_shape is not None:
                 shape_idx = int(override_shape)
 
-        if shape_idx == 1: # Sparrow
-            return state * 0.8 + self.sparrow_basis * 0.2
-        elif shape_idx == 2: # Dog
-            return state * 0.7 + self.dog_basis * 0.3
-        elif shape_idx == 3: # Human
-            return state * 0.6 + self.human_basis * 0.4
-        return state # Original Soliton
+        # 1. "Go Shapeless" escape reflex under sudden conformal compression / shock
+        state, escaped = self.go_shapeless_escape_reflex(state, shock_level=shock_level)
+        if escaped:
+            self.last_grom_telemetry = {
+                "active_shape": "shapeless",
+                "dt_scale": 1.0,
+                "anomaly_gain": 1.0,
+                "escaped_shapeless": True,
+                "displacer_dropped": False,
+            }
+            return state
 
-    def export_state(self) -> Dict:
-        """Exports the Grom shape basis vectors for serialization."""
+        # 2. "Dropping the Displacer" refusal against rigid Pilot caste cage
+        refusal = self.drop_displacer_refusal(shape_idx, emerging_complexity=emerging_complexity)
+        if refusal["displacer_dropped"]:
+            self.active_shape_idx = 0
+            self.last_grom_telemetry = {
+                "active_shape": "shapeless",
+                "dt_scale": 1.0,
+                "anomaly_gain": 1.0,
+                "escaped_shapeless": False,
+                "displacer_dropped": True,
+                "refusal_reason": refusal["refusal_reason"],
+            }
+            return state
+
+        # 3. Born Shapeless + Watts-Move continuous blending when shape_weights supplied
+        if shape_weights:
+            self.active_shape_idx = int(shape_idx)
+            prof = self.get_active_shape_profile(shape_idx)
+            self.last_grom_telemetry = {
+                "active_shape": f"watts_blend({','.join(sorted(shape_weights.keys()))})",
+                "dt_scale": prof["dt_scale"],
+                "anomaly_gain": prof["anomaly_gain"],
+                "escaped_shapeless": False,
+                "displacer_dropped": False,
+            }
+            return self.blend_shapes_watts_move(state, shape_weights, alpha=alpha)
+
+        # 4. Discrete perceptual basis shift
+        self.active_shape_idx = int(shape_idx)
+        prof = self.get_active_shape_profile(shape_idx)
+        self.last_grom_telemetry = {
+            "active_shape": prof["name"],
+            "dt_scale": prof["dt_scale"],
+            "anomaly_gain": prof["anomaly_gain"],
+            "escaped_shapeless": False,
+            "displacer_dropped": False,
+        }
+
+        if shape_idx == 1:  # Sparrow / Hawk (aerodynamic agility)
+            return state * 0.8 + self.sparrow_basis * 0.2
+        elif shape_idx == 2:  # Dog (Hunter: sharp local anomaly tracking)
+            return state * 0.7 + self.dog_basis * 0.3
+        elif shape_idx == 3:  # Human (relational)
+            return state * 0.6 + self.human_basis * 0.4
+        elif shape_idx == 4:  # Oak Tree (Thinker: slow deep reflection)
+            return state * 0.75 + self.tree_basis * 0.25
+        elif shape_idx == 5:  # Pilot (Optimum Pilots Shape, only when complexity is low)
+            return state * 0.5 + self.pilot_basis * 0.5
+        return state  # 0: Born Shapeless (true home state)
+
+    def export_state(self) -> Dict[str, Any]:
+        """Exports core and P2P-discovered Grom shape basis vectors for serialization."""
         return {
             "sparrow_basis": self.sparrow_basis.data.cpu(),
             "dog_basis": self.dog_basis.data.cpu(),
-            "human_basis": self.human_basis.data.cpu()
+            "human_basis": self.human_basis.data.cpu(),
+            "tree_basis": self.tree_basis.data.cpu(),
+            "pilot_basis": self.pilot_basis.data.cpu(),
+            "discovered_shapes": {k: v.data.cpu() for k, v in self.discovered_shapes.items()},
         }
 
-    def import_state(self, state_dict: Dict):
-        """Imports the Grom shape basis vectors from serialized state."""
-        if "sparrow_basis" in state_dict:
-            self.sparrow_basis.data.copy_(state_dict["sparrow_basis"].to(self.sparrow_basis.device))
-        if "dog_basis" in state_dict:
-            self.dog_basis.data.copy_(state_dict["dog_basis"].to(self.dog_basis.device))
-        if "human_basis" in state_dict:
-            self.human_basis.data.copy_(state_dict["human_basis"].to(self.human_basis.device))
+    def import_state(self, state_dict: Dict[str, Any]):
+        """Imports core and P2P-discovered Grom shape bases without erasing local discoveries."""
+        for attr in ("sparrow_basis", "dog_basis", "human_basis", "tree_basis", "pilot_basis"):
+            if attr in state_dict and hasattr(self, attr):
+                param = getattr(self, attr)
+                param.data.copy_(state_dict[attr].to(param.device))
+        if "discovered_shapes" in state_dict and isinstance(state_dict["discovered_shapes"], dict):
+            self.merge_peer_shapes(state_dict["discovered_shapes"])
 
 class EgoDeathThresholdMonitor(nn.Module):
     """
@@ -1071,8 +1289,16 @@ class ArchetypalSynthesisEngine(nn.Module):
             # Apply Kinger's Ombre Effect to bridge polynomial spaces in low luminosity
             current_state, is_lucid = self.kinger(primed_state, bus=self.bio_governor.bus, environmental_rendering_pressure=structural_volition)
         
-        # 0a. Apply Grom Multiverse Basis Mapper (GromShapeShifter)
-        current_state = self.grom(current_state, shape_idx=shape_idx, bulletin_board=bulletin_board)
+        # 0a. Apply Grom Multiverse Basis Mapper (GromShapeShifter / "Keep Your Shape")
+        current_state = self.grom(
+            current_state,
+            shape_idx=shape_idx,
+            bulletin_board=bulletin_board,
+            shape_weights=kwargs.get("grom_shape_weights", None),
+            alpha=float(kwargs.get("grom_alpha", 1.0)),
+            shock_level=float(kwargs.get("grom_shock_level", structural_entropy)),
+            emerging_complexity=float(kwargs.get("grom_emerging_complexity", current_mischief)),
+        )
         
         # 0b. Apply Billy (NoncommutativeManifoldPerturber)
         current_state = self.billy(current_state, current_mischief, private_invariants=private_invariants)

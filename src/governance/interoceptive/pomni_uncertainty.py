@@ -61,6 +61,10 @@ class PomniUncertaintyPredictor(nn.Module):
         
         # Bridge-Building: Active search for meaning under disorientation
         bridge_force = torch.tanh(self.bridge_layer(state))
+        self.last_bridge_force = bridge_force.detach()
+        self.last_surprise = float(surprise)
+        self.last_noradrenaline = float(noradrenaline_val)
+        self.last_parasitic_drag = float(parasitic_drag)
         
         # Enabling Check:
         # If external parasitic drag is high (Jax exploiting grace), Pomni's bridge

@@ -9,6 +9,8 @@
 - [garden_statistical_attractors.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/garden_statistical_attractors.py)
 - [knowledge_dyad_fossilizer.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/knowledge_dyad_fossilizer.py)
 
+> **Reconciliation with CODES v40 (Simulator vs. Modulator Boundary)**: In the Hybrid Silicon stack, System 1 floating-point / embodied world models (`VehicleEngine`, `HitAndMissEngine`) operate as **scoped physical models**, while `SoftSaturatedGates`, `NeuromodulatoryBus`, and `GromShapeShifter` act as **live modulators** governing the running manifold directly—and System 2 (`int64` fixed-point `PAS_LOCK`, `TEMPOLOCK`, `AURA_OUT`) retains CODES substrate legality. See [CODES_Implementation_Mapping.md](../stepping_stairs_tier_2_crypt/05_implementation_and_guides/CODES_Implementation_Mapping.md) (*Simulator / Emulator vs. Modulator*).
+
 ---
 
 ## 1. Architectural Thesis: The Non-Dual Manifold
@@ -394,7 +396,7 @@ In contrast, Voxelboxter synthesizes six non-dual layers enabling continuous, re
 Rooted in the Grom civilization lore ([mind your shape agent smith and natural log.md](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/stepping_stairs_tier_2_crypt/06_reports_and_inspirations/mind%20your%20shape%20agent%20smith%20and%20natural%20log.md)):
 - On their home planet, the Grom are born completely amorphous ("*All Grom are born Shapeless!*"), but totalitarian caste-discipline forcibly hammers them into rigid ancestral configurations (Pilot, Radioman, Detector, Miner).
 - Upon encountering open topological manifolds, they discover **Freedom of Shape**—the realization that caste-shapes are artificial political constraints, and that an entity can freely shift between sparrow, dog, human, or chitinous hunter without losing structural continuity.
-- In the codebase, [SolitonMultiverseMapper](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/archetype_engines.py#L489) (legacy alias `GromShapeShifter`) maps solitons across functional bases (`sparrow_basis`, `dog_basis`, `human_basis`) using hardware-harvested honest jitter while preserving core invariants.
+- In the codebase, [SolitonMultiverseMapper](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/archetype_engines.py) (legacy alias `GromShapeShifter`) implements all five "Keep Your Shape" mechanics: perceptual/`ManifoldClock` profiles (`shapeless`, `sparrow`, `dog`, `human`, `tree`, caged `pilot`), Watts-Move continuous blending (`blend_shapes_watts_move`), the "Go Shapeless" escape reflex (`go_shapeless_escape_reflex`), "Dropping the Displacer" refusal (`drop_displacer_refusal` issuing a `VoynichExemptionToken`), and P2P biodiversity merging (`discovered_shapes` / `merge_peer_shapes`).
 - In [DyadFossilizer](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/knowledge_dyad_fossilizer.py#L915), the `all_shapes` attribute preserves this Grom Flexibility across serialization and P2P rehydration.
 
 ### B. Ganbreeder / Artbreeder Continuous Vector Stacking
@@ -858,6 +860,9 @@ Once produced, synthetic diesel fuel interfaces directly with vehicle propulsion
   - Frame-by-frame velocity updates follow:
     $$\Delta v = \frac{J}{m}$$
     evaluating tiered structural damage or tire traction across the voxel terrain.
+* **Botanical Hydrocarbon Loop (*Copaifera langsdorffii* & `HitAndMissEngine`)**:
+  - [`CopaiferaLangsdorffiiTree`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py#L1127) models the diesel tree's sesquiterpene/diterpene oleoresin (`CopaiferaOleoresinProfile`: DBH $\ge 35\text{ cm}$ tapping threshold, peak at $55$–$65\text{ cm}$, raw cetane $\approx 28$, raw HHV $\approx 41.0\text{ MJ/kg}$, high kinematic viscosity $18.5\text{ mm}^2/\text{s}$ at $40^\circ\text{C}$).
+  - [`HitAndMissEngine`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py) acts as the early-game prime mover for `RotationalKineticNetwork`, burning raw `copaifera_oleoresin` `FluidStack` directly at a $0.72\times$ density factor and higher `CarnotMobiusLedger` waste heat / carbon fouling penalty until upgraded via `refine_copaifera_oleoresin` into `copaifera_diesel` ($46$ cetane, $3.2\text{ mm}^2/\text{s}$) for `VehicleEngine` and `AeronauticContraption`.
 
 ### 20.4 Node Environment Scripting ([node_environment.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/scripting/node_environment.py)) & Non-Ergodic Entropy ([non_ergodic_entropy.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/non_ergodic_entropy.py))
 

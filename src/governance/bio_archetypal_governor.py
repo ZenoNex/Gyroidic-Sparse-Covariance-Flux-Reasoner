@@ -401,6 +401,14 @@ class BioArchetypalGovernor(nn.Module):
             memory_bank=stranded_states if (stranded_states is not None and stranded_states.numel() > 0) else witness_anchor.unsqueeze(0),
             valence_hunger=valence_hunger_scalar
         )
+        state, pomni_vanellope_diag = self.vanellope.couple_with_pomni_bridge(
+            state=state,
+            pomni_bridge_force=getattr(self.pomni, "last_bridge_force", None),
+            parasitic_drag=parasitic_drag,
+            noradrenaline=self.bus.snapshot().get("noradrenaline", 0.0),
+            context_text=context_text or "",
+        )
+        vanellope_telemetry["pomni_coupling"] = pomni_vanellope_diag
         
         return {
             "state": state,

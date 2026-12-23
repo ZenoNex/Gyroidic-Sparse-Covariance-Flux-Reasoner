@@ -6273,3 +6273,143 @@ class CarryMeConsentGovernor:
         if target_id in self.active_carries and float(distance) > self.max_carry_distance:
             return self.dismount(target_id)
         return {"status": "INTACT", "target_id": target_id}
+
+
+# =========================================================================
+# 49. COPAIFERA LANGSDORFFII OLEORESIN REFINING & HIT-AND-MISS ENGINE
+# =========================================================================
+
+@dataclass
+class CopaiferaOleoresinProfile:
+    """
+    Empirical cleanroom parameters for Copaifera langsdorffii (diesel tree)
+    oleoresin:
+      - Composition: sesquiterpene hydrocarbons (beta-caryophyllene, alpha-copaene)
+        + non-volatile diterpene resin acids (copalic/kaurenoic acids).
+      - Tapping yield: DBH < 35 cm yields ~0 L; peak yield at DBH 55-65 cm.
+      - Raw fuel limits: high kinematic viscosity, low cetane (20-32), HHV ~41 MJ/kg;
+        suitable for early-game HitAndMissEngine with carbon-fouling/waste-heat
+        penalty, requiring hydrocracking/distillation for VehicleEngine grades.
+    """
+    species: str = "Copaifera langsdorffii"
+    sesquiterpene_fraction: float = 0.65
+    diterpene_acid_fraction: float = 0.35
+    raw_hhv_mj_per_kg: float = 41.0
+    refined_hhv_mj_per_kg: float = 43.2
+    raw_cetane_number: float = 28.0
+    refined_cetane_number: float = 46.0
+    raw_viscosity_mm2_s_40c: float = 18.5
+    refined_viscosity_mm2_s_40c: float = 3.2
+
+
+def refine_copaifera_oleoresin(
+    oleoresin_mb: float,
+    hydrogen_mb: float = 0.0,
+    tier: int = 3,
+    profile: Optional[CopaiferaOleoresinProfile] = None,
+) -> Dict[str, Any]:
+    """
+    Fractional distillation / hydrocracking of raw Copaifera langsdorffii
+    oleoresin into refined copaifera_diesel FluidStack + heavy resin residue,
+    bounded by CarnotMobiusLedger entropy limits.
+    """
+    prof = profile or CopaiferaOleoresinProfile()
+    in_mb = max(0.0, float(oleoresin_mb))
+    h2_mb = max(0.0, float(hydrogen_mb))
+    eff_tier = max(1, min(5, int(tier)))
+    # Hydrogen-assisted upgrading cracks diterpene resin acids into lighter diesel cuts
+    h2_needed = in_mb * 0.25
+    h2_used = min(h2_mb, h2_needed)
+    h2_ratio = (h2_used / h2_needed) if h2_needed > 1e-6 else 0.0
+    yield_frac = min(0.92, prof.sesquiterpene_fraction + (0.15 + 0.03 * eff_tier) * h2_ratio)
+    diesel_mb = in_mb * yield_frac
+    resin_pitch_mb = max(0.0, in_mb - diesel_mb)
+
+    ledger = CarnotMobiusLedger()
+    p_waste = in_mb * (0.045 - 0.005 * eff_tier)
+    eta_stack = ledger.compute_stack_efficiency(num_stages=eff_tier) if hasattr(ledger, "compute_stack_efficiency") else math.exp(-0.08 * eff_tier)
+
+    return {
+        "diesel_fluid": FluidStack("copaifera_diesel", amount_mb=diesel_mb, viscosity=prof.refined_viscosity_mm2_s_40c),
+        "resin_pitch_mb": float(resin_pitch_mb),
+        "hydrogen_consumed_mb": float(h2_used),
+        "yield_fraction": float(yield_frac),
+        "refined_cetane": float(prof.refined_cetane_number),
+        "refined_viscosity_40c": float(prof.refined_viscosity_mm2_s_40c),
+        "p_waste": float(p_waste),
+        "eta_stack": float(eta_stack),
+    }
+
+
+class HitAndMissEngine:
+    """
+    Early-game prime mover for RotationalKineticNetwork.
+    Accepts raw unrefined 'copaifera_oleoresin' FluidStack directly (before
+    building a RotaryCondensentrator or MekanismProcessingPipeline), trading
+    lower effective energy density and higher CarnotMobiusLedger waste heat /
+    carbon fouling for immediate baseline rotational SU and RPM.
+    """
+    def __init__(self, name: str = "hit_and_miss_1", base_capacity_su: float = 128.0, base_rpm: float = 16.0):
+        self.name = name
+        self.base_capacity_su = float(base_capacity_su)
+        self.base_rpm = float(base_rpm)
+        self.carbon_fouling = 0.0
+        self.ledger = CarnotMobiusLedger()
+
+    def burn_fuel_tick(
+        self,
+        fuel: FluidStack,
+        load_su: float = 64.0,
+        network: Optional[RotationalKineticNetwork] = None,
+    ) -> Dict[str, Any]:
+        """
+        Consumes 10 mB of raw 'copaifera_oleoresin' (or refined 'copaifera_diesel' /
+        'synthetic_diesel') to drive RotationalKineticNetwork.
+        """
+        if fuel.amount_mb < 10.0:
+            return {
+                "running": False,
+                "reason": "INSUFFICIENT_FUEL",
+                "output_su": 0.0,
+                "effective_rpm": 0.0,
+                "p_waste": 0.0,
+                "carbon_fouling": float(self.carbon_fouling),
+            }
+
+        is_raw = fuel.fluid_id == "copaifera_oleoresin"
+        fuel.amount_mb -= 10.0
+        if is_raw:
+            # Raw oleoresin penalty: higher viscosity/lower cetane -> higher waste heat & fouling
+            density_factor = 0.72
+            fouling_delta = 0.035
+            waste_heat = 28.0 + 0.15 * float(load_su)
+        else:
+            density_factor = 1.0
+            fouling_delta = 0.004
+            waste_heat = 10.0 + 0.05 * float(load_su)
+
+        self.carbon_fouling = min(1.0, self.carbon_fouling + fouling_delta)
+        fouling_derate = max(0.35, 1.0 - 0.55 * self.carbon_fouling)
+        output_su = self.base_capacity_su * density_factor * fouling_derate
+        eff_rpm = self.base_rpm * density_factor * fouling_derate
+        sputter_overstress = float(load_su) > output_su
+
+        if network is not None:
+            network.add_node(RotationalNode(
+                name=self.name,
+                stress_capacity_su=output_su,
+                stress_impact_su=0.0,
+                rpm=0.0 if sputter_overstress else eff_rpm,
+                is_clutch_engaged=not sputter_overstress,
+            ))
+
+        return {
+            "running": not sputter_overstress,
+            "raw_oleoresin_mode": is_raw,
+            "output_su": float(output_su),
+            "effective_rpm": 0.0 if sputter_overstress else float(eff_rpm),
+            "sputter_overstress": bool(sputter_overstress),
+            "p_waste": float(waste_heat),
+            "carbon_fouling": float(self.carbon_fouling),
+            "remaining_fuel_mb": float(fuel.amount_mb),
+        }

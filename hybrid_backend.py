@@ -2801,6 +2801,8 @@ class HybridAI:
                             'rule26_seam_pairs': int(r26_door.get('seam_pairs_count', 0)),
                             'mandy_failsafe_triggered': bool(mandy_diag.get('mandy_failsafe_triggered', False)),
                             'foreground_archetype': mandy_diag.get('foreground_archetype', 'Vanellope_Foreground'),
+                            'soul_integrity_pas_h': round(pas_val, 4),
+                            'pomni_drag_study_count': len(getattr(self.bio_governor.vanellope, 'pomni_drag_study_log', [])),
                         }
                 except Exception as bio_err:
                     print(f"[WARN] BioArchetypal/Vanellope telemetry sync notice: {bio_err}")
