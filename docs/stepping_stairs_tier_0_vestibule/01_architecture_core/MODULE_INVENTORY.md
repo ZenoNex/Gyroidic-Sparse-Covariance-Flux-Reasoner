@@ -2778,7 +2778,7 @@ Evaluates the SL(2, C) character variety Cayley Cubic surface $x^2 + y^2 + z^2 -
 **Class**: `ContextAwareQuantizer`  
 **Location**: `src/core/context_aware_quantizer.py`  
 **Description**:  
-Topology-preserving quantizer snapping continuous hidden states onto discrete 600-cell / Weyl chamber lattice points while conditioning step widths on local spectral entropy and `ValenceFunctional` hunger, preventing representation collapse in `SaturatedQuantizerRNNCell`.
+Topology-preserving quantizer snapping continuous hidden states onto discrete 600-cell / Weyl chamber lattice points while conditioning step widths on local spectral entropy and `ValenceFunctional` hunger, preventing representation collapse in `SaturatedQuantizerRNNCell`. Also implements `quantize_ternary_gsq_rco` (ISTA-DASLab GSQ-RCO + PrismML 1.58-bit $\{-1, 0, +1\}$ group-wise ternary allocation) and `macaq_hadamard_flip_refine` (Huawei CSL MACaQ block-Hadamard outlier spreading + Hessian-aware coordinate Flip-Refinement).
 
 ---
 

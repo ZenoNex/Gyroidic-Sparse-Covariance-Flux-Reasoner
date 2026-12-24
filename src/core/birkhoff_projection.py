@@ -88,14 +88,11 @@ class DirectBirkhoffProjection(nn.Module):
         self.temperature = temperature
         self.stability_metric: float = 1.0
         
-        # Complexity Gate (Closed-form O(N^2) Birkhoff affine projection for N > 32):
-        # Avoids O(N^4) projection matrix memory bottleneck AND avoids iterative fallback.
+        self.use_iterative = False
         if self.n > 32:
-            self.use_iterative = False
             self.register_buffer('P', torch.empty(0, device=device))
             self.register_buffer('p_offset', torch.empty(0, device=device))
         else:
-            self.use_iterative = False
             self._init_projection_matrix(device)
 
     @property
@@ -162,6 +159,12 @@ class DirectBirkhoffProjection(nn.Module):
             col_mean = T_3d.mean(dim=-2, keepdim=True)
             grand_mean = T_3d.mean(dim=(-2, -1), keepdim=True)
             T_proj = T_3d + (inv_n - row_mean) + (inv_n - col_mean) + (grand_mean - inv_n)
+            if float(T_proj.min().item()) < 0.0:
+                log_T = T_3d / max(float(self.temperature), 1e-6)
+                for _ in range(self.max_iterations):
+                    log_T = log_T - torch.logsumexp(log_T, dim=-1, keepdim=True)
+                    log_T = log_T - torch.logsumexp(log_T, dim=-2, keepdim=True)
+                T_proj = torch.exp(log_T)
             self.stability_metric = 1.0
             return T_proj.view(orig_shape)
 
@@ -170,6 +173,12 @@ class DirectBirkhoffProjection(nn.Module):
         
         # Linear map: x_proj = P x + offset
         T_proj = torch.matmul(T_vec, self.P.T) + self.p_offset
+        if float(T_proj.min().item()) < 0.0:
+            log_T = T.view(batch_size, self.n, self.n) / max(float(self.temperature), 1e-6)
+            for _ in range(self.max_iterations):
+                log_T = log_T - torch.logsumexp(log_T, dim=-1, keepdim=True)
+                log_T = log_T - torch.logsumexp(log_T, dim=-2, keepdim=True)
+            T_proj = torch.exp(log_T)
         self.stability_metric = 1.0
         
         return T_proj.view(orig_shape)

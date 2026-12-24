@@ -240,3 +240,18 @@ def test_grom_keep_your_shape_all_5_mechanics():
     grom2 = SolitonMultiverseMapper(state_dim=16)
     grom2.import_state(exported)
     assert "hawk" in grom2.discovered_shapes and "whale" in grom2.discovered_shapes
+
+
+def test_gsq_rco_ternary_and_macaq_hadamard_flip_refine():
+    from src.core.context_aware_quantizer import ContextAwareQuantizer
+
+    caq = ContextAwareQuantizer(dim=64, max_depth=3)
+    w = torch.randn(4, 64)
+    q_gsq, info_gsq = caq.quantize_ternary_gsq_rco(w, group_size=16, rco_high_precision_frac=0.25)
+    assert q_gsq.shape == w.shape and torch.isfinite(q_gsq).all()
+    assert info_gsq["ternary_groups"] > 0 and info_gsq["effective_bits_per_weight"] < 6.0
+
+    x_cal = torch.randn(4, 64)
+    q_mac, info_mac = caq.macaq_hadamard_flip_refine(w, x_calib=x_cal, block_size=16, max_flips=4)
+    assert q_mac.shape == w.shape and torch.isfinite(q_mac).all()
+    assert info_mac["block_size"] == 16

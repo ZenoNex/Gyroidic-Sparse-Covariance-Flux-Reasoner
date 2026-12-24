@@ -160,6 +160,141 @@ class ContextAwareQuantizer(nn.Module):
         # Stochastic rounding on the normalized value
         return stochastic_round(x / safe_step, 1.0) * safe_step
 
+    @torch.no_grad()
+    def quantize_ternary_gsq_rco(
+        self,
+        w: torch.Tensor,
+        group_size: int = 32,
+        sensitivity_scores: Optional[torch.Tensor] = None,
+        rco_high_precision_frac: float = 0.2,
+    ) -> Tuple[torch.Tensor, Dict[str, Any]]:
+        """
+        GSQ-RCO + PrismML 1.58-bit Ternary Quantization:
+        1. Group-wise Scale Quantization (GSQ): partitions w into groups of
+           `group_size`, computes AbsMean scale alpha_g = mean(|w_g|), and
+           quantizes low-sensitivity groups to {-1, 0, +1} * alpha_g.
+        2. Rate-Constrained Optimization (RCO): allocates higher-precision
+           continuous/4-bit representation to the top `rco_high_precision_frac`
+           sensitivity groups (or PAS-critical groups) while compressing the
+           rest to 1.58-bit ternary.
+        """
+        orig_shape = w.shape
+        w_flat = w.detach().float().reshape(-1)
+        n = w_flat.numel()
+        gs = max(1, int(group_size))
+        pad = (gs - (n % gs)) % gs
+        if pad > 0:
+            w_flat = torch.nn.functional.pad(w_flat, (0, pad))
+        groups = w_flat.view(-1, gs)  # [G, gs]
+        G = groups.shape[0]
+
+        if sensitivity_scores is not None:
+            sens = sensitivity_scores.detach().float().reshape(-1)
+            if sens.numel() >= G:
+                group_sens = sens[:G]
+            else:
+                group_sens = torch.nn.functional.pad(sens, (0, G - sens.numel()), value=float(sens.mean().item()) if sens.numel() > 0 else 1.0)
+        else:
+            group_sens = groups.var(dim=-1, unbiased=False)
+
+        k_high = max(0, min(G, int(round(float(rco_high_precision_frac) * G))))
+        high_mask = torch.zeros(G, dtype=torch.bool, device=w.device)
+        if k_high > 0:
+            _, top_idx = torch.topk(group_sens, k=k_high)
+            high_mask[top_idx] = True
+
+        alpha = groups.abs().mean(dim=-1, keepdim=True).clamp(min=1e-6)
+        ternary_codes = torch.clamp(torch.round(groups / alpha), -1.0, 1.0)
+        q_ternary = ternary_codes * alpha
+
+        out_groups = torch.where(high_mask.unsqueeze(-1), groups, q_ternary)
+        out = out_groups.reshape(-1)[:n].view(orig_shape).to(dtype=w.dtype)
+        avg_bits = (k_high * 16.0 + (G - k_high) * 1.58) / float(max(1, G))
+        return out, {
+            "num_groups": int(G),
+            "ternary_groups": int(G - k_high),
+            "high_precision_groups": int(k_high),
+            "effective_bits_per_weight": round(avg_bits, 3),
+        }
+
+    @torch.no_grad()
+    def macaq_hadamard_flip_refine(
+        self,
+        w: torch.Tensor,
+        x_calib: Optional[torch.Tensor] = None,
+        block_size: int = 16,
+        max_flips: int = 4,
+    ) -> Tuple[torch.Tensor, Dict[str, Any]]:
+        """
+        MACaQ (Huawei CSL) Block-Hadamard Rotation + Hessian-Aware Flip-Refinement:
+        1. Applies an orthogonal block-Hadamard transform (power-of-2 Sylvester
+           matrix) to spread activation/weight outliers before ternary quantization.
+        2. Runs greedy coordinate-descent Flip-Refinement in the rotated domain
+           to minimize ||W x - W_hat x||_2^2 when calibration activations `x_calib`
+           are provided.
+        """
+        orig_shape = w.shape
+        w_flat = w.detach().float().reshape(-1)
+        n = w_flat.numel()
+        # Ensure power-of-2 block size
+        bs = 1
+        while bs * 2 <= max(2, int(block_size)):
+            bs *= 2
+
+        # Build Sylvester Hadamard matrix H_bs / sqrt(bs)
+        H = torch.tensor([[1.0]], dtype=torch.float32, device=w.device)
+        while H.shape[0] < bs:
+            H = torch.cat([torch.cat([H, H], dim=1), torch.cat([H, -H], dim=1)], dim=0)
+        H = H / (float(bs) ** 0.5)
+
+        pad = (bs - (n % bs)) % bs
+        w_pad = torch.nn.functional.pad(w_flat, (0, pad)) if pad > 0 else w_flat
+        w_blk = w_pad.view(-1, bs)
+        w_rot = w_blk @ H  # Orthogonal block-Hadamard rotation
+
+        alpha = w_rot.abs().mean(dim=-1, keepdim=True).clamp(min=1e-6)
+        codes = torch.clamp(torch.round(w_rot / alpha), -1.0, 1.0)
+        q_rot = codes * alpha
+
+        flips_applied = 0
+        if x_calib is not None and x_calib.numel() > 0:
+            x_flat = x_calib.detach().float().reshape(-1).to(w.device)
+            if x_flat.numel() < w_pad.numel():
+                x_pad = torch.nn.functional.pad(x_flat, (0, w_pad.numel() - x_flat.numel()))
+            else:
+                x_pad = x_flat[:w_pad.numel()]
+            x_rot = x_pad.view(-1, bs) @ H
+            # Greedy flip-refinement on top-error coordinates
+            for _ in range(max(0, int(max_flips))):
+                err = (w_rot - q_rot) * x_rot
+                # Find single (row, col) with largest residual energy
+                flat_idx = int(torch.argmax(err.abs()).item())
+                r_idx, c_idx = flat_idx // bs, flat_idx % bs
+                cur_code = float(codes[r_idx, c_idx].item())
+                best_code = cur_code
+                best_loss = float(((w_rot[r_idx] - q_rot[r_idx]) * x_rot[r_idx]).pow(2).sum().item())
+                for cand in (-1.0, 0.0, 1.0):
+                    if cand == cur_code:
+                        continue
+                    q_try = q_rot[r_idx].clone()
+                    q_try[c_idx] = cand * float(alpha[r_idx, 0].item())
+                    loss_try = float(((w_rot[r_idx] - q_try) * x_rot[r_idx]).pow(2).sum().item())
+                    if loss_try + 1e-9 < best_loss:
+                        best_loss = loss_try
+                        best_code = cand
+                if best_code != cur_code:
+                    codes[r_idx, c_idx] = best_code
+                    q_rot[r_idx, c_idx] = best_code * float(alpha[r_idx, 0].item())
+                    flips_applied += 1
+                else:
+                    break
+
+        w_rec = (q_rot @ H.T).reshape(-1)[:n].view(orig_shape).to(dtype=w.dtype)
+        return w_rec, {
+            "block_size": int(bs),
+            "flips_applied": int(flips_applied),
+        }
+
     def forward(
         self,
         x: torch.Tensor,

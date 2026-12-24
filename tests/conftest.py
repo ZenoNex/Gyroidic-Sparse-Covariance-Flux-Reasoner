@@ -10,6 +10,8 @@ import os
 import sys
 
 os.environ.setdefault("Sovereign_Disable_Background", "1")
+os.environ.setdefault("ARROW_USER_FS_THREADS", "0")
+os.environ.setdefault("ARROW_DISABLE_S3", "1")
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if _ROOT not in sys.path:
