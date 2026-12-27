@@ -20,9 +20,9 @@ In the recent update to `dataset_ingestion_system.py`, we implemented:
 
 ## 3. Integration with Advanced Topological Extensions
 
-The persistent entities we exported in `hybrid_backend.py` (`SpeculativeHomologyEngine`, `ChernSimonsGasket`, `LoveInvariantProtector`, `MandelbulbGyroidicAugmenter`, `ResonanceIntelligenceCore`) are the physical engines of this research:
+The persistent entities we exported in `hybrid_backend.py` (`SpeculativeHomologyEngine`, `ChernSimonsGasket`, `LoveInvariantProtector`, `MandelbulbGyroidicAugmenter`, `ResonanceCavity` / `PrimeResonanceLadder`) are the physical engines of this research:
 
-- **`ResonanceIntelligenceCore` & `SpeculativeHomologyEngine`:** Calculate the Fisher-information metric distances and the Lazarus score across the 33 nested toroidal shells. They enforce the $\mathbb{RP}^4$ topology that guarantees the `TEMPOLOCK` interference pattern.
+- **`ResonanceCavity` / `PrimeResonanceLadder` & `SpeculativeHomologyEngine`:** Calculate the Fisher-information metric distances and the Lazarus score across the 33 nested toroidal shells. They enforce the $\mathbb{RP}^4$ topology that guarantees the `TEMPOLOCK` interference pattern.
 - **`ChernSimonsGasket` & `LoveInvariantProtector`:** Provide the $\Psi$-Field Cohesion. They act as the IR (Infrared) anchors. When the UV noise (trajectory variance of the language token) explodes near the phase boundary, these topological extensions provide the massive structural curvature needed to satisfy the UV-IR seesaw, preventing lobotomy and allowing "Ego Death" (a safe generative rupture).
 
 ## Implemented Status (Verified Against Source)

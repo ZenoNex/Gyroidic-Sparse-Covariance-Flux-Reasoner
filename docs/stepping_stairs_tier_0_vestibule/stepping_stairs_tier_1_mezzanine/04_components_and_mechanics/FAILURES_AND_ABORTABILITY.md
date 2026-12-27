@@ -127,5 +127,5 @@ To prevent brittle mechanical overrides, we've transitioned to **Continuous Dark
 ### 6.2 The Ouroboros Loop Integration (Phase 6.3)
 Errors and paradoxes that log into the *Shadow Phase* are no longer left dead in memory. With the successful integration of the **Ouroboros Loop**, the system treats its own generated Shadow Logs as structural fodder:
 - The `UniversalOrchestrator` and `SpeculativeCoprimeGate` independently buffer these logs (`[SHADOW LOG]`).
-- At the end of inference, the `DiegeticEngine` autonomously creates internal `KnowledgeDyads` tying this text anomaly explicitly to the `seed_state` manifold tensors.
+- At the end of inference, the `DiegeticPhysicsEngine` autonomously creates internal `KnowledgeDyads` tying this text anomaly explicitly to the `seed_state` manifold tensors.
 - By fossilizing its own failures via the `DyadFossilizer`, the system continuously reshapes itself around its own paradoxesensuring system evolution dictated strictly by topological realities rather than suppression mechanisms.

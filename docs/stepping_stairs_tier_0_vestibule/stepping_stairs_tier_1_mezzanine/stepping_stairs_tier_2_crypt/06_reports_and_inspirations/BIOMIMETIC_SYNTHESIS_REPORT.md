@@ -457,20 +457,13 @@ The following known failure modes exist (from `new fix kaghblock.txt`):
 
 ### 10.2 The Highest-Priority Gaps
 
-**Gap 1: Context-Aware Quantization (CAQ)  Underimplemented**
+**Gap 1: Context-Aware Quantization (CAQ)  [RESOLVED]**
 
-The `ai project report` formalizes a critical operator that is only partially implemented:
+Now implemented in `src/core/context_aware_quantizer.py` (`ContextAwareQuantizer`), including per-axis Matrioshka step widths conditioned on `pas_scores` and `trust_scores`, plus `quantize_ternary_gsq_rco` (ISTA-DASLab GSQ-RCO + PrismML 1.58-bit ternary) and `macaq_hadamard_flip_refine` (Huawei CSL MACaQ block-Hadamard rotation + Hessian-aware Flip-Refinement).
 
-$$Q_{\mathcal{Z}_t}(x)_i = \left\lfloor \frac{x_i}{\Delta_i(t)}\right\rceil \cdot \Delta_i(t), \quad \Delta_i(t) = \begin{cases}\Delta_{\min} & \text{fossilized} \\ \Delta_{\max} & \text{volatile/non-commutative} \\ \Delta_{\text{mid}} & \text{otherwise}\end{cases}$$
+**Gap 2: Full Matrioshka Evolution Loop  [RESOLVED]**
 
-**Precision should be earned by trust, not assumed**. This per-axis, per-context quantization is the key to making fixed-point stability non-brittle.
-
-**Gap 2: Full Matrioshka Evolution Loop**
-
-The quantized evolution backbone:
-$$x_{t+1} = Q^{(\ell)}(F(Q^{(\ell)}(x_t))), \quad \ell = \max\{\ell : x_t \in W^{(\ell)}\}$$
-
-...exists in concept via `meta_polytope_matrioshka.py` but is not yet the **primary evolution loop** in `diegetic_backend.py`. Currently, ADMM and KAGHBlock operate sequentially; integrating the Matrioshka escape mechanic (pop outward to layer $\ell - 1$ on failed fixed point) would make NaN behavior legible and predictable.
+Integrated as Phase 2.6 (`MATRIOSHKA QUANTIZED EVOLUTION LOOP`) in `src/ui/diegetic_backend.py` (around line 5435), wrapping inner/outer quantization `Q_Z(F(Q_Z(x)))` around shell transitions in `meta_polytope_matrioshka.py`.
 
 **Gap 3: CRT Polytope Index Switching**
 

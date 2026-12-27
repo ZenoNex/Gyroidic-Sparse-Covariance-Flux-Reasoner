@@ -1441,8 +1441,9 @@ class SiliconSovereigntyEngine:
             t0_a = time.perf_counter_ns()
             event_a = cl.enqueue_marker(self.queue_a)
             
-            # Warmup and enqueue B
-            b_buf = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=np.asarray(arr_b, dtype=np.float32))
+            # Warmup and enqueue B on its own context (Device B / Intel HD 630 if dual-device)
+            ctx_b = getattr(self, 'ctx_b', None) or self.ctx
+            b_buf = cl.Buffer(ctx_b, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=np.asarray(arr_b, dtype=np.float32))
             t0_b = time.perf_counter_ns()
             event_b = cl.enqueue_marker(self.queue_b)
             

@@ -4316,7 +4316,7 @@ class VoxelboxterHookIntegrator:
             "hook_02_wasserstein_collapse": "PointerlessOctree.apply_wasserstein_rasterization (SVM / TEA-hash)",
             "hook_03_conjugate_color": "ConjugateColorTransport (OKLab Brenier push-forward W(x))",
             "hook_04_morton_z_order": "PointerlessOctree.morton_encode_3d (Linear memory layout)",
-            "hook_05_chebyshev_spectral_dsp": "TextureDSPEngine (2D FFT spectral texture filtering)",
+            "hook_05_chebyshev_spectral_dsp": "TextureDSPEngine (image learning & collective P2P spectral signature)",
             "hook_06_mandelbulb_fractal": "PointerlessOctree.sample_mandelbulb_fractal_texture (MandelbulbEmbedder)",
             "hook_07_bspline_weaving": "BSplineCompiledMod (KAN Layer Cox-de Boor B-splines)",
             "hook_08_perlin_gradient_noise": "PerlinWorleyGyroidGenerator.sample_perlin_3d (3D FBM quintic)",

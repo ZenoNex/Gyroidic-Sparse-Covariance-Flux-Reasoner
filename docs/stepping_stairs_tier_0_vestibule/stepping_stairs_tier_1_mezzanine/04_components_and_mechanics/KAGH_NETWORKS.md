@@ -256,7 +256,7 @@ graph TD
 
 ### Affordance Enforcement Rules
 - **Thermal Runaway Veto**: When [`CarnotMobiusLedger`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/carnot_mobius_ledger.py) detects $P_{\text{waste}} > P_{\text{cool, max}}$, [`HardwareMonitor.has_compute_affordance()`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/hardware_monitor.py) immediately returns `False`.
-- **MAML Throttling**: If `has_compute_affordance()` is `False`, downstream callers (such as `AdaptiveSkeletonHarness` or `GyroidReasoner`) bypass `adapt_online()` and use cached, fossilized weights.
+- **MAML Throttling**: If `has_compute_affordance()` is `False`, downstream callers (such as `AdaptiveSkeletonHarness` or `GyroidicFluxReasoner`) bypass `adapt_online()` and use cached, fossilized weights.
 - **Thermal Margin Modulation**: When thermal margin $\mu_{\text{th}} = \max\left(0, \frac{P_{\text{cool, max}} - P_{\text{waste}}}{P_{\text{cool, max}}}\right) < 0.25$, inner-loop steps are restricted to `steps=1` and learning rates are clamped to preserve thermal stability.
 
 ---
@@ -286,7 +286,7 @@ Replacing hard binary $\text{sgn}()$ cuts at the KAGH output boundary prevents *
 
 | Consumer / Module | Location | Usage of KAGH Components |
 |---|---|---|
-| `GyroidReasoner` | [`src/models/gyroid_reasoner.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/gyroid_reasoner.py) | Uses `KAGHBlock` as primary forward surrogate for Physics-ADMM. |
+| `GyroidicFluxReasoner` | [`src/models/gyroid_reasoner.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/gyroid_reasoner.py) | Uses `KAGHBlock` as primary forward surrogate for Physics-ADMM. |
 | `OperationalAdmm` | [`src/optimization/operational_admm.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/optimization/operational_admm.py) | Iteratively queries `forward_op(c)` to balance continuous residues. |
 | `SICFAADMM` | [`src/optimization/sic_fa_admm.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/optimization/sic_fa_admm.py) | Evaluates speculative drafting confidence via `sic_fa_admm_kagh_calm_gpu`. |
 | `PolynomialADMRSolver` | [`src/core/admr_solver.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/admr_solver.py) | Bridges continuous Chebyshev polynomials into discrete Matrioshka polytopes. |

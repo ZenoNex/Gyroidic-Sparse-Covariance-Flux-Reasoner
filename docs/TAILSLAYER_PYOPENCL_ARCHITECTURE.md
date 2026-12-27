@@ -204,6 +204,38 @@ Where ^GDPO uses decoupled multi-pressure normalization.
 
 ---
 
+## 7. Probabilistic Filter Gatekeepers & Cold-Tier $t$-of-$K$ CRT Residue Reels
+
+Sized explicitly for the host **16 GB DDR4 / 4 GB GTX 1050 Ti** envelope, compact probabilistic filters eliminate unnecessary cache/storage probes without touching exact algebraic invariants.
+
+### 7.1 Cuckoo vs. Bloom Placement Boundary (`src/core/probabilistic_filters.py`)
+
+Zero-dependency, deterministic Blake2s-backed implementations:
+
+| Filter | Complexity & Ops | Target Placement | Notes |
+| --- | --- | --- | --- |
+| `CuckooFilter` | `O(1)` lookup, insert, delete (8/16-bit fingerprints) | `DyadFossilizer._fossil_memory_cache`, `PurgatoryBufferMap` / `MultiMineMemory`, `PeerPQCRegistry` / session quarantine, cold-tier LTO tape-batch manifests | Bounded/mutable working sets requiring eviction or revocation; returns `False` on `max_kicks` overflow instead of stalling. |
+| `BloomFilter` | `O(k)` append-only add & lookup | Permanent `DAQUFOperator` scars / `FeatureScarLCFTCell` records | Monotonic sets with zero deletion stalls. |
+| `RotatingBloomFilter` | Fixed-memory sliding-window ring of `BloomFilter` slices | `BonfireNomadicRing` seen-packet dedup, `/ingest` URL/digest dedup | Bounded FPR on long-running daemons via slice rotation. |
+
+> **Hard Boundary**: Probabilistic filters are front-door/cache/dedup gatekeepers **only**. They MUST **never** replace `repunit_crt_sparse_probe` or `GyroidicAdmissibilityFilter`, which enforce exact algebraic and topological invariants rather than approximate set membership.
+
+### 7.2 Cold-Tier $t$-of-$K$ Coprime CRT Residue Reels (vs. Brittle RAID 0)
+
+For sequential archival storage (e.g., multi-terabyte LTO tape libraries), naive RAID 0 striping loses everything if a single reel fails. The architecture models fault-tolerant cold-tier recovery using existing primitives:
+1. **$t$-of-$K$ Redundant Coprime CRT Residue Reels**: Each payload is decomposed across $K$ pairwise-coprime residue moduli so any $t \le K$ surviving reels reconstruct the original value via `EnhancedBezoutCRT` dynamic subset Bézout / Garner reconstruction.
+2. **TailSlayer `wait_any` Stall Hedging ($P^2 \approx 0$)**: Reading from $t$ fastest responding reels lets stalled/rewinding reels finish in the background without blocking the foreground path.
+3. **`ChernSimonsGasket` Trailing Completion Diagnostics**: Trailing curvature/seal checks validate integrity after reconstruction rather than relying on silent checksum omission.
+4. **Scope Boundary**: Physical SCSI / LTFS OS tape-drive framing, rewind scheduling, and hardware changer control are outside the current repository scope.
+
+### 7.3 Driver-Level Indexing Stack
+
+To keep hot-RAM indexing strictly `O(K)` across large cold archives, the indexing stack layers:
+- **`UnifiedFGRTRNNCell` bank**: `LazarusSuperpositionRNNCell`, `FeatureScarLCFTCell`, `PyOpenCLHardwareSovereigntyCell`, and `BerryPhaseGRUCell` tracking bounded state signatures.
+- **`KANLayer` True B-spline local support**: Localized knot updates avoid dense global re-indexing.
+- **Three Interleaving Layers**: Gray code (1-bit adjacent transitions), Morton Z-order (`morton_encode_3d` / `PointerlessOctree`), and dual-queue odd/even CRT channel striping (Queue A / Queue B).
+
+
 ### `GDPOSovereigntyPressureComputer`
 **Location:** `src\training\gdpo_trainer.py`
 

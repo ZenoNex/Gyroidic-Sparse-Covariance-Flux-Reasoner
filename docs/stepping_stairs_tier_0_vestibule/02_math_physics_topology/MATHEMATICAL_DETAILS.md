@@ -878,7 +878,7 @@ coefficients = self.polynomial_config.get_coefficients_tensor()
 
 ### A.5 Dynamic Sparsification Implementation
 
-**Gyroid Violation-Based Attention**: Implemented in `GyroidReasoner`
+**Gyroid Violation-Based Attention**: Implemented in `GyroidicFluxReasoner`
 ```python
 # Compute violation scores for each sequence position
 violation_scores = torch.zeros(batch_size, seq_len, device=h.device)
@@ -1074,7 +1074,7 @@ coefficients = self.polynomial_config.get_coefficients_tensor()
 
 ### A.5 Dynamic Sparsification Implementation
 
-**Gyroid Violation-Based Attention**: Implemented in `GyroidReasoner`
+**Gyroid Violation-Based Attention**: Implemented in `GyroidicFluxReasoner`
 ```python
 # Compute violation scores for each sequence position
 violation_scores = torch.zeros(batch_size, seq_len, device=h.device)

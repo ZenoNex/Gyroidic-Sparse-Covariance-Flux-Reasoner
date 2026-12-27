@@ -30,7 +30,7 @@ To fix this, we have moved away from hacking each gate individually with mechani
    - The token no longer *mechanically* bypasses false negative triggers (like CALM or Coprime Gate).
    - Instead, the geometry of the system (using Phase Alignment $PAS_h$) dictates whether to trigger an abort or recovery.
    - The token actively logs discrepancies (`[SHADOW LOG]`) when the mathematical threshold disagrees with the token's historical override.
-   - **Ouroboros Fossilization**: These generated Shadow Logs are then autonomously intercepted by the `DiegeticEngine` at the end of every inference tick, converted into `KnowledgeDyads`, and fossilized, permanently etching the contradiction into the structural memory of the reasoner.
+   - **Ouroboros Fossilization**: These generated Shadow Logs are then autonomously intercepted by the `DiegeticPhysicsEngine` at the end of every inference tick, converted into `KnowledgeDyads`, and fossilized, permanently etching the contradiction into the structural memory of the reasoner.
 4. **Integration with Adaptive Quantization**:
    - In `false_negative_subsystem.py`, we implement a "Mischief-Dependent Quantization."
    - When high entropy is detected in $\mathbb{RP}^4$, the Saturated Quantizer dynamically increases its resolution (`get_mischief_dependent_shell_depth`) instead of flattening the glitch.

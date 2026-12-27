@@ -22,8 +22,20 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import numpy as np
+from dataclasses import dataclass, field
 from typing import Dict, List, Tuple, Optional, Callable, Any
 from src.core.honest_jitter import harvest_honest_jitter
+
+
+@dataclass
+class ConstraintFieldState:
+    """Snapshot of a CODESConstraintFramework energy and violation state."""
+    energy: float = 0.0
+    violation_norm: float = 0.0
+    active_constraints: int = 0
+    converged: bool = False
+    step: int = 0
+    diagnostics: Dict[str, Any] = field(default_factory=dict)
 
 class CODESConstraintFramework(nn.Module):
     """

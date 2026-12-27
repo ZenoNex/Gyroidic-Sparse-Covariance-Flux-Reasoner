@@ -16,7 +16,7 @@ While `harvest_honest_jitter` is excellent for capturing physical substrate fric
 **Suggestion**: Add a `seedable=True` flag to `harvest_honest_jitter` that uses a high-entropy seed (derived from a previous fossil) to recreate exact hardware-derived sequences for debugging.
 
 ## 3.  Explicit KAGH/CALM Integration
-The `GyroidReasoner` forward pass references `KAGHBlock` and `CALM` in the documentation, but the implementation should be more tightly bound.
+The `GyroidicFluxReasoner` forward pass references `KAGHBlock` and `CALM` in the documentation, but the implementation should be more tightly bound.
 **Suggestion**:
 - Ensure `KAGHBlock` is always used as the primary surrogate for `OperationalAdmm`.
 - Implement `CALM` (Constraint-Aware Latent Modulator) as a global veto that can abort a trajectory *before* System 2 invocation if the symbolic residue is already physically incoherent.

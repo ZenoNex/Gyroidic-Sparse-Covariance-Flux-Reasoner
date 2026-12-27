@@ -764,13 +764,13 @@ Protects functionally creative or "dream-like" topological cycles from being cru
 ---
 
 ### [`modular_homology_fft.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/modular_homology_fft.py)
-**Classes**: `ModularHomologyFFT`  
+**Classes**: `CyclotomicTDACompressor`  
 **Role**: Fast Fourier Transform-accelerated modular homology computation, evaluating persistent cycle structures and spectral harmonics over high-dimensional simplicial complexes.
 
 ---
 
 ### [`persistence_obstruction.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/persistence_obstruction.py)
-**Classes**: `ResidueObstructionGraph`, `PersistenceObstructionValidator`  
+**Classes**: `ResidueObstructionGraph`, `PersistentHomologyComputer`  
 **Role**: Builds and analyzes persistence obstruction graphs to determine whether topological obstructions across residue clusters are topologically repairable or constitute terminal unrecoverable fractures (`FailureToken.BOT`).
 
 ---
@@ -1111,7 +1111,7 @@ Hooks the diegetic simulation to a unified chat and terminal UI. It implements t
 
 Powers the live diegetic terminal and 3D manifold visualizer:
 - Executes the 3-step continuous cycle: (1) Drift and Bessel sloshing, (2) Fractional anomalous diffusion, and (3) Geometric Null-Space Shield projection via `LoveInvariantProtector` with SDE Wiener noise updates.
-- **Train Mimicry Pipeline (`_train_mimicry` & `_train_mimicry_step`)**: Couples `ResonanceLarynx` autoregressive decryption with `VoynichLinguist.split_sub_pairs` seam-cut boundary modulation, `ChernSimonsGasket` seal verification, `AntiSycophancyGate`, `LoveInvariantProtector` null-space gradient shielding, `HeritableTrustVault` mutation damping ($\eta = \eta_0 (1 - \text{Trust})$) with `HuffmanEntropyCodec` prequential MDL survivorship, `ResonanceLarynx.hebbian_update` / `compute_jepa_transition_energy`, `PROVE` DrGRPO self-play, and `DyadFossilizer.update_fossil_view_weight` closed-loop feedback. Also invoked per epoch by `TrainingManager._training_loop` and via `ASSOCIATE:` dyad learning.
+- **Train Mimicry Pipeline (`_train_mimicry` & `_train_mimicry_step`)**: Couples `ResonanceLarynx` autoregressive decryption with `VoynichLinguist.split_sub_pairs` seam-cut boundary modulation, `ChernSimonsGasket` seal verification, `SovereignRefusalOperator`, `LoveInvariantProtector` null-space gradient shielding, `HeritableTrustVault` mutation damping ($\eta = \eta_0 (1 - \text{Trust})$) with `HuffmanEntropyCodec` prequential MDL survivorship, `ResonanceLarynx.hebbian_update` / `compute_jepa_transition_energy`, `PROVE` DrGRPO self-play, and `DyadFossilizer.update_fossil_view_weight` closed-loop feedback. Also invoked per epoch by `TrainingManager._training_loop` and via `ASSOCIATE:` dyad learning.
 - **Manifold-Grounded Lexical Resonance (`_build_resonant_lexicon_field` & `_generate_converged_response`)**: Projects recovered `fossil_cache` / `GyroidicGraphManager` trajectories and `VoynichLinguist` sub-pairs into log-space character transitions gated by symbolic-context detection and live `delta_pas` `LazarusSoftmax` sampling.
 - Synchronizes live parameter states with the HTML/WebGL diegetic terminal (`diegetic_terminal.html`), streaming Betti numbers, Phase Alignment Scores, and tension metrics over WebSocket/HTTP endpoints.
 
@@ -1265,7 +1265,7 @@ Protects structural identity and body schema against severe conformal cartoon co
 **Role**: Floating-point virtualization and strict execution boundary enforcement. Generates precision matrices driven by structural entropy, orchestrating the stage bounds of the execution frame.
 
 ### [`cleanroom_advanced_extensions.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_advanced_extensions.py) (Aerodynamics, Rail Topology, and Hyperdimensions)
-**Classes**: `OpenGliderFlightModel`, `GliderDeploymentState`, `KerBalloonSounder`, `SoundingBalloonTier`, `LargeVeinGenerator`, `EntangledBlockPair`, `LockingRailBlock`, `DirectionRailBlock`, `TeleportingRailBlock`, `BiomeReactorCore`, `AnalogPotentiometerLever`, `SlurpHydrationComponent`, `TieredMetalAnvil`, `DiagonalFenceBlock`, `DespawnGovernance`, `AutoPlantSeedComponent`, `LootBagRecycler`, `BalancedToolProgression`, `PortableBushcraftSet`, `RemoteCursorActuator`, `AutonomousLuggageCompanion`, `SlimalyzerChunkProbe`, `SonicGlassesEcholocation`, `RecursivePortalSpacetime`, `Hyperdimensional4DEngine`
+**Classes**: `OpenGliderKinematics`, `GliderDeploymentState`, `KerBalloonSounder`, `SoundingBalloonTier`, `LargeVeinGenerator`, `EntangledBlockPair`, `LockingRailBlock`, `DirectionRailBlock`, `TeleportingRailBlock`, `BiomeReactorCore`, `AnalogPotentiometerLever`, `SlurpHydrationComponent`, `TieredMetalAnvil`, `DiagonalFenceBlock`, `DespawnGovernance`, `AutoPlantSeedComponent`, `LootBagRecycler`, `BalancedToolProgression`, `PortableBushcraftSet`, `RemoteCursorActuator`, `AutonomousLuggageCompanion`, `SlimalyzerChunkProbe`, `SonicGlassesEcholocation`, `RecursivePortalSpacetime`, `Hyperdimensional4DEngine`
 **Role**: Cleanroom implementation of advanced flight kinematics, stratospheric sounding balloon envelopes, non-local quantum block entanglement, rail frequency routing, and 4D tesseract perspective projection engines.
 
 ### [`cleanroom_mechanics.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py) (Industrial, Ecological & Logistical Cleanroom Suite)
@@ -2774,6 +2774,12 @@ Evaluates the SL(2, C) character variety Cayley Cubic surface $x^2 + y^2 + z^2 -
 
 ---
 
+### [game_loop_systems.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/game_loop_systems.py)
+**Classes**: `MagneticBoostPad`, `EnergyStripNetwork`, `BoostOverheatShieldGovernor`, `SlipstreamDrafting`, `SplineLapGate`, `DiegeticShelf`, `ShopperAgentBehavior`, `CheckoutRegisterQueue`, `WholesaleOrderTerminal`, `FactionCartelMatrix`, `DynamicContractBoard`, `TradeRouteConvoy`, `PlanetaryPatentTariff`, `DiegeticPersonaVoiceBridge`, `LandfillSalvageYard`  
+**Role**: Unified F-Zero GX + Supermarket Simulator + Space Rangers / Mars-Industry game loop composed over `CarnotMobiusLedger`, `TripsodicLedger`, `ResonanceLarynx`, `TextureDSPEngine` (image learning & collective P2P spectral signatures via `compute_dsp_surface_signature`), `LandfillSalvageYard` (spoiled perishables, resin pitch, and tailings salvage), and `PhysicalNodeEditor` (`node_race_director`, `node_retail_floor`, `node_geopolitics_ledger` in `src/scripting/node_environment.py`).
+
+---
+
 ### [context_aware_quantizer.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/context_aware_quantizer.py)
 **Class**: `ContextAwareQuantizer`  
 **Location**: `src/core/context_aware_quantizer.py`  
@@ -3115,6 +3121,17 @@ The following bridge layers resolve the previously disconnected parallel tracks 
 - **Mesh Protocol & Desktop Application Hardening**:
   - [`src/p2p/freenet_ws_client.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/p2p/freenet_ws_client.py), [`src/p2p/bonfire_consensus.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/p2p/bonfire_consensus.py), [`src/p2p/zk_aggregator.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/p2p/zk_aggregator.py), [`src/terminal/udp_server_colonizer.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/terminal/udp_server_colonizer.py): Mutual `pqc_handshake` on connect, mandatory `ML-DSA-65` + antivirus gating on incoming `Agent Smith` packets, strict `STARK-SHA3-256-COMMIT` protocol verification, and `127.0.0.1` default UDP bind.
   - [`src/ui/voxelboxter_client.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_client.py), [`src/ui/voxelboxter_backend.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_backend.py), [`src/scripting/node_environment.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/scripting/node_environment.py), [`pickleguiencodeviwer.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/pickleguiencodeviwer.py), [`src/ui/conversational_gui.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/conversational_gui.py), [`src/ui/diegetic_http_handler.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/diegetic_http_handler.py): Localhost-only binding, out-of-process `UnsafeIsolationSandbox` for `/eval` & `/exec`, `/login` Argon2id elevation & `/airgap` toggle, `Ctrl+Shift+B` DearPyGui `PQC Mesh & Topological Antivirus Shield` node (`node_pqc_antivirus`), `AES-256-GCM` encrypted HF token storage, and CSRF + workspace-bounded `TopologicalAntivirusScanner.safe_load_file` deserialization.
+
+### 11. Probabilistic Filter Gatekeepers & Standalone Benchmarks (Dec 2026)
+- **Compact Probabilistic Filters ([`src/core/probabilistic_filters.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/probabilistic_filters.py))**:
+  - `CuckooFilter` (`O(1)` lookup, insert, delete; Blake2s 8/16-bit fingerprints) for bounded/mutable working sets (`DyadFossilizer._fossil_memory_cache`, `PurgatoryBufferMap` / `MultiMineMemory`, `PeerPQCRegistry` / session quarantine, cold-tier LTO tape-batch manifests).
+  - `BloomFilter` & `RotatingBloomFilter` (append-only / sliding-window dedup, zero deletion stalls) for permanent `DAQUFOperator` scars / `FeatureScarLCFTCell`, `BonfireNomadicRing` seen-packet dedup, and `/ingest` dedup.
+  - **Hard Boundary**: Never replaces `repunit_crt_sparse_probe` or `GyroidicAdmissibilityFilter` (exact algebraic/topological invariants).
+- **Standalone Benchmark & Showcase Scripts** (closing reverse inventory coverage gaps):
+  - [`src/benchmarks/demo_30s_pybevy.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/benchmarks/demo_30s_pybevy.py): Standalone PyBevy 30s visual showcase (`render_pybevy_showcase`).
+  - [`src/benchmarks/demo_30s_showcase.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/benchmarks/demo_30s_showcase.py): Standalone 30s showcase renderer (`render_showcase_video`).
+  - [`src/benchmarks/local_invariant_baseline_benchmark.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/benchmarks/local_invariant_baseline_benchmark.py): Standalone local invariant baseline benchmark (`run_local_invariant_benchmark`).
+
 
 
 

@@ -246,7 +246,7 @@ In harmony with the Non-Dual Manifold, classic gameplay systems from renowned sa
 
 When a physical event occurs in Voxelboxter—a crash, a track fracture, a carved gully, or a handcrafted tool—the event is not lost:
 1. **Ouroboros Shadow Logging**:
-   `DiegeticEngine` captures anomalies and ruptures (`[SHADOW LOG]`), packaging them into Knowledge Dyads.
+   `DiegeticPhysicsEngine` captures anomalies and ruptures (`[SHADOW LOG]`), packaging them into Knowledge Dyads.
 2. **Dyad Fossilization**:
    The `DyadFossilizer` locks these dyads into persistent `.pt` artifacts anchored to the Poincaré disk. These scars become **Confabulation Gravity Wells** guiding future reasoner passes.
 3. **The Agent Smith Protocol**:
@@ -863,6 +863,8 @@ Once produced, synthetic diesel fuel interfaces directly with vehicle propulsion
 * **Botanical Hydrocarbon Loop (*Copaifera langsdorffii* & `HitAndMissEngine`)**:
   - [`CopaiferaLangsdorffiiTree`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py#L1127) models the diesel tree's sesquiterpene/diterpene oleoresin (`CopaiferaOleoresinProfile`: DBH $\ge 35\text{ cm}$ tapping threshold, peak at $55$–$65\text{ cm}$, raw cetane $\approx 28$, raw HHV $\approx 41.0\text{ MJ/kg}$, high kinematic viscosity $18.5\text{ mm}^2/\text{s}$ at $40^\circ\text{C}$).
   - [`HitAndMissEngine`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py) acts as the early-game prime mover for `RotationalKineticNetwork`, burning raw `copaifera_oleoresin` `FluidStack` directly at a $0.72\times$ density factor and higher `CarnotMobiusLedger` waste heat / carbon fouling penalty until upgraded via `refine_copaifera_oleoresin` into `copaifera_diesel` ($46$ cetane, $3.2\text{ mm}^2/\text{s}$) for `VehicleEngine` and `AeronauticContraption`.
+* **Unified Game Loop ([game_loop_systems.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/game_loop_systems.py) & `GameLoopNodePack`)**:
+  - Connects F-Zero GX spline racing (`EnergyStripNetwork`, `BoostOverheatShieldGovernor`, `SlipstreamDrafting`, `SplineLapGate`), Supermarket Simulator retail/POS (`DiegeticShelf`, `ShopperAgentBehavior`, `CheckoutRegisterQueue`, `WholesaleOrderTerminal`), Space Rangers / Mars-Industry geopolitics (`FactionCartelMatrix`, `DynamicContractBoard`, `TradeRouteConvoy`, `PlanetaryPatentTariff`), and `DiegeticPersonaVoiceBridge` to `PhysicalNodeEditor` (`node_race_director`, `node_retail_floor`, `node_geopolitics_ledger`, `hook_game_loop_cycle`).
 
 ### 20.4 Node Environment Scripting ([node_environment.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/scripting/node_environment.py)) & Non-Ergodic Entropy ([non_ergodic_entropy.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/non_ergodic_entropy.py))
 

@@ -16,9 +16,18 @@ Low Pressure -> Large dt -> Low Beta (Playful flux)
 
 import torch
 import torch.nn as nn
+from enum import Enum
 from typing import Dict, Optional, Tuple
 import math
 from src.core.invariants import PrimeResonanceLadder
+
+
+class RegimePhase(Enum):
+    """Dual-clock / Breathing-Time operational regime phases."""
+    SERIOUSNESS = "seriousness"
+    PLAY = "play"
+    SILENCE = "silence"
+    BREATHING = "breathing"
 
 
 class ManifoldClock(nn.Module):

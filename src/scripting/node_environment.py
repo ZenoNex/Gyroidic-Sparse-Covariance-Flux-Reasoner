@@ -1305,6 +1305,69 @@ class PhysicalNodeEditor:
             "engine_tank_level_mb": self.engine.diesel_fuel_mb,
         }
 
+    def hook_game_loop_cycle(
+        self,
+        spline_s: float = 0.25,
+        boost_cost: float = 15.0,
+        retail_markup: float = 1.30,
+        faction_shock: float = -65.0,
+    ) -> Dict[str, Any]:
+        """
+        Unified F-Zero GX + Supermarket Simulator + Space Rangers / Mars-Industry
+        tick bridging EnergyStripNetwork, BoostOverheatShieldGovernor, DiegeticShelf,
+        CheckoutRegisterQueue, FactionCartelMatrix, DynamicContractBoard, and
+        DiegeticPersonaVoiceBridge.
+        """
+        from src.environment.game_loop_systems import (
+            MagneticBoostPad,
+            EnergyStripNetwork,
+            BoostOverheatShieldGovernor,
+            DiegeticShelf,
+            ShopperAgentBehavior,
+            CheckoutRegisterQueue,
+            FactionCartelMatrix,
+            DynamicContractBoard,
+            DiegeticPersonaVoiceBridge,
+            LandfillSalvageYard,
+        )
+        strips = EnergyStripNetwork()
+        strips.add_strip(MagneticBoostPad("pad_1", spline_s=spline_s, strip_type="boost"))
+        strip_res = strips.apply_strip_at(spline_s, velocity=80.0, battery_charge=70.0)
+        shield = BoostOverheatShieldGovernor()
+        boost_res = shield.spend_boost(cost=boost_cost)
+
+        shelf = DiegeticShelf("aisle_mars")
+        shelf.stock_item("copaifera_jug", qty=5, unit_cost=12.0, markup=retail_markup)
+        shopper = ShopperAgentBehavior("worker_1", budget=100.0)
+        buy_res = shopper.browse_shelf(shelf, "copaifera_jug", base_valuation=15.0)
+        pos = CheckoutRegisterQueue()
+        pos.enqueue_shopper(shopper)
+        pos_res = pos.scan_next_shopper(manual_scan_speed=1.2)
+
+        cartel = FactionCartelMatrix()
+        shock_res = cartel.apply_shock("mining_guild", "copaifera_diesel", delta=faction_shock)
+        board = DynamicContractBoard()
+        contract = board.generate_from_shortage("mining_guild", "copaifera_diesel", shock_res["shortage_pressure"])
+
+        voice = DiegeticPersonaVoiceBridge().synthesize_contextual_utterance(
+            "race_announcer", curvature_pressure=0.45, pas_h=0.82
+        )
+        salvage_yard = LandfillSalvageYard()
+        salvage_yard.ingest_waste(spoiled_units=5.0, resin_pitch_mb=40.0, tailings_units=10.0)
+        salvage_res = salvage_yard.process_salvage(cartel=cartel)
+        dsp_sig = LandfillSalvageYard.compute_dsp_surface_signature()
+        return {
+            "race_strip": strip_res,
+            "boost_shield": boost_res,
+            "retail_buy": buy_res,
+            "pos_clear": pos_res,
+            "faction_shock": shock_res,
+            "contract": contract,
+            "voice_bridge": voice,
+            "landfill_salvage": salvage_res,
+            "dsp_surface_signature": dsp_sig,
+        }
+
     def hook_cleanroom_aeronautics(
         self,
         balloon_volume_m3: float = 1200.0,
@@ -2685,6 +2748,25 @@ class PhysicalNodeEditor:
                         dpg.add_slider_float(label="Admin Margin", default_value=0.15, min_value=0.0, max_value=0.5, tag="slider_admin_margin")
                     with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_economy_out"):
                         dpg.add_text("Market Clearance Out", tag="txt_economy_status")
+
+                # 8b. GameLoopNodePack: Race Director, Retail Floor, & Geopolitics Ledger
+                with dpg.node(label="F-Zero Race Director", tag="node_race_director", pos=_grid_pos(12)):
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input, tag="attr_race_fuel_in"):
+                        dpg.add_text("Fuel / Battery Reserve In")
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_race_bounty_out"):
+                        dpg.add_text("Race Bounty & Lap Telemetry Out", tag="txt_race_status")
+
+                with dpg.node(label="Supermarket Retail Floor", tag="node_retail_floor", pos=_grid_pos(13)):
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input, tag="attr_retail_shortage_in"):
+                        dpg.add_text("Faction Shortage / Stock In")
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_retail_profit_out"):
+                        dpg.add_text("Tripsodic POS Revenue Out", tag="txt_retail_status")
+
+                with dpg.node(label="Mars Geopolitics Ledger", tag="node_geopolitics_ledger", pos=_grid_pos(14)):
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input, tag="attr_geo_shock_in"):
+                        dpg.add_text("Convoy / Tariff Shock In")
+                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output, tag="attr_geo_contract_out"):
+                        dpg.add_text("Faction Shortage & Contract Out", tag="txt_geo_status")
 
                 # 9. JourneyMap Topological Radar & Waypoints
                 with dpg.node(label="JourneyTopoRadar (JourneyMap)", tag="node_journeymap", pos=_grid_pos(8)):

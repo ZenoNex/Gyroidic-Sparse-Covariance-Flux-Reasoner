@@ -618,7 +618,7 @@ To achieve **Structural Honesty** (12.1), the system has transitioned away from 
 ### 7.3 Ouroboros Shadow Fossilization (Phase 6.3 Update)
 The system transcends the need to manually bypass internal anomalies. By establishing the **Ouroboros Loop**, the system organically self-ingests its own topological paradoxes.
 *   **Shadow Logging**: The `UniversalOrchestrator` and `SpeculativeCoprimeGate` physically buffer internal contradictions (`[SHADOW LOG]`) rather than merely emitting them as diagnostic strings.
-*   **Self-Ingestion via DyadFossilizer**: At the boundary of each computational tick within the `DiegeticEngine`, buffered shadow logs are extracted and minted as permanent `KnowledgeDyads`.
+*   **Self-Ingestion via DyadFossilizer**: At the boundary of each computational tick within the `DiegeticPhysicsEngine`, buffered shadow logs are extracted and minted as permanent `KnowledgeDyads`.
 *   **Topological Binding**: These internally synthesized dyads are bound to the exact mathematical manifold state (the `seed_state` flattened) that produced them, thus effectively allowing the system to mathematically learn from the shape of its own failures.
 
 ### 7.4 Agent Smith Extractable Protocol & Non-Euler Shamir P2P Sharing (Phase 6.4 Update)
@@ -849,7 +849,7 @@ The system operates in two distinct modes to balance depth of reasoning with spe
     *   **Skip Generation**: Returns immediately after embedding update.
     *   **Skip Repair**: No Spectral Coherence or Bezout Correction performed.
     *   **Memory Update**: Manifold location is updated (`memory_state`), ensuring the extracted concept is "remembered" topologically.
-    *   **Mimicry Training (`_train_mimicry` & `_train_mimicry_step`)**: Larynx trains on input and resonant fossil trajectories to learn `embedding -> text` (state decryption) mapping, gated by `VoynichLinguist.split_sub_pairs` seam cuts, `ChernSimonsGasket` topological seal, `AntiSycophancyGate`, `LoveInvariantProtector` null-space gradient projection, `HeritableTrustVault` mutation damping ($\eta = \eta_0 (1 - \text{Trust})$) with `HuffmanEntropyCodec` prequential MDL weighting, `ResonanceLarynx.hebbian_update` / `compute_jepa_transition_energy`, PROVE DrGRPO self-play, and `DyadFossilizer.update_fossil_view_weight`. Coupled into `TrainingManager._training_loop` (`/api/start_training`) and `hybrid_backend.py:_handle_association` (`ASSOCIATE:`).
+    *   **Mimicry Training (`_train_mimicry` & `_train_mimicry_step`)**: Larynx trains on input and resonant fossil trajectories to learn `embedding -> text` (state decryption) mapping, gated by `VoynichLinguist.split_sub_pairs` seam cuts, `ChernSimonsGasket` topological seal, `SovereignRefusalOperator`, `LoveInvariantProtector` null-space gradient projection, `HeritableTrustVault` mutation damping ($\eta = \eta_0 (1 - \text{Trust})$) with `HuffmanEntropyCodec` prequential MDL weighting, `ResonanceLarynx.hebbian_update` / `compute_jepa_transition_energy`, PROVE DrGRPO self-play, and `DyadFossilizer.update_fossil_view_weight`. Coupled into `TrainingManager._training_loop` (`/api/start_training`) and `hybrid_backend.py:_handle_association` (`ASSOCIATE:`).
 *   **Use Case**: Batch Wikipedia extraction, bulk association learning, rapid reading.
 
 ### 8.3 Contextual Hinting

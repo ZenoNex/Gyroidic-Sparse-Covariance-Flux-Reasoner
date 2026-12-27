@@ -163,4 +163,4 @@ The SCCCG contains strict geometric checks (Repunit virtual traces, Coprime Pari
 Originally, a `VoynichExemptionToken` would categorically override these recovery events. In Phase 6.3, this has been upgraded into the **Shadow Phase & Ouroboros Loop**:
 - `VoynichExemptionToken` now acts as a diagnostic anchor rather than a blunt override.
 - Discrepancies between the math and the token are logged internally via `self.shadow_logs.append(...)`.
-- The `DiegeticEngine` extracts these logs (`pop_shadow_logs()`) and mints them as new structurally bound `KnowledgeDyads`, completing the Ouroboros Ouroboros loop. The system learns from its own non-commutative paradoxes rather than silencing them.
+- The `DiegeticPhysicsEngine` extracts these logs (`pop_shadow_logs()`) and mints them as new structurally bound `KnowledgeDyads`, completing the Ouroboros Ouroboros loop. The system learns from its own non-commutative paradoxes rather than silencing them.

@@ -1681,5 +1681,44 @@ class DyadFossilizer:
             "reanchor_recommended": bool(reanchor),
         }
 
+    def request_reanchor_for_decayed_landmark(
+        self,
+        dyad: KnowledgeDyad,
+        current_external_signature: Optional[torch.Tensor] = None,
+        horizon_days: float = 0.0,
+        ingestor: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """
+        Safely connects audit_external_landmark_decay() to an optional external
+        ingestor (e.g. ArXivSovereignIngestor / OpenScienceIngestor) without
+        spawning un-gated background threads or network calls.
+        """
+        audit = self.audit_external_landmark_decay(
+            dyad=dyad,
+            current_external_signature=current_external_signature,
+            horizon_days=horizon_days,
+        )
+        if not audit.get("reanchor_recommended", False):
+            return {"action": "none", "audit": audit, "queued": False}
+
+        query = (dyad.linguistic_description or "").strip()[:128]
+        dispatched = False
+        if ingestor is not None and query:
+            for hook in ("queue_refresh", "enqueue_query", "fetch_and_ingest"):
+                fn = getattr(ingestor, hook, None)
+                if callable(fn):
+                    try:
+                        fn(query)
+                        dispatched = True
+                        break
+                    except Exception:
+                        pass
+        return {
+            "action": "reanchor_requested" if dispatched else "reanchor_pending",
+            "audit": audit,
+            "query": query,
+            "queued": dispatched,
+        }
+
 # Backward and cross-subsystem compatibility alias
 KnowledgeDyadFossilizer = DyadFossilizer

@@ -856,3 +856,9 @@ class Hyperdimensional4DEngine:
 
 def _honest_float() -> float:
     return float(harvest_honest_jitter((1,), scaled=True).abs().item() % 1.0)
+
+
+# Canonical aliases matching MODULE_INVENTORY.md
+SoundingBalloonTier = BalloonSize
+KerBalloonSounder = StratosphericBalloon
+LargeVeinGenerator = LargeVeinWorldGenerator
