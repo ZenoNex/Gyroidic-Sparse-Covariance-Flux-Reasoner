@@ -1,3 +1,5 @@
+"""SL(2, C) Cayley cubic surface evaluator and adversarial singularity decomposer."""
+
 import torch
 import torch.nn as nn
 from typing import Optional, Tuple, Dict, Any

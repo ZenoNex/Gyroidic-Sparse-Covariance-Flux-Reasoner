@@ -1,3 +1,5 @@
+"""Sparse higher-order tensor dynamics with optional PyOpenCL contraction dispatch."""
+
 import torch
 import torch.nn as nn
 import itertools

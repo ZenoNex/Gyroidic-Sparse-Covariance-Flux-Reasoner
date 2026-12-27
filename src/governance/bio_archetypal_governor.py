@@ -1,3 +1,5 @@
+"""Multi-scale bio-archetypal governor coordinating interoceptive, ultrafast, fast, medium, slow, and causative layers."""
+
 import torch
 import torch.nn as nn
 from typing import Dict, Any, Optional

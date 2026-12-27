@@ -1,3 +1,5 @@
+"""Fast-timescale relational bonding module paired against cynical defense collapse."""
+
 import torch
 import torch.nn as nn
 from src.core.neuromodulatory_bus import NeuromodulatoryBus

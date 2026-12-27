@@ -1,3 +1,5 @@
+"""Shared neuromodulatory broadcast bus coupling governance timescales and drive states."""
+
 from typing import Dict
 import torch
 

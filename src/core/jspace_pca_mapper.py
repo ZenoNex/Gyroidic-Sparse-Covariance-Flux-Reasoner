@@ -1,3 +1,5 @@
+"""J-space PCA dimensionality projection mapper with PyOpenCL matmul acceleration hooks."""
+
 import math
 import torch
 import numpy as np

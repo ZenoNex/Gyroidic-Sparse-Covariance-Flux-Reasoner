@@ -1,3 +1,5 @@
+"""Medium-timescale dopaminergic limit-cycle oscillator tracking prediction errors."""
+
 import torch
 import torch.nn as nn
 from typing import Optional

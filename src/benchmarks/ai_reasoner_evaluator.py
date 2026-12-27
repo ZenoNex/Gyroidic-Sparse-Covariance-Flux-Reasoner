@@ -1,3 +1,5 @@
+"""End-to-end benchmark evaluator for non-teleological reasoning and anti-lobotomy preservation."""
+
 import sys
 import os
 import time

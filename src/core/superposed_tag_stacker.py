@@ -1,3 +1,5 @@
+"""Continuous superposed tag stacking and fractional-quotient Meliponini pot blending."""
+
 import torch
 import torch.nn as nn
 from typing import Dict, Optional, Tuple, Any, List

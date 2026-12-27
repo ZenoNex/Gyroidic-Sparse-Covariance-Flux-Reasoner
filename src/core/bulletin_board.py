@@ -1,3 +1,5 @@
+"""Asynchronous stigmergic blackboard for non-blocking cross-module telemetry exchange."""
+
 import torch
 import torch.nn as nn
 from typing import Dict, Any, Tuple

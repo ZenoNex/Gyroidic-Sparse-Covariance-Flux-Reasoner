@@ -1,3 +1,5 @@
+"""Master orchestration pipeline for the 9-stage diegetic sovereign physics loop."""
+
 import torch
 import torch.nn as nn
 import math

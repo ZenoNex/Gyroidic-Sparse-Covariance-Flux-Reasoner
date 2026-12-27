@@ -1,3 +1,5 @@
+"""First-causative agency module enforcing orthogonal impulse injection and minority seat sovereignty."""
+
 import math
 import re
 import zlib

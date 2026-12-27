@@ -1,3 +1,5 @@
+"""Federated external model router client and network latency health monitor."""
+
 import os
 import time
 import requests

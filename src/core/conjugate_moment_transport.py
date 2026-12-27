@@ -1,3 +1,5 @@
+"""Conjugate moment transport and fracture recovery across Cayley and Wasserstein geometries."""
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F

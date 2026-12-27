@@ -1,3 +1,5 @@
+"""Spectral texture DSP engine and adaptive Gabor window controller for image/P2P signatures."""
+
 import torch
 import numpy as np
 import math

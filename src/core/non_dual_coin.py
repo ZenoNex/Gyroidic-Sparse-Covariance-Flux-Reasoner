@@ -1,3 +1,5 @@
+"""Tripsodic ledger, Cerumen Pot wallet, and Chern-Simons validation for non-dual accounting."""
+
 import torch
 import torch.nn as nn
 import math

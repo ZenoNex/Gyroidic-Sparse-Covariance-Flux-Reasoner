@@ -1,3 +1,5 @@
+"""Adaptive skeleton harness with inhibition-stabilized topological dynamics and Morton indexing."""
+
 import torch
 import torch.nn as nn
 from typing import Dict, Any, List, Optional, Tuple, Set

@@ -1,3 +1,5 @@
+"""Benchmark evaluator for CODES prime-harmonic chordlock phase alignment and Bezout recovery."""
+
 import sys
 import os
 import time

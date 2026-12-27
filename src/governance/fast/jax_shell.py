@@ -1,3 +1,5 @@
+"""Fast-timescale cynical defense shell balancing boundary integrity against social over-smoothing."""
+
 import torch
 import torch.nn as nn
 from typing import Optional

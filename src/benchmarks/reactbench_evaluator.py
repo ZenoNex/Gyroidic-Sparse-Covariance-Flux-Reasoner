@@ -1,3 +1,5 @@
+"""Benchmark evaluator for reactive multi-step state handling and constraint checks."""
+
 import sys
 import os
 

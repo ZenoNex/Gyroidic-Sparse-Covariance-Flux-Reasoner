@@ -1,3 +1,5 @@
+"""Safe PyTorch checkpoint loading, device selection, and mutable namespace mount utilities."""
+
 import torch
 import os
 from typing import Any

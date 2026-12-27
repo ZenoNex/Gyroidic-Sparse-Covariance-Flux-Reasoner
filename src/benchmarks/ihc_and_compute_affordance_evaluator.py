@@ -1,3 +1,5 @@
+"""Benchmark evaluator for IHC shells, compute affordance tokens, and thermal governance."""
+
 import sys
 import os
 import time

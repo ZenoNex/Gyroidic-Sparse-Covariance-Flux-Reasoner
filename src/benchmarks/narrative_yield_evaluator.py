@@ -1,3 +1,5 @@
+"""Benchmark evaluator measuring narrative yield and structural coherence under tension."""
+
 import sys
 import os
 

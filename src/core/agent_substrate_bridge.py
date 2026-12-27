@@ -1,3 +1,5 @@
+"""Boundary bridge stripping verbatim prose at export while preserving topological substrate signals."""
+
 import torch
 import torch.nn as nn
 from src.core.invariants import PHI

@@ -1,3 +1,5 @@
+"""Five-gate epistemic verification pipeline with search triggering and confabulation detection."""
+
 import torch
 import torch.nn as nn
 from enum import Enum

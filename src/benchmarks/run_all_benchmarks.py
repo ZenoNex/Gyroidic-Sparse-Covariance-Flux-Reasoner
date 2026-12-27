@@ -1,3 +1,5 @@
+"""CLI and programmatic runner orchestrating the full sovereign benchmark suite."""
+
 import sys
 import os
 import time

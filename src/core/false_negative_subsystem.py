@@ -1,3 +1,5 @@
+"""Shadow-mode false-negative protections and Voynich exemption token issuance."""
+
 import torch
 from dataclasses import dataclass
 from typing import Optional, Dict, Any

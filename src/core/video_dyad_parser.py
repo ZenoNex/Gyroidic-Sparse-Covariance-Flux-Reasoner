@@ -1,3 +1,5 @@
+"""Temporal multimodal parser converting video keyframes and audio cues into knowledge dyads."""
+
 import base64
 import numpy as np
 import torch

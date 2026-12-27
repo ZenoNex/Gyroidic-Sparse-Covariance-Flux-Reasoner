@@ -1,3 +1,5 @@
+"""Benchmark evaluator for topological invariants and manifold preservation metrics."""
+
 import sys
 import os
 

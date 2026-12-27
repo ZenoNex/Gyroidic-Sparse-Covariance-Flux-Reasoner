@@ -1,3 +1,5 @@
+"""Nested Matrioshka polytope hierarchy and boundary-state facet norm tracker."""
+
 import torch
 import torch.nn as nn
 import math

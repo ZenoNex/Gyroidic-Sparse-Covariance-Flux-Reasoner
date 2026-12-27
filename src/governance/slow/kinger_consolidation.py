@@ -1,3 +1,5 @@
+"""Slow-timescale acetylcholinergic memory consolidation stabilizer under environmental pressure."""
+
 import torch
 import torch.nn as nn
 from typing import Optional

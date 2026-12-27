@@ -1,3 +1,5 @@
+"""Carnot-Mobius thermodynamic waste-heat ledger and GENIUS negentropy accounting operator."""
+
 import torch
 import torch.nn as nn
 import math

@@ -1,3 +1,5 @@
+"""Hardware compute-affordance monitoring, thermal guards, and speculative routing timing probes."""
+
 import psutil
 import os
 import math

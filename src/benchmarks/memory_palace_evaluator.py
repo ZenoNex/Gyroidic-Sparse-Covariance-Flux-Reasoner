@@ -1,3 +1,5 @@
+"""Benchmark evaluator for Meliponini Cerumen Pot memory rooms and selective puncture retrieval."""
+
 import sys
 import os
 import time

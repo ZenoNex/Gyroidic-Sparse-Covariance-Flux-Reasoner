@@ -1,3 +1,5 @@
+"""FGRT recurrent cell bank including Berry phase, chiral-gated, complex, and quantized cells."""
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F

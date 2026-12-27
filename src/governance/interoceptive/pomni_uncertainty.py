@@ -1,3 +1,5 @@
+"""Interoceptive uncertainty predictor broadcasting noradrenaline and relational friction cues."""
+
 import torch
 import torch.nn as nn
 from typing import Optional

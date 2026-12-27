@@ -1,3 +1,5 @@
+"""Benchmark evaluator for Casus Irreducibilis, Euler Tour LCA, and Catalan branching entropy."""
+
 import sys
 import os
 import time

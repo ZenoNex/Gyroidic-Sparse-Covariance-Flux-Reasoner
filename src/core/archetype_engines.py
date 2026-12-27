@@ -1,3 +1,5 @@
+"""Archetypal synthesis engines including RP4 routing, Grom basis mapping, and sovereign refusal operators."""
+
 import torch
 import torch.nn as nn
 import math
