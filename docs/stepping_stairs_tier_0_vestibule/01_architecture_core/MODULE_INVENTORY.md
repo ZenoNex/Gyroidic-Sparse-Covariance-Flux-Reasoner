@@ -674,7 +674,7 @@ Implements mechanical yield criteria as differentiable PyTorch projections:
 ---
 
 ### [`pressure_typing.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/pressure_typing.py)
-**Classes**: `PressureType`, `PressureMagnitudeGauge`, `AffordanceBridge`  
+**Classes**: `StructuralPressure`  
 **Role**: Typed compute affordances and topological pressure classification, gating compute budgets across Selection, Containment, Thermodynamic, and Mischief pressure regimes.
 
 ---
@@ -734,8 +734,8 @@ Protects functionally creative or "dream-like" topological cycles from being cru
 ---
 
 ### [`gyroid_differentiation.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/gyroid_differentiation.py)
-**Classes**: `GyroidFlowConstraint`, `ForbiddenSmoothingChecker` (leveraging consolidated `GyroidManifold`)  
-**Role**: Enforces geometric flow constraints requiring embedding flow to be strictly orthogonal to the Gyroid gradient ($\nabla_{\text{flow}}\Phi(r) \perp \nabla G$, where $G(x) = \sin(x)\cos(y) + \sin(y)\cos(z) + \sin(z)\cos(x) = 0$). Evaluates real functional displacements $x \pm \delta \hat{u}$ across three evaluation branches: (1) directional functional derivatives $(\Phi(r + \delta u) - \Phi(r - \delta u)) / (2\delta)$, (2) trajectory path velocity tangents, and (3) Hamiltonian skew-symmetric stencils $v = J \nabla G$ across axial displacements $x \pm \delta e_i$. Regularizes boundary discontinuities via L'Hôpital's asymptotic limit ($s(c) = \frac{\log(c+1)}{c}$), and verifies both first-order ($\langle \dot{\gamma}, \nabla G \rangle \sim 0$) and second-order ($\dot{\gamma}^T \mathcal{H}_G \dot{\gamma} \sim 0$) forbidden smoothing obstructions to preserve high-frequency boundary ridges without trivial shortcuts.
+**Classes**: `GyroidFlowConstraint`, `ForbiddenSmoothingChecker`  
+**Role**: Enforces geometric flow constraints (using `GyroidManifold` from `src/core/fgrt_primitives.py`) requiring embedding flow to be strictly orthogonal to the Gyroid gradient ($\nabla_{\text{flow}}\Phi(r) \perp \nabla G$, where $G(x) = \sin(x)\cos(y) + \sin(y)\cos(z) + \sin(z)\cos(x) = 0$). Evaluates real functional displacements $x \pm \delta \hat{u}$ across three evaluation branches: (1) directional functional derivatives $(\Phi(r + \delta u) - \Phi(r - \delta u)) / (2\delta)$, (2) trajectory path velocity tangents, and (3) Hamiltonian skew-symmetric stencils $v = J \nabla G$ across axial displacements $x \pm \delta e_i$. Regularizes boundary discontinuities via L'Hôpital's asymptotic limit ($s(c) = \frac{\log(c+1)}{c}$), and verifies both first-order ($\langle \dot{\gamma}, \nabla G \rangle \sim 0$) and second-order ($\dot{\gamma}^T \mathcal{H}_G \dot{\gamma} \sim 0$) forbidden smoothing obstructions to preserve high-frequency boundary ridges without trivial shortcuts.
 
 ---
 
@@ -776,7 +776,7 @@ Protects functionally creative or "dream-like" topological cycles from being cru
 ---
 
 ### [`soliton_stability.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/soliton_stability.py)
-**Classes**: `SolitonStabilityMonitor`  
+**Classes**: `SolitonStability`  
 **Role**: Evaluates the soliton stability condition $D(r) / \Lambda(r) < \kappa$ (comparing dispersion against localization) to detect stable solitary waves across the gyroidic manifold without continuous objective minimization.
 
 ---
@@ -1035,8 +1035,8 @@ Token embeddings organized by CRT residue class  tokens sharing the same residue
 ---
 
 ### [`polynomial_embeddings.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/polynomial_embeddings.py)
-**Classes**: `PolynomialFunctionalEmbedder` (Basis polynomials parameterized via `PolynomialBasis` in `src/core/polynomial_coprime.py`)  
-**Role**: Polynomial basis token and multi-modal embeddings with continuous B-spline learning and Monge-Ampere JEPA latent energy.
+**Classes**: `PolynomialFunctionalEmbedder`  
+**Role**: Polynomial basis token and multi-modal embeddings (parameterized via `PolynomialBasis` in `src/core/polynomial_coprime.py`) with continuous B-spline learning and Monge-Ampere JEPA latent energy.
 
 Represents tokens and continuous states not as arbitrary unconstrained vectors, but as coefficients in co-prime polynomial and B-spline functional bases (Chebyshev, Legendre, Hermite, B-spline). Features:
 - **Chirality & Honest Jitter**: Invariant initialization with honest micro-jitter ensuring directional entropy ($dt > 0$) and anti-symmetric coupling.
@@ -1063,7 +1063,7 @@ Represents tokens and continuous states not as arbitrary unconstrained vectors, 
 ---
 
 ### [`resonance_cavity.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/resonance_cavity.py)
-**Classes**: `ResonanceCavity`, `HeritableTrustVault` (alias `SymbolicTrustTable`), `GyroidicFluxAlignment`, `PrimeResonator`, `BreatherMode`  
+**Classes**: `ResonanceCavity`, `HeritableTrustVault`, `SymbolicTrustTable`, `GyroidicFluxAlignment`, `BreatherMode`  
 **Role**: Dark Matter memory integration and determinism module. Maintains persistent self-model registers across $K$ co-prime functional fields via differential manifold updates ($dM_k/dt$). Features the C++ `xxhash`-accelerated `HeritableTrustVault` with a non-persisted HKDF-derived `_vault_hmac_key` (excluded from `state_dict()`, persisting only public `salt_id` / `previous_salt_id` metadata while `_load_from_state_dict()` scrubs legacy `_hash_salt` keys) and `int16` float stabilization, guaranteeing cross-run replay determinism independent of `PYTHONHASHSEED`. Preserves competing structural hypotheses (contradiction preservation) and computes heritable mutation bias $\eta = \eta_0 (1 - \text{Trust})$ while maintaining fixed $O(K)$ localized sine-Gordon breather excitations. Full specification in [`RESONANCE_CAVITY.md`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/stepping_stairs_tier_0_vestibule/stepping_stairs_tier_1_mezzanine/04_components_and_mechanics/RESONANCE_CAVITY.md).
 
 ---
@@ -1106,7 +1106,7 @@ Hooks the diegetic simulation to a unified chat and terminal UI. It implements t
 ---
 
 ### [diegetic_backend.py](file:///D:/programming/python/Gyroidic Sparse Covariance Flux Reasoner/src/ui/diegetic_backend.py)
-**Class**: `DiegeticPhysicsEngine`, `EncodingManager`, `TensorEncoder`, `RequestHandler`  
+**Class**: `DiegeticPhysicsEngine`, `EncodingManager`, `TensorEncoder`, `HybridPhysicsBackend`  
 **Role**: Live server backend executing continuous SDE integration, fractional dynamics, and real-time manifold feedback.  
 
 Powers the live diegetic terminal and 3D manifold visualizer:
@@ -1265,7 +1265,7 @@ Protects structural identity and body schema against severe conformal cartoon co
 **Role**: Floating-point virtualization and strict execution boundary enforcement. Generates precision matrices driven by structural entropy, orchestrating the stage bounds of the execution frame.
 
 ### [`cleanroom_advanced_extensions.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_advanced_extensions.py) (Aerodynamics, Rail Topology, and Hyperdimensions)
-**Classes**: `OpenGliderKinematics`, `GliderDeploymentState`, `KerBalloonSounder`, `SoundingBalloonTier`, `LargeVeinGenerator`, `EntangledBlockPair`, `LockingRailBlock`, `DirectionRailBlock`, `TeleportingRailBlock`, `BiomeReactorCore`, `AnalogPotentiometerLever`, `SlurpHydrationComponent`, `TieredMetalAnvil`, `DiagonalFenceBlock`, `DespawnGovernance`, `AutoPlantSeedComponent`, `LootBagRecycler`, `BalancedToolProgression`, `PortableBushcraftSet`, `RemoteCursorActuator`, `AutonomousLuggageCompanion`, `SlimalyzerChunkProbe`, `SonicGlassesEcholocation`, `RecursivePortalSpacetime`, `Hyperdimensional4DEngine`
+**Classes**: `OpenGliderKinematics`, `GliderConfig`, `GliderDeploymentState`, `StratosphericBalloon`, `BalloonSize`, `KerBalloonSciencePayload`, `KerBalloonSounder`, `SoundingBalloonTier`, `LargeVeinWorldGenerator`, `LargeVeinSpec`, `LargeVeinGenerator`, `EntangledBindingSystem`, `RailNetworkSystem`, `RailType`, `MinecartState`, `BiomeReactor`, `AnalogLever`, `SlurpInteraction`, `MetalAnvil`, `MetalAnvilTier`, `DiagonalArchitectureBlock`, `DespawnCustomizer`, `AutoPlantManager`, `LootBagSystem`, `LootBagTier`, `BalancedToolTracker`, `PortableUtilitiesKit`, `RemoteCursorItem`, `AutonomousLuggageStorage`, `SlimalyzerSensor`, `SonicGlassesSensor`, `RecursiveSphericalPortal`, `Hyperdimensional4DEngine`, `BlockPeripheralAdapter`, `ClarityFogParameters`
 **Role**: Cleanroom implementation of advanced flight kinematics, stratospheric sounding balloon envelopes, non-local quantum block entanglement, rail frequency routing, and 4D tesseract perspective projection engines.
 
 ### [`cleanroom_mechanics.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py) (Industrial, Ecological & Logistical Cleanroom Suite)
@@ -2743,7 +2743,7 @@ Zero-Knowledge Proof aggregator compiling Gyroidic Chern-Simons constraints and 
 ## Previously Uninventoried Modules & Classes (Full Coverage Audit)
 
 ### [__main__.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/benchmarks/__main__.py), [ai_reasoner_evaluator.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/benchmarks/ai_reasoner_evaluator.py), [chordlock_evaluator.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/benchmarks/chordlock_evaluator.py), [ihc_and_compute_affordance_evaluator.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/benchmarks/ihc_and_compute_affordance_evaluator.py), [memory_palace_evaluator.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/benchmarks/memory_palace_evaluator.py), [topological_singularity_evaluator.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/benchmarks/topological_singularity_evaluator.py)
-**Classes**: `AIReasonerEvaluator`, `ChordlockEvaluator`, `IHCAndComputeAffordanceEvaluator`, `MemoryPalaceEvaluator`, `TopologicalSingularityEvaluator`  
+**Module Group Classes**: `AIReasonerEvaluator`, `ChordlockEvaluator`, `IHCAndComputeAffordanceEvaluator`, `MemoryPalaceEvaluator`, `TopologicalSingularityEvaluator`  
 **Location**: `src/benchmarks/`  
 **Description**:  
 Complete sovereign benchmark harness suite and CLI entrypoint (`python -m src.benchmarks`). `AIReasonerEvaluator` evaluates end-to-end non-teleological reasoning and anti-lobotomy preservation; `ChordlockEvaluator` validates CODES prime-harmonic chordlock phase locking ($\text{PAS}_h$) and dynamic Bezout drift recovery; `IHCAndComputeAffordanceEvaluator` validates Inverted Hypersphere Cosmology ($N=33$ golden-ratio shells, BAO $\delta\theta$, $\mathbb{RP}^4$ antipodal attention), all 8 `ComputeAffordanceType` tokens, local/community compute feelers (`probe_compute_feelers`), speculative routing timings (`evaluate_speculative_routing_timings`), CALM thermal governance, and the Folium of Descartes transversal smooch anchor; `MemoryPalaceEvaluator` tests Meliponini Cerumen Pot room planting, SLERP room breeding, Selective Puncture retrieval, and antibody queries; `TopologicalSingularityEvaluator` evaluates Casus Irreducibilis triple-angle unfolding, Euler Tour LCA, Catalan Associahedron branching entropy, and Spectral Speculation fastpass.
@@ -2751,7 +2751,7 @@ Complete sovereign benchmark harness suite and CLI entrypoint (`python -m src.be
 ---
 
 ### [vision_utilities.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/codec/vision_utilities.py) & Additional `src/codec/gyroidic_codec.py` Classes
-**Classes**: `TextResidueProjector`, `GyroidImageProjector` (`src/codec/gyroidic_codec.py`), `vision_utilities.py` helpers  
+**Module Group Classes**: `TextResidueProjector`, `GyroidImageProjector` (`src/codec/gyroidic_codec.py`), `vision_utilities.py` helpers  
 **Location**: `src/codec/`  
 **Description**:  
 `TextResidueProjector` maps discrete token sequences into $GL(n)$ CRT matrix residues, while `GyroidImageProjector` samples log-polar conformal unrolled images along analytical gyroid minimal surface coordinates $\sin x \cos y + \sin y \cos z + \sin z \cos x = 0$. `vision_utilities.py` provides tensor normalization, patch slicing, and color-space conversion helpers supporting `GyroidicCodec` and `vision_surgery.py`.
@@ -2894,7 +2894,7 @@ Temporal multimodal stream parser extracting keyframe visual patches and synchro
 ---
 
 ### [canonical_projection.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/data/canonical_projection.py), [conversational_types.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/data/conversational_types.py), [open_science_ingestor.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/data/open_science_ingestor.py), [sterile_data_reruns.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/data/sterile_data_reruns.py), [textbook_filter.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/data/textbook_filter.py), & `LocalDataLoader`
-**Classes**: `CanonicalProjector`, `ConversationTurn`, `Conversation`, `OpenScienceIngestor`, `QualityReport`, `TextbookFilter`, `LocalDataLoader` (`src/data/local_data_loader.py`)  
+**Module Group Classes**: `CanonicalProjector` (`src/data/canonical_projection.py`), `ConversationTurn`, `Conversation` (`src/data/conversational_types.py`), `OpenScienceIngestor` (`src/data/open_science_ingestor.py`), `QualityReport`, `TextbookFilter` (`src/data/textbook_filter.py`), `LocalDataLoader` (`src/data/local_data_loader.py`)  
 **Location**: `src/data/`  
 **Description**:  
 Data ingestion, filtering, and projection pipeline modules. `CanonicalProjector` projects heterogeneous input modalities into the canonical CRT residue dimension; `ConversationTurn` and `Conversation` provide typed dialogue structures; `OpenScienceIngestor` ingests open-access scientific corpora; `sterile_data_reruns.py` rehydrates sterile/over-filtered datasets with honest silicon jitter and topological friction; `TextbookFilter` and `QualityReport` evaluate pedagogical density while guarding against sterile sanitization; `LocalDataLoader` streams multimodal `TrainingSample` batches from local storage.
@@ -2910,7 +2910,7 @@ Local TabbyAPI / ExLlamaV2 HTTP integration client providing optional local LLM 
 ---
 
 ### [introspection_head.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/models/introspection_head.py) & Additional `src/models/modular_embeddings.py` Classes
-**Classes**: `GeometricSelfModelProbe`, `AggregateGeometricSelfModel` (`src/models/introspection_head.py`), `CRTModularEmbeddingTable`, `SimpleGraphEncoder` (`src/models/modular_embeddings.py`)  
+**Module Group Classes**: `GeometricSelfModelProbe`, `AggregateGeometricSelfModel` (`src/models/introspection_head.py`), `CRTModularEmbeddingTable`, `SimpleGraphEncoder` (`src/models/modular_embeddings.py`)  
 **Location**: `src/models/`  
 **Description**:  
 `GeometricSelfModelProbe` and `AggregateGeometricSelfModel` enable the reasoner to introspect its own hidden manifold curvature, Betti numbers, and phase alignment without external supervision. `CRTModularEmbeddingTable` and `SimpleGraphEncoder` embed discrete tokens and graph topologies into coprime CRT residue tables.
@@ -2918,7 +2918,7 @@ Local TabbyAPI / ExLlamaV2 HTTP integration client providing optional local LLM 
 ---
 
 ### [local_qp_operator.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/optimization/local_qp_operator.py) & [muon_hybrid.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/optimization/muon_hybrid.py)
-**Classes**: `LocalActuationQPOperator`, `MuonOptimizer`, `MuonRicciHybridOptimizer`  
+**Module Group Classes**: `LocalActuationQPOperator` (`src/optimization/local_qp_operator.py`), `MuonOptimizer`, `MuonRicciHybridOptimizer` (`src/optimization/muon_hybrid.py`)  
 **Location**: `src/optimization/`  
 **Description**:  
 `LocalActuationQPOperator` solves fast local quadratic programs for actuator control subject to Mohr-Coulomb and Drucker-Prager yield bounds. `MuonOptimizer` and `MuonRicciHybridOptimizer` combine Newton-Schulz orthogonalized momentum (Muon) with non-teleological Ricci flow curvature evolution (`RicciFlowOptimizer`).
@@ -2926,7 +2926,7 @@ Local TabbyAPI / ExLlamaV2 HTTP integration client providing optional local LLM 
 ---
 
 ### [alexander_wild_embedding.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/alexander_wild_embedding.py), [einstein_monotile.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/einstein_monotile.py), & Additional `src/topology/` Classes
-**Classes**: `AlexanderTransversalityReport`, `AlexanderWildEmbeddingOperator` (`src/topology/alexander_wild_embedding.py`), `EinsteinMonotile`, `EinsteinMonotileTessellation` (`src/topology/einstein_monotile.py`), `ApproximatePHProbe` (`src/topology/approximate_ph.py`), `HomologyPressure`, `WeightedBettiNumber`, `ResidueHomologyDrift` (`src/topology/homology_pressure.py`), `CyclotomicTDACompressor` (`src/topology/modular_homology_fft.py`), `ResidueFiltration`, `PersistentHomologyComputer` (`src/topology/persistence_obstruction.py`), `NostalgicLeakFunctional`, `EntropicMischiefProbe` (`src/topology/unknowledge_domain.py`)  
+**Module Group Classes**: `AlexanderTransversalityReport`, `AlexanderWildEmbeddingOperator` (`src/topology/alexander_wild_embedding.py`), `EinsteinMonotile`, `EinsteinMonotileTessellation` (`src/topology/einstein_monotile.py`), `ApproximatePHProbe` (`src/topology/approximate_ph.py`), `HomologyPressure`, `WeightedBettiNumber`, `ResidueHomologyDrift` (`src/topology/homology_pressure.py`), `CyclotomicTDACompressor` (`src/topology/modular_homology_fft.py`), `ResidueFiltration`, `PersistentHomologyComputer` (`src/topology/persistence_obstruction.py`), `NostalgicLeakFunctional`, `EntropicMischiefProbe` (`src/topology/unknowledge_domain.py`)  
 **Location**: `src/topology/`  
 **Description**:  
 `AlexanderWildEmbeddingOperator` models wild topological embeddings (Alexander Horned Sphere) where complements are non-simply connected ($\pi_1 \neq 0$), protecting wild cognitive knots from smooth homeomorphic flattening. `EinsteinMonotile` and `EinsteinMonotileTessellation` implement the 13-sided chiral aperiodic "Hat/Spectre" monotile tiling (`Tile(1, 1)`) so memory manifolds never repeat periodically (`translational_periodicity_leak == 0.0`). `ApproximatePHProbe`, `HomologyPressure`, `WeightedBettiNumber`, `ResidueHomologyDrift`, `CyclotomicTDACompressor`, `ResidueFiltration`, `PersistentHomologyComputer`, `NostalgicLeakFunctional`, and `EntropicMischiefProbe` complete the persistent homology and unknowledge domain suite.
@@ -2934,7 +2934,7 @@ Local TabbyAPI / ExLlamaV2 HTTP integration client providing optional local LLM 
 ---
 
 ### [lychrel_soliton.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/lychrel_soliton.py) & [embedding_graph.py (Procedural Graph Engine)](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/embedding_graph.py)
-**Classes**: `AdelicDigitReversalOperator`, `Lychrel196SolitonEngine`, `LychrelTrajectoryReport` (`src/core/lychrel_soliton.py`), `GyroidicGraphManager` procedural load extensions (`query_procedural_graph`, `compute_3d_projection` in `src/topology/embedding_graph.py`), `diegetic_terminal.html` Three.js procedural stream controller.  
+**Module Group Classes**: `AdelicDigitReversalOperator`, `Lychrel196SolitonEngine`, `LychrelTrajectoryReport` (`src/core/lychrel_soliton.py`), `GyroidicGraphManager` procedural load extensions (`query_procedural_graph`, `compute_3d_projection` in `src/topology/embedding_graph.py`), `diegetic_terminal.html` Three.js procedural stream controller.  
 **Location**: `src/core/`, `src/topology/`, `src/ui/`  
 **Description**:  
 - **Lychrel 196 Soliton Architecture**: Implements the Adelic Digit-Reversal Operator $R_B(x) = \sum_{i=0}^k d_{k-i} B^i$ and computes the Chiral Asymmetry Gap $\kappa_{\text{Lychrel}}(x) = \|x - R_B(x)\|_{\text{RNS}}$ across coprime modular channels $m_i \in \{197, 211, 223, \dots\}$. Resolves the 1-195 palindromic convergence basin (collapsing to $\kappa = 0$ in finite steps, such as seed 89 terminating in 24 steps at 8,813,200,023,188) vs. the 196 infinite chiral generator. For seed 196, persistent carry cascade dynamics produce non-zero curvature ($\kappa > 0$) without cycle-debt aborts; issues a `VoynichExemptionToken(reason='LYCHREL_196_SOLITON')` and feeds non-commutative carry entropy into the `honest_jitter` pool. Folds digit carry streams into candidate 2D rasters modulo $p=197$ to classify quasi-periodic solitons vs. noise via row-to-row cosine coherence $C(197)$.
@@ -2946,7 +2946,7 @@ Local TabbyAPI / ExLlamaV2 HTTP integration client providing optional local LLM 
 ---
 
 ### [enhanced_temporal_training.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/training/enhanced_temporal_training.py) & Additional `src/training/` Classes
-**Classes**: `NonLobotomyTemporalModel`, `NonLobotomyTemporalTrainer`, `SimpleTemporalDataset` (`src/training/enhanced_temporal_training.py`), `SpectralStructuralTrainer` (`src/training/fgrt_fgrt_trainer.py`), `FGRTStructuralTrainer` (`src/training/fgrt_trainer.py`), `TemporalAssociationDataset`, `TemporalAssociationTrainer` (`src/training/temporal_association_trainer.py`), `StructuralAdaptor` (`src/training/trainer.py`)  
+**Module Group Classes**: `NonLobotomyTemporalModel`, `NonLobotomyTemporalTrainer`, `SimpleTemporalDataset` (`src/training/enhanced_temporal_training.py`), `SpectralStructuralTrainer` (`src/training/fgrt_fgrt_trainer.py`), `FGRTStructuralTrainer` (`src/training/fgrt_trainer.py`), `TemporalAssociationDataset`, `TemporalAssociationTrainer` (`src/training/temporal_association_trainer.py`), `StructuralAdaptor` (`src/training/trainer.py`)  
 **Location**: `src/training/`  
 **Description**:  
 Non-teleological structural training engines evolving FGRT recurrent cells, spectral resonance ladders, and temporal dyad associations under Love Invariant null-space protection and Semiotic Hierarchy ordering.
@@ -2954,7 +2954,7 @@ Non-teleological structural training engines evolving FGRT recurrent cells, spec
 ---
 
 ### [conversational_gui.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/conversational_gui.py), [diegetic_terminal.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/diegetic_terminal.py), [voxelboxter_backend.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_backend.py), [probe_html.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/tools/probe_html.py), [validate_cmmf.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/tools/validate_cmmf.py), & Additional UI/Safety/Surrogate Classes
-**Classes**: `SecureTokenManager`, `DatasetAgreementManager`, `ConversationalGUI` (`src/ui/conversational_gui.py`), `PatchStateResource` (`src/ui/voxelboxter_client.py`), `Weapon`, `VoxelboxterAdmissibilityGate`, `FloraMutationType` (`src/ui/voxelboxter_simulation.py`), `AgentContainmentInvariants` (`src/safety/red_teaming.py`), `ResourceProperties`, `PatchState` (`src/scripting/node_environment.py`), `HarmonicWaveDecomposition`, `TrigonometricUnfolding` (`src/surrogates/kagh_networks.py`), `FractalDiscontinuityEmbedding` (`src/p2p/bonfire_consensus.py`)  
+**Module Group Classes**: `SecureTokenManager`, `DatasetAgreementManager`, `ConversationalGUI` (`src/ui/conversational_gui.py`), `PatchStateResource` (`src/ui/voxelboxter_client.py`), `Weapon`, `VoxelboxterAdmissibilityGate`, `FloraMutationType` (`src/ui/voxelboxter_simulation.py`), `AgentContainmentInvariants` (`src/safety/red_teaming.py`), `ResourceProperties`, `PatchState` (`src/scripting/node_environment.py`), `HarmonicWaveDecomposition`, `TrigonometricUnfolding` (`src/surrogates/kagh_networks.py`), `FractalDiscontinuityEmbedding` (`src/p2p/bonfire_consensus.py`)  
 **Description**:  
 Completes the UI, scripting, safety, surrogate, and P2P class inventory. `ConversationalGUI`, `diegetic_terminal.py`, and `voxelboxter_backend.py` provide interactive desktop/terminal/WebSocket interfaces; `probe_html.py` and `validate_cmmf.py` provide diagnostic verification utilities; `HarmonicWaveDecomposition` and `TrigonometricUnfolding` power KAGH surrogate unfolding; `FractalDiscontinuityEmbedding` embeds peer coordinates across Matrioshka scale boundaries in `BonfireNomadicRing`.
 
@@ -2986,7 +2986,7 @@ Completes the UI, scripting, safety, surrogate, and P2P class inventory. `Conver
 The following classes and modules were uncovered via boolean algebraic negative search (`in_src AND NOT in_module_inventory` and `NOT in_orchestrator AND NOT in_diegetic_backend`), and have been formally bridged into the core reasoning, governance, safety, and training pipelines:
 
 ### [bio_archetypal_governor.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/bio_archetypal_governor.py) & Multi-Scale Governance Suites
-**Classes**: [`BioArchetypalGovernor`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/bio_archetypal_governor.py), [`VanellopeFirstCausativeAgent`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/causative/vanellope_first_causative.py), [`PomniUncertaintyPredictor`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/interoceptive/pomni_uncertainty.py), [`JaxShell`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/fast/jax_shell.py), [`RagathaBonding`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/fast/ragatha_bonding.py), [`GangleOscillator`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/medium/gangle_oscillator.py), [`KingerConsolidation`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/slow/kinger_consolidation.py), [`ZoobleAutonomy`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/ultrafast/zooble_autonomy.py), [`RefusalSignal`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/ultrafast/zooble_autonomy.py)  
+**Module Group Classes**: [`BioArchetypalGovernor`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/bio_archetypal_governor.py), [`VanellopeFirstCausativeAgent`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/causative/vanellope_first_causative.py), [`PomniUncertaintyPredictor`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/interoceptive/pomni_uncertainty.py), [`JaxShell`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/fast/jax_shell.py), [`RagathaBonding`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/fast/ragatha_bonding.py), [`GangleOscillator`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/medium/gangle_oscillator.py), [`KingerConsolidation`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/slow/kinger_consolidation.py), [`ZoobleAutonomy`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/ultrafast/zooble_autonomy.py), [`RefusalSignal`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/ultrafast/zooble_autonomy.py)  
 **Location**: `src/governance/`  
 **Description**:  
 Replaces flat archetypal synthesis with a biologically grounded cascade across temporal timescales:
@@ -3000,7 +3000,7 @@ Replaces flat archetypal synthesis with a biologically grounded cascade across t
 ---
 
 ### [gyroid_differentiation.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/gyroid_differentiation.py), [gyroid_covariance.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/gyroid_covariance.py), & [soliton_stability.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/soliton_stability.py)
-**Classes**: [`ForbiddenSmoothingChecker`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/gyroid_differentiation.py), [`SaturationFractureDetector`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/gyroid_covariance.py), [`MoebiusFiberBundle`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/gyroid_covariance.py), [`LeyLineGeodesicMetric`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/gyroid_covariance.py), [`PalindromicRoutingCheck`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/gyroid_covariance.py), [`SolitonStability`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/soliton_stability.py)  
+**Module Group Classes**: [`ForbiddenSmoothingChecker`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/gyroid_differentiation.py), [`SaturationFractureDetector`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/gyroid_covariance.py), [`MoebiusFiberBundle`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/gyroid_covariance.py), [`LeyLineGeodesicMetric`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/gyroid_covariance.py), [`PalindromicRoutingCheck`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/gyroid_covariance.py), [`SolitonStability`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/topology/soliton_stability.py)  
 **Location**: `src/topology/`  
 **Description**:  
 Topological boundary checkers and invariant detectors wired directly into `UniversalOrchestrator.check_safety()`:
@@ -3022,7 +3022,7 @@ Implements Group Decoupled Policy Optimization (GDPO). Unlike standard GRPO whic
 ---
 
 ### [cleanroom_mechanics.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py) & [cleanroom_advanced_extensions.py](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_advanced_extensions.py)
-**Classes**: [`PointerlessOctree`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py), [`MortonEncoding`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py), [`TensorGridSpacetime`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py), [`PerlinWorleyGyroidGenerator`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py), [`OpenGliderKinematics`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_advanced_extensions.py), [`GliderConfig`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_advanced_extensions.py), [`GliderDeploymentState`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_advanced_extensions.py)  
+**Module Group Classes**: [`PointerlessOctree`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py), [`morton_encode_3d`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/fgrt_primitives.py), [`TensorGridSpacetime`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py), [`PerlinWorleyGyroidGenerator`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_mechanics.py), [`OpenGliderKinematics`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_advanced_extensions.py), [`GliderConfig`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_advanced_extensions.py), [`GliderDeploymentState`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/environment/cleanroom_advanced_extensions.py)  
 **Location**: `src/environment/`  
 **Description**:  
 Provides cleanroom spatial mechanics and continuous environmental physics:
