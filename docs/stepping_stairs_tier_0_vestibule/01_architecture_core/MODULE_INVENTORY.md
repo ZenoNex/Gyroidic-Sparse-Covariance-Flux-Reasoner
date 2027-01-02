@@ -3132,6 +3132,19 @@ The following bridge layers resolve the previously disconnected parallel tracks 
   - [`src/benchmarks/demo_30s_showcase.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/benchmarks/demo_30s_showcase.py): Standalone 30s showcase renderer (`render_showcase_video`).
   - [`src/benchmarks/local_invariant_baseline_benchmark.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/benchmarks/local_invariant_baseline_benchmark.py): Standalone local invariant baseline benchmark (`run_local_invariant_benchmark`).
 
+### 12. Lagrange Dual-Loop, ODE/Ricci Wiring, TagStacker->DSP Bridge, & Vanellope/Zooble Accountability (Jan 2027)
+- **ADMM Lagrange Dual-Loop & `ConstraintProbeOperator` Fixes ([`src/optimization/operational_admm.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/optimization/operational_admm.py), [`src/optimization/constraint_probe.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/optimization/constraint_probe.py))**:
+  - Lazy construction of default `ConstraintProbeOperator` instances when callers omit `constraint_probes`, `with torch.enable_grad():` inside `autograd.Function.forward`, `phi_r`/`lambda_k` dim alignment, `use_gyroid_flow` initialization, `sqrt(clamp(quad, 0) + 1e-8)` gradient guard, and batch-safe `.mean().item()`.
+- **ODE/Ricci-Flow Reconnections ([`src/core/orchestrator.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/orchestrator.py), [`src/ui/voxelboxter_simulation.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/ui/voxelboxter_simulation.py))**:
+  - Wired `QuantumInspiredReasoningState.evolve_non_hermitian_flow()` and `LocalActuationQPOperator.evolve_parameters_ricci_flow()` into `UniversalOrchestrator`, plus lazy `qp_actuation_probe` initialization in `VoxelboxterEngine.probe_actuation_feasibility()`.
+- **`SuperposedTagStacker` -> `TextureDSPEngine` Bridge ([`src/core/superposed_tag_stacker.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/core/superposed_tag_stacker.py))**:
+  - Added `FractionalQuotientTagStacker.synthesize_dsp_material_signature()` for procedural material synthesis and provenance auto-labeling.
+- **Vanellope & Zooble Extensions ([`src/governance/causative/vanellope_first_causative.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/causative/vanellope_first_causative.py), [`src/governance/ultrafast/zooble_autonomy.py`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/src/governance/ultrafast/zooble_autonomy.py))**:
+  - Vanellope: `SCOUT_DRIFT_SET = (32, 31, 46, 27, 38, 2)`, `MIN_BRANCHING_FLOOR_C2 = 2`, `evaluate_scout_drift_cadence()`, `evaluate_bridge_rule26_doorway()` (shared anchor `46`), and `evaluate_lagrangian_tetra_pinning()`.
+  - Zooble: coprime `2 x 35 = 70` CRT master cycle (`step_crt_accountability_cycle()`), `22-48` corridor, `C_5 = 42` nesting cap, `evaluate_lagrangian_tetra_pinning()`, `validate_unit_separation()`, and `compare_against_random_baseline()`.
+- **Standalone Engineering Benchmark Report**: [`docs/BENCHMARK_REPORT.md`](file:///d:/programming/python/Gyroidic%20Sparse%20Covariance%20Flux%20Reasoner/docs/BENCHMARK_REPORT.md) (`65/65` benchmark suite, CPU matmul crossover, Birkhoff non-negativity, Four-Russians LCA, probabilistic filters).
+
+
 
 
 

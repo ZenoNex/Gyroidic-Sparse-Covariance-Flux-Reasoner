@@ -722,6 +722,88 @@ class VanellopeFirstCausativeAgent(nn.Module):
             "alabama_seat_floor_b3": 1,
         }
 
+    # Scout-drift & doorway handoff constants
+    SCOUT_DRIFT_SET: Tuple[int, ...] = (32, 31, 46, 27, 38, 2)
+    MIN_BRANCHING_FLOOR_C2: int = 2
+    SCOUT_PROBE_CADENCE: Tuple[int, ...] = (27, 31, 32, 38)
+    SHARED_DOORWAY_ANCHOR: int = 46
+
+    def evaluate_scout_drift_cadence(self, step: int, branch_count: int = 2) -> Dict[str, Any]:
+        """
+        Evaluate irregular scout-drift probe cadence (27, 31, 32, 38) and the
+        minimum C_2 = 2 Catalan branching floor on orthogonal impulses.
+        """
+        step_i = max(0, int(step))
+        cadence_mod = step_i % self.SHARED_DOORWAY_ANCHOR
+        is_probe_tick = cadence_mod in self.SCOUT_PROBE_CADENCE
+        is_doorway_tick = cadence_mod == 0
+        branch_floor_ok = int(branch_count) >= self.MIN_BRANCHING_FLOOR_C2
+        return {
+            "step": step_i,
+            "cadence_mod_46": cadence_mod,
+            "is_probe_tick": is_probe_tick,
+            "is_doorway_tick": is_doorway_tick,
+            "branch_count": int(branch_count),
+            "min_branching_floor_c2": self.MIN_BRANCHING_FLOOR_C2,
+            "branch_floor_ok": branch_floor_ok,
+        }
+
+    def evaluate_bridge_rule26_doorway(
+        self,
+        impulse: torch.Tensor,
+        branch_count: int = 2,
+        mandy_failsafe_triggered: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Shared anchor 46 handoff gate between Vanellope's scout-drift band (2-38)
+        and persistent memory / Zooble accountability commitment.
+        """
+        norm_val = float(torch.norm(impulse.detach().float()).item()) if impulse.numel() > 0 else 0.0
+        finite_ok = bool(torch.isfinite(impulse).all().item()) if impulse.numel() > 0 else False
+        branch_ok = int(branch_count) >= self.MIN_BRANCHING_FLOOR_C2
+        admitted = finite_ok and branch_ok and (not mandy_failsafe_triggered) and (norm_val > 1e-8)
+        return {
+            "doorway_anchor": self.SHARED_DOORWAY_ANCHOR,
+            "admitted_to_persistence": admitted,
+            "impulse_norm": round(norm_val, 6),
+            "branch_floor_ok": branch_ok,
+            "mandy_failsafe_triggered": bool(mandy_failsafe_triggered),
+        }
+
+    def evaluate_lagrangian_tetra_pinning(
+        self,
+        c_perp: torch.Tensor,
+        pomni_bridge_force: Optional[torch.Tensor],
+        mandy_margin: float,
+        doorway_admitted: bool,
+    ) -> Dict[str, Any]:
+        """
+        4-anchor Lagrangian tetra-pinning spline tension across:
+          (1) orthogonal seed c_perp
+          (2) Pomni F_bridge landing pad
+          (3) Mandy Li-Cri-Anton failsafe margin
+          (4) shared anchor 46 doorway gate
+        """
+        a1_seed = float(torch.norm(c_perp.detach().float()).item()) if c_perp.numel() > 0 else 0.0
+        a2_pomni = (
+            float(torch.norm(pomni_bridge_force.detach().float()).item())
+            if (pomni_bridge_force is not None and pomni_bridge_force.numel() > 0)
+            else 0.0
+        )
+        a3_mandy = float(mandy_margin)
+        a4_doorway = 1.0 if doorway_admitted else 0.0
+        # Keep anchors strictly non-scalarized; report balance flag only.
+        balanced = (a1_seed > 1e-8) and (a3_mandy >= 0.0) and bool(doorway_admitted)
+        return {
+            "anchors": {
+                "c_perp_norm": round(a1_seed, 6),
+                "pomni_bridge_norm": round(a2_pomni, 6),
+                "mandy_margin": round(a3_mandy, 6),
+                "doorway_46_committed": a4_doorway,
+            },
+            "tetra_pin_balanced": balanced,
+        }
+
 
 # Canonical alias
 VanellopeVoiceArchetype = VanellopeFirstCausativeAgent

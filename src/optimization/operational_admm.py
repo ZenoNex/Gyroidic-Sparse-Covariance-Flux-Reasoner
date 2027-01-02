@@ -202,13 +202,15 @@ class OperationalAdmmPrimitive(autograd.Function):
                     bulletin_board.post_force(local_force)
                 
                 if phi_r.shape != c_k.shape:
-                    # Align shapes
+                    # Align shapes (reshape if numel matches, otherwise truncate/zero-pad last dim)
                     if phi_r.numel() == c_k.numel():
                         phi_r = phi_r.reshape(c_k.shape)
-                    else:
-                        # Use projection
-                        phi_r = phi_r[..., :c_k.shape[-1]] if phi_r.shape[-1] > c_k.shape[-1] else phi_r
-                
+                    elif phi_r.shape[-1] > c_k.shape[-1]:
+                        phi_r = phi_r[..., :c_k.shape[-1]]
+                    elif phi_r.shape[-1] < c_k.shape[-1]:
+                        pad_w = c_k.shape[-1] - phi_r.shape[-1]
+                        phi_r = torch.nn.functional.pad(phi_r, (0, pad_w))
+
                 lambda_multipliers[k] = lambda_multipliers[k] + rho * (phi_r - c_k)
                 
                 # Update physical state (weighted average of constraint states)
@@ -289,7 +291,7 @@ class OperationalAdmmPrimitive(autograd.Function):
                     current_pas = pas_metric(c_phys)
                     drift, violation = apas_check.check_drift(current_pas, prev_pas)
                     
-                    if current_pas.item() < 0.5:
+                    if current_pas.mean().item() < 0.5:
                         low_pas_count += 1
                     else:
                         low_pas_count = 0
@@ -298,7 +300,7 @@ class OperationalAdmmPrimitive(autograd.Function):
                         status = torch.tensor(2, device=initial_c.device)  # FAILURE
                         break
                     
-                    current_chiral_score = cds.compute_score(c_phys, drift.item(), poly_degree)
+                    current_chiral_score = cds.compute_score(c_phys, drift.mean().item(), poly_degree)
                     # Use a simpler update to avoid constant syncs
                     prev_pas = current_pas
                     prev_chiral_score = current_chiral_score
@@ -481,9 +483,24 @@ class OperationalAdmm(nn.Module):
             chirality: Optional chirality index
             constraint_probes: Optional list of constraint probe operators
         """
-        # Use provided probes or instance probes
+        # Use provided probes or lazily construct default ConstraintProbeOperators
+        # so callers omitting constraint_probes still exercise the Lagrange dual loop.
         probes = constraint_probes or self.constraint_probes
-        
+        if self.use_constraint_probes and probes is None and initial_c.dim() >= 1:
+            dim = int(initial_c.shape[-1])
+            n_probes = max(1, int(self.num_constraints))
+            device = initial_c.device
+            dtype = initial_c.dtype if initial_c.is_floating_point() else torch.float32
+            self.constraint_probes = [
+                ConstraintProbeOperator(
+                    constraint_index=i,
+                    sparse_covariance=torch.eye(dim, device=device, dtype=dtype),
+                    device=device,
+                )
+                for i in range(n_probes)
+            ]
+            probes = self.constraint_probes
+
         return OperationalAdmmPrimitive.apply(
             initial_c, forward_op, 
             self.rho, self.lambda_sparse, 

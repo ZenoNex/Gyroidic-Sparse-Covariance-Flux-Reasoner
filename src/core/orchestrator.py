@@ -2921,6 +2921,16 @@ class UniversalOrchestrator(nn.Module):
                             state_shielded = 0.95 * state_shielded + 0.05 * q_blend.unsqueeze(0).expand_as(state_shielded)
                         self.telemetry_state['quantum_reasoning_active'] = True
                         self.telemetry_state['quantum_reasoning_mode'] = q_mode
+                        if hasattr(self.quantum_reasoning, 'evolve_non_hermitian_flow'):
+                            try:
+                                _dt_q = float(dt.item()) if isinstance(dt, torch.Tensor) else float(dt)
+                                _nh_out, _ = self.quantum_reasoning.evolve_non_hermitian_flow(
+                                    q_blend.to(torch.complex64), dt=max(1e-4, min(0.2, _dt_q))
+                                )
+                                if torch.isfinite(_nh_out.real).all() and torch.isfinite(_nh_out.imag).all():
+                                    self.telemetry_state['non_hermitian_flow_norm'] = float(torch.norm(_nh_out).item())
+                            except Exception:
+                                pass
 
                 if getattr(self, 'bio_governor', None) is not None:
                     try:
@@ -3651,6 +3661,13 @@ class UniversalOrchestrator(nn.Module):
         if hasattr(loss, 'requires_grad') and loss.requires_grad:
             loss.backward(retain_graph=True)
         self.ricci_optimizer.step(closure)
+        if getattr(self, 'local_qp', None) is not None and hasattr(self.local_qp, 'evolve_parameters_ricci_flow'):
+            try:
+                _curv_scalar = loss.detach() if isinstance(loss, torch.Tensor) else torch.tensor(float(loss))
+                if torch.isfinite(_curv_scalar).all():
+                    self.local_qp.evolve_parameters_ricci_flow(_curv_scalar, dt=float(effective_lr))
+            except Exception:
+                pass
         return float(loss.item()) if hasattr(loss, 'item') else float(loss)
 
     def run_operational_admm(

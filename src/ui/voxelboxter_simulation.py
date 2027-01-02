@@ -4060,6 +4060,16 @@ class VoxelboxterEngine:
         Evaluates physical actuation commands (e.g. throttle, yaw, pitch, roll)
         against box limits and Gyroid zero-level set bounds using LocalActuationQPOperator.
         """
+        if not hasattr(self, "qp_actuation_probe") or self.qp_actuation_probe is None:
+            from src.optimization.local_qp_operator import LocalActuationQPOperator
+            dim = int(command_tensor.shape[-1]) if command_tensor.dim() >= 1 else 4
+            self.qp_actuation_probe = LocalActuationQPOperator(
+                constraint_index=0,
+                actuation_dim=dim,
+                u_min=torch.full((dim,), -1.0, dtype=torch.float32, device=command_tensor.device),
+                u_max=torch.full((dim,), 1.0, dtype=torch.float32, device=command_tensor.device),
+                device=command_tensor.device,
+            )
         return self.qp_actuation_probe.solve_local_feasibility(command_tensor)
 
     def evaluate_modular_weapon_damage(

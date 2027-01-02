@@ -310,3 +310,37 @@ class FractionalQuotientTagStacker(nn.Module):
         # 3. Fractional Modular Quotient Projection
         return target_vector.to(torch.float32)
 
+    def synthesize_dsp_material_signature(
+        self,
+        blended_vector: torch.Tensor,
+        tag_labels: Optional[list] = None,
+        size: int = 64,
+    ) -> dict:
+        """
+        Bridge blended superposed tags to TextureDSPEngine for procedural
+        surface/material synthesis and provenance auto-labeling.
+        """
+        from src.core.texture_dsp import TextureDSPEngine
+
+        dsp = TextureDSPEngine()
+        vec = blended_vector.detach().float().reshape(-1)
+        mean_val = float(vec.mean().item()) if vec.numel() > 0 else 0.0
+        std_val = float(vec.std().item()) if vec.numel() > 1 else 0.0
+        freq_hint = max(1.0, min(16.0, 2.0 + abs(mean_val) * 3.0 + std_val))
+        signature = dsp.generate_texture_signature(
+            seed_vector=vec,
+            size=int(size),
+            frequency=freq_hint,
+        ) if hasattr(dsp, "generate_texture_signature") else None
+
+        labels = [str(t) for t in (tag_labels or []) if str(t).strip()]
+        auto_label = " + ".join(labels[:6]) if labels else f"superposed_f{freq_hint:.2f}"
+        return {
+            "auto_label": auto_label,
+            "frequency_hint": round(freq_hint, 4),
+            "vector_norm": round(float(torch.norm(vec).item()) if vec.numel() > 0 else 0.0, 6),
+            "signature_generated": signature is not None,
+            "signature": signature,
+        }
+
+

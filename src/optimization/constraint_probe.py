@@ -40,7 +40,8 @@ class ConstraintProbeOperator(nn.Module):
         sparse_covariance: torch.Tensor,
         embedding_fn: Optional[Callable] = None,
         gyroid_violation_fn: Optional[Callable] = None,
-        device: Optional[torch.device] = None
+        device: Optional[torch.device] = None,
+        use_gyroid_flow: bool = False
     ):
         """
         Args:
@@ -49,6 +50,7 @@ class ConstraintProbeOperator(nn.Module):
             embedding_fn: Function Phi_k: r -> constraint space
             gyroid_violation_fn: Function psi_k: c -> violation score
             device: Device for tensors
+            use_gyroid_flow: Whether to add GyroidFlowConstraint violation term
         """
         super().__init__()
         self.k = constraint_index
@@ -63,6 +65,10 @@ class ConstraintProbeOperator(nn.Module):
         
         # Gyroid violation function (default: zero if not provided)
         self.gyroid_violation_fn = gyroid_violation_fn or (lambda x: torch.tensor(0.0, device=self.device))
+        
+        # Phase 3: Optional gyroid flow constraint
+        self.use_gyroid_flow = bool(use_gyroid_flow and HAS_GYROID_FLOW)
+        self.gyroid_flow_constraint = GyroidFlowConstraint() if self.use_gyroid_flow else None
         
         # Cayley-Birkhoff Hybridization System 2 Probe
         self.cayley_probe = CayleyCubicProbe(high_mischief_threshold=0.5).to(self.device)
@@ -120,13 +126,16 @@ class ConstraintProbeOperator(nn.Module):
         # Weighted norm using sparse covariance
         # |diff|_{Sigma_k} = sqrt(diff^T Sigma_k diff)
         # For efficiency, use diagonal approximation if Sigma_k is large
+        # Clamp + epsilon prevents NaN gradients from d/dx sqrt(x) at diff == 0.
         if self.Sigma_k.shape[0] > 100:
             # Use diagonal approximation
             diag = torch.diag(self.Sigma_k)
-            strain = torch.sqrt(torch.sum(diff.pow(2) * diag.unsqueeze(0), dim=-1))
+            quad = torch.sum(diff.pow(2) * diag.unsqueeze(0), dim=-1)
+            strain = torch.sqrt(torch.clamp(quad, min=0.0) + 1e-8)
         else:
             # Full quadratic form
-            strain = torch.sqrt(torch.sum(diff.unsqueeze(-1) * (self.Sigma_k @ diff.unsqueeze(-1)), dim=-2).squeeze(-1))
+            quad = torch.sum(diff.unsqueeze(-1) * (self.Sigma_k @ diff.unsqueeze(-1)), dim=-2).squeeze(-1)
+            strain = torch.sqrt(torch.clamp(quad, min=0.0) + 1e-8)
         
         return strain
     
@@ -213,40 +222,59 @@ class ConstraintProbeOperator(nn.Module):
                     c = c[..., :self.Sigma_k.shape[0]]
         
         # Local feasibility probe (no global objective)
-        c.requires_grad_(True)
-        
-        for _ in range(max_probe_iters):
-            # Compute local loss
-            local_strain = self.compute_local_strain(residue, c)
-            gyroid_violation = self.compute_gyroid_violation(c)
-            
-            # Total local loss (no global terms)
-            loss_k = local_strain + gyroid_violation
-            
-            # Add Lagrange multiplier term if provided
-            if lambda_k is not None:
-                if lambda_k.shape == c.shape:
-                    lagrange_term = torch.sum(lambda_k * (self.embedding_fn(residue) - c), dim=-1)
-                    loss_k = loss_k + lagrange_term
-            
-            # Compute gradient (local only)
-            grad = torch.autograd.grad(
-                loss_k.sum(),
-                c,
-                create_graph=False,
-                retain_graph=True
-            )[0]
-            
-            # Update constraint state (local step)
-            with torch.no_grad():
-                c = c - probe_step_size * grad
-                
-                # Apply Cayley-Birkhoff Hybridization 
-                # (mischief = mean gyroid violation)
-                cycle_debt = gyroid_violation.mean().item()
-                c = self.cayley_probe(c, cycle_debt=cycle_debt)
-                
-                c.requires_grad_(True)
+        # Enable grad explicitly because callers (e.g. OperationalAdmmPrimitive.forward)
+        # execute inside torch.autograd.Function's no_grad context.
+        with torch.enable_grad():
+            c = c.detach().requires_grad_(True)
+            for _ in range(max_probe_iters):
+                # Compute local loss
+                local_strain = self.compute_local_strain(residue, c)
+                gyroid_violation = self.compute_gyroid_violation(c)
+
+                # Total local loss (no global terms)
+                loss_k = local_strain + gyroid_violation
+
+                # Add Lagrange multiplier term if provided (aligning feature dim instead of dropping)
+                if lambda_k is not None:
+                    phi_r_term = self.embedding_fn(residue)
+                    if phi_r_term.dim() == 1:
+                        phi_r_term = phi_r_term.unsqueeze(0)
+                    if phi_r_term.shape[-1] < c.shape[-1]:
+                        pad_w = c.shape[-1] - phi_r_term.shape[-1]
+                        phi_r_term = F.pad(phi_r_term, (0, pad_w))
+                    elif phi_r_term.shape[-1] > c.shape[-1]:
+                        phi_r_term = phi_r_term[..., :c.shape[-1]]
+
+                    lam = lambda_k.to(device=c.device, dtype=c.dtype)
+                    if lam.dim() == 1:
+                        lam = lam.unsqueeze(0)
+                    if lam.shape[-1] < c.shape[-1]:
+                        lam = F.pad(lam, (0, c.shape[-1] - lam.shape[-1]))
+                    elif lam.shape[-1] > c.shape[-1]:
+                        lam = lam[..., :c.shape[-1]]
+
+                    if lam.shape == c.shape and phi_r_term.shape == c.shape:
+                        lagrange_term = torch.sum(lam * (phi_r_term - c), dim=-1)
+                        loss_k = loss_k + lagrange_term
+
+                # Compute gradient (local only)
+                grad = torch.autograd.grad(
+                    loss_k.sum(),
+                    c,
+                    create_graph=False,
+                    retain_graph=False
+                )[0]
+
+                # Update constraint state (local step)
+                with torch.no_grad():
+                    c = c - probe_step_size * grad
+
+                    # Apply Cayley-Birkhoff Hybridization
+                    # (mischief = mean gyroid violation)
+                    cycle_debt = gyroid_violation.mean().item()
+                    c = self.cayley_probe(c, cycle_debt=cycle_debt)
+
+                c = c.detach().requires_grad_(True)
         
         # Final loss computation
         with torch.no_grad():
